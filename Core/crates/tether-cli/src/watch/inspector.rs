@@ -16,6 +16,7 @@
 mod apps;
 mod calls;
 mod info;
+mod reports;
 
 use std::time::Instant;
 
@@ -105,7 +106,9 @@ pub enum Ui {
         title: String,
         choices: Vec<(char, String, u32)>,
     },
-    /// y does it; anything else does not.
+    /// y does it; anything else does not. For what Tether itself does not ask about; no tab
+    /// needs it yet, the status row answers it.
+    #[allow(dead_code)]
     Confirm { text: String, id: u32 },
     /// A line of text, which pastes add to.
     Prompt {
@@ -152,6 +155,9 @@ pub trait Tab {
     fn deadline(&self) -> Option<Instant> {
         None
     }
+    /// When the call `tag` answered next was sent to Tether, told just before its answer: what
+    /// a tab that reads a time window starts the next window from.
+    fn sent(&mut self, _tag: u32, _at: Instant) {}
     /// The answer to one of its calls, made for the device it shows now.
     fn answer(&mut self, tag: u32, answer: Answer, context: &Context, effects: &mut Effects);
     /// A key while the inspector has the keyboard; `false` when it is not one of the tab's.
@@ -368,6 +374,7 @@ impl Inspector {
             vec![
                 Box::new(info::Info::default()),
                 Box::new(apps::Apps::default()),
+                Box::new(reports::Reports::default()),
             ],
         )
     }
@@ -387,6 +394,7 @@ impl Inspector {
         self.selected
     }
 
+    #[cfg(test)]
     pub fn select(&mut self, tab: usize) {
         if tab < self.tabs.len() {
             self.selected = tab;
@@ -468,6 +476,7 @@ impl Inspector {
             }
             return;
         }
+        self.tabs[reply.tab].sent(reply.tag, reply.sent);
         self.tabs[reply.tab].answer(reply.tag, reply.answer, context, effects);
         self.send(reply.tab, effects);
     }

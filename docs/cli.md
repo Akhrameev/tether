@@ -211,14 +211,45 @@ The path is on the Mac that runs Tether, and `~` is your home folder. The list i
 `list_apps` when the tab opens, after each action and on Control-R; a device that is shut down
 has no list to show.
 
+**Reports** has the Mac Reports tab's sections, in its order: Crashes, Spins, Logs and Diagnostics
+(Crashes, ANRs, Logcat and Diagnostics on Android). It opens on Logs; `<` and `>`, the left and
+right arrows or a click on the row of sections go to the others.
+
+Logs follows the device's system log, newest at the bottom, each line with its time on this Mac's
+clock, a letter for its level, the process and the message. Space pauses and resumes it, the
+arrows, page keys and wheel scroll back (it stops following until `F`, End or scrolling past the
+newest line), `v` goes through the levels (Debug, Info, Notice, Error and Fault, each showing it
+and the more serious ones; Warn and Fatal stand for Notice and Fault on Android), `p` keeps one
+process, `/` finds text and `n` and `N` go to the next and the previous line with it, `w` wraps
+long lines instead of cutting them (and shows the process id and subsystem), and `c` clears what
+is shown. The last 5,000 lines are kept.
+
+`read_logs` reads a window of time back from when it runs, so the tab reads it every 10 seconds
+while Logs is shown and not paused, and on Control-R, each time reaching back to when the read
+before it was sent, and 3 seconds more. A line read twice is recognised (the same time to the
+millisecond, process, subsystem and message) and shown once; a line that reached the log late
+takes its place by time. A read returns at most 1,000 lines; when one is cut, a marked line says
+that lines were left out there, and choosing a level or a process shows them. Changing the level
+or the process starts again from the last five minutes.
+
+Crashes, Spins and Diagnostics list the device's reports of that kind with `list_crash_reports`
+when shown and on Control-R, newest first. Return or a click on the selected report reads it with
+`read_crash_report` and shows Tether's summary: the process, system and date, the exception and
+how the process ended, then the crashed thread's frames. A report Tether cannot summarise shows
+its first lines as written. Esc goes back to the list.
+
+In a minute with each tab open, the activity list gains nothing for Info, one `list_apps` for
+Apps (plus each action and the list read after it), about seven `read_logs` for Logs, and one
+`list_crash_reports` for a report section, plus one `read_crash_report` for each report opened.
+
 ### Tool calls and approvals
 
 Each of these is an ordinary tool call (`tap`, `long_press`, `swipe`, `drag`, `pinch`,
 `press_button`, `type_text`, `press_key`, `list_devices`, `boot_device` and so on), made over a
-connection of its own so that a slow frame never holds up a tap; the inspector's calls have a third
-one, and when Tether asks about one of them while another question is shown, it waits behind it. They are sent in order, one at a
-time; while one is running, text typed and turns of the wheel wait as one call instead of piling
-up. Approvals are asked as for any other caller: when Tether asks this terminal, the question takes
+connection of its own so that a slow frame never holds up a tap; the inspector's calls have a
+third one, and when Tether asks about one of them while another question is shown, it waits
+behind it. They are sent in order, one at a time; while one is running, text typed and turns of
+the wheel wait as one call instead of piling up. Approvals are asked as for any other caller: when Tether asks this terminal, the question takes
 the last row, what was typed before it appeared is thrown away, and `y` allows the call while `n`,
 Return or Esc declines it. A declined or failed call is named in the last row.
 

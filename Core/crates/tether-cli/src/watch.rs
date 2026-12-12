@@ -16,8 +16,6 @@ mod control;
 mod frame;
 mod gesture;
 mod input;
-// The calls, questions and helpers the Apps and Reports tabs use come with them.
-#[allow(dead_code)]
 mod inspector;
 mod interact;
 mod kitty;
@@ -2631,6 +2629,92 @@ mod tests {
             "{:?}",
             controls.sent
         );
+        assert_eq!(screen.images(), 1);
+        screen.assert_restored();
+    }
+
+    const REPORT_TOOLS: [&str; 3] = ["read_logs", "list_crash_reports", "read_crash_report"];
+
+    #[test]
+    fn the_reports_tab_follows_the_log_and_opens_a_crash_report() {
+        let text_reply = |tag: u32, text: String| {
+            inspector::tests::reply(2, tag, true, Ok(inspector::result_text(&text, false)))
+        };
+        let log = "2026-12-03T02:14:50.000Z error NotesDemo[4242] (com.example.Notes/sync) \
+                   Sync failed";
+        let list = json!({"reports": [{"id": "NotesDemo-1.ips", "kind": "crash",
+            "name": "NotesDemo-2026-12-03-021450", "process": "NotesDemo",
+            "date": "2026-12-03T02:14:50Z"}]});
+        let report = json!({"summary": "Process: NotesDemo\nException: EXC_BAD_ACCESS (SIGSEGV)\n\
+            Crashed thread 0 (main):\n  0  NotesDemo  Store.save() + 40", "original": null});
+        let calls = inspector::tests::FakeCalls::default();
+        calls.0.borrow_mut().backs = [
+            None,
+            None,
+            None,
+            Some(text_reply(1, log.into())),
+            None,
+            None,
+            None,
+            Some(text_reply(2, list.to_string())),
+            None,
+            Some(text_reply(3, report.to_string())),
+            None,
+        ]
+        .into();
+        let mut screen = FakeScreen::new(&[
+            Event::Woke,
+            keys("I"),
+            keys("3"),
+            Event::Woke,
+            keys("<"),
+            keys("<"),
+            Event::Woke,
+            keys("\r"),
+            Event::Woke,
+            Event::Woke,
+            keys("1"),
+            Event::Woke,
+        ]);
+        let mut frames = FakeFrames::new(stills(14));
+        let mut controls = FakeControls {
+            notices: [devices(), None].into(),
+            ..FakeControls::default()
+        };
+        inspecting(
+            &mut screen,
+            &mut frames,
+            &mut controls,
+            &calls,
+            &REPORT_TOOLS,
+        );
+        let sent: Vec<&str> = calls.0.borrow().sent.iter().map(|ask| ask.tool).collect();
+        // The log was read when Reports was shown, each report list when its section was (Spins
+        // on the way to Crashes), the report when it was opened; nothing once Info was shown
+        // again.
+        assert_eq!(
+            sent,
+            [
+                "read_logs",
+                "list_crash_reports",
+                "list_crash_reports",
+                "read_crash_report"
+            ]
+        );
+        let kinds: Vec<Value> = calls.0.borrow().sent[1..3]
+            .iter()
+            .map(|ask| ask.arguments["kind"].clone())
+            .collect();
+        assert_eq!(kinds, [json!("hang"), json!("crash")]);
+        let text = screen.text();
+        assert!(text.contains("Sync failed"), "{text:?}");
+        assert!(text.contains("following"), "{text:?}");
+        assert!(text.contains("NotesDemo-2026-12-03-021450"), "{text:?}");
+        assert!(
+            text.contains("Exception: EXC_BAD_ACCESS (SIGSEGV)"),
+            "{text:?}"
+        );
+        assert!(text.contains("Crashed thread 0 (main):"), "{text:?}");
         assert_eq!(screen.images(), 1);
         screen.assert_restored();
     }
