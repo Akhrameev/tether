@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  ARRANGE_GAP, ARRANGE_SCALE, CANVAS_LIMIT, CANVAS_STORAGE_KEY, MAX_LONG_SIDE, MAX_ZOOM, MIN_LONG_SIDE, MIN_ZOOM,
+  addCandidates, addRefusal, arrange, bodyPoints, canvasFrameRate, canvasSubtitle, fitViewport, hitTest,
+  initialMembers, keepListed, memberBox, parseCanvasState, placeNew, readCanvasState, removeMember,
+  resizeFromCorner, revealBox, saveCanvasState, selectionAfterRemoval, selectionOnEntering, sidebarChoice,
+  stepSelection, toCanvas, toView, zoomAbout,
+} from '../../Web/src/lib/canvas.ts';
+import type { CanvasMember } from '../../Web/src/lib/canvas.ts';
+import type { Device } from '../../Web/src/types.ts';
+
+function device(name: string, state: Device['state'] = 'booted', fields: Partial<Device> = {}): Device {
+  return {
+    id: `test-${name.toLowerCase().replace(/\s+/g, '-')}`, name, kind: 'simulator', platform: 'ios',
+    state, canBoot: true, ...fields,
+  } as Device;
+}
+
+const member = (id: string, x = 0, y = 0, scale = ARRANGE_SCALE): CanvasMember => ({ id, x, y, scale });
+const close = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`);
+
+test('Arrange puts devices in one row centred on a common line, with even gaps and physical proportions', () => {
+  const members = arrange([
+    { id: 'phone', body: { width: 400, height: 860 } },
+    { id: 'watch', body: { width: 220, height: 260 } },
+    { id: 'tablet', body: { width: 1100, height: 1500 } },
+  ]);
+  assert.deepEqual(members.map((entry) => entry.id), ['phone', 'watch', 'tablet']);
+  for (const entry of members) {
+    assert.equal(entry.y, 0);
+    assert.equal(entry.scale, ARRANGE_SCALE);
+  }
+  const boxes = members.map((entry, index) => memberBox(entry, [
+    { width: 400, height: 860 }, { width: 220, height: 260 }, { width: 1100, height: 1500 },
+  ][index]));
+  close(boxes[1].x - (boxes[0].x + boxes[0].width), ARRANGE_GAP);
+  close(boxes[2].x - (boxes[1].x + boxes[1].width), ARRANGE_GAP);
+  close(boxes[0].x + boxes[2].x + boxes[2].width, 0);
+});
+
+test('A device added to the canvas goes a gap to the right of the furthest device', () => {
+  assert.deepEqual(placeNew('a', { width: 400, height: 800 }, []), member('a'));
+  const placed = placeNew('b', { width: 400, height: 800 }, [{ x: -100, y: -200, width: 200, height: 400 }]);
+  close(placed.x, 100 + ARRANGE_GAP + 100);
+  assert.equal(placed.y, 0);
+});
+
+test('Resizing from the corner keeps the top-left corner and the proportions, within limits', () => {
+  const body = { width: 400, height: 800 };
+  const start = member('a', 0, 0, 0.5);
+  const box = memberBox(start, body);
+  const bigger = resizeFromCorner(start, body, { x: box.x + 400, y: box.y + 100 });
+  const grown = memberBox(bigger, body);
+  close(grown.x, box.x);
+  close(grown.y, box.y);
+  close(bigger.scale, 1);
+  const tiny = resizeFromCorner(start, body, { x: box.x + 1, y: box.y + 1 });
+  close(Math.max(body.width, body.height) * tiny.scale, MIN_LONG_SIDE);
+  const huge = resizeFromCorner(start, body, { x: box.x + 1e6, y: box.y });
+  close(Math.max(body.width, body.height) * huge.scale, MAX_LONG_SIDE);
+});
+
+test('A turned device keeps its centre and its scale', () => {
+  const phone = device('Test iPhone');
+  const upright = bodyPoints(phone, { pointWidth: 400, pointHeight: 870, turns: 0, foldable: false }, true);
+  const turned = bodyPoints(phone, { pointWidth: 400, pointHeight: 870, turns: 1, foldable: false }, true);
+  assert.equal(turned.width, upright.height);
+  assert.equal(turned.height, upright.width);
+  const entry = member('a', 120, -40, 0.4);
+  const before = memberBox(entry, upright);
+  const after = memberBox(entry, turned);
+  close(before.x + before.width / 2, after.x + after.width / 2);
+  close(before.y + before.height / 2, after.y + after.height / 2);
+});
+
+test('Hit testing finds the device drawn on top', () => {
+  const boxes = [
+    { id: 'under', box: { x: 0, y: 0, width: 100, height: 100 } },
+    { id: 'over', box: { x: 50, y: 50, width: 100, height: 100 } },
+  ];
+  assert.equal(hitTest(boxes, { x: 75, y: 75 }), 'over');
+  assert.equal(hitTest(boxes, { x: 10, y: 10 }), 'under');
+  assert.equal(hitTest(boxes, { x: 500, y: 10 }), null);
+});
+
+test('Zoom to Fit shows every device, centred, and never zooms past actual size', () => {
+  const boxes = [{ x: -1000, y: -400, width: 800, height: 800 }, { x: 200, y: -300, width: 800, height: 600 }];
+  const view = { width: 1000, height: 700 };
+  const fitted = fitViewport(boxes, view);
+  const topLeft = toView(fitted, { x: -1000, y: -400 });
+  const bottomRight = toView(fitted, { x: 1000, y: 400 });
+  assert.ok(topLeft.x >= 0 && topLeft.y >= 0);
+  assert.ok(bottomRight.x <= view.width && bottomRight.y <= view.height);
+  close(topLeft.x + bottomRight.x, view.width);
+  assert.equal(fitViewport([{ x: 0, y: 0, width: 50, height: 60 }], view).zoom, 1);
+  assert.deepEqual(fitViewport([], view), { x: 500, y: 350, zoom: 1 });
+});
+
+test('Zooming about a point keeps that point still, within the zoom limits', () => {
+  const viewport = { x: 30, y: -20, zoom: 0.8 };
+  const pointer = { x: 400, y: 300 };
+  const under = toCanvas(viewport, pointer);
+  const zoomed = zoomAbout(viewport, 1.7, pointer);
+  const after = toView(zoomed, under);
+  close(after.x, pointer.x);
+  close(after.y, pointer.y);
+  assert.equal(zoomAbout(viewport, 1000, pointer).zoom, MAX_ZOOM);
+  assert.equal(zoomAbout(viewport, 0.0001, pointer).zoom, MIN_ZOOM);
+});
+
+test('Revealing a device moves the view the least, and leaves it alone when the device shows', () => {
+  const view = { width: 1000, height: 800 };
+  const viewport = { x: 0, y: 0, zoom: 1 };
+  const shown = { x: 100, y: 100, width: 200, height: 300 };
+  assert.equal(revealBox(viewport, shown, view), viewport);
+  const offRight = revealBox(viewport, { x: 1100, y: 100, width: 200, height: 300 }, view);
+  assert.equal(offRight.zoom, 1);
+  close(toView(offRight, { x: 1300, y: 0 }).x, view.width - 24);
+  const tooLarge = revealBox(viewport, { x: 0, y: 0, width: 3000, height: 3000 }, view);
+  assert.ok(tooLarge.zoom < 1);
+});
+
+test('The canvas takes the running devices when first shown, up to its limit', () => {
+  const devices = [
+    device('Zeta'), device('Alpha'), device('Stopped', 'shutdown'), device('Beta'), device('Gamma'), device('Delta'),
+  ];
+  const ids = initialMembers(devices);
+  assert.equal(ids.length, CANVAS_LIMIT);
+  assert.ok(!ids.includes('test-stopped'));
+});
+
+test('A device the host no longer lists drops off, and an unchanged list stays the same list', () => {
+  const members = [member('test-a'), member('test-b')];
+  assert.equal(keepListed(members, [device('A'), device('B')]), members);
+  assert.deepEqual(keepListed(members, [device('B')]).map((entry) => entry.id), ['test-b']);
+});
+
+test('Add offers running devices not on the canvas and stopped ones it can start, and says why when full', () => {
+  const devices = [
+    device('On'), device('Running'), device('Stopped', 'shutdown'), device('Real', 'shutdown', { canBoot: false }),
+    device('Gone', 'unavailable'),
+  ];
+  const candidates = addCandidates(devices, [member('test-on')]);
+  assert.deepEqual(candidates.running.map((entry) => entry.id), ['test-running']);
+  assert.deepEqual(candidates.startable.map((entry) => entry.id), ['test-stopped']);
+  assert.equal(addRefusal([member('a')]), null);
+  const full = Array.from({ length: CANVAS_LIMIT }, (_, index) => member(`m${index}`));
+  assert.match(addRefusal(full) ?? '', /up to 4 devices/);
+});
+
+test('The selection moves with the keyboard, follows removal and settles on entering', () => {
+  const members = [member('a'), member('b'), member('c')];
+  assert.equal(stepSelection(members, 'c', 1), 'a');
+  assert.equal(stepSelection(members, 'a', -1), 'c');
+  assert.equal(stepSelection(members, null, 1), 'a');
+  assert.equal(stepSelection([], 'a', 1), null);
+  assert.equal(selectionAfterRemoval(members, 'b', 'b'), 'c');
+  assert.equal(selectionAfterRemoval(members, 'c', 'c'), 'b');
+  assert.equal(selectionAfterRemoval(members, 'a', 'b'), 'b');
+  assert.equal(selectionAfterRemoval([member('a')], 'a', 'a'), null);
+  assert.equal(selectionOnEntering(members, 'b'), 'b');
+  assert.equal(selectionOnEntering(members, 'elsewhere'), 'a');
+  assert.equal(selectionOnEntering([], 'elsewhere'), 'elsewhere');
+  assert.equal(sidebarChoice(members, 'a'), 'select');
+  assert.equal(sidebarChoice(members, 'elsewhere'), 'leave');
+  assert.deepEqual(removeMember(members, 'b').map((entry) => entry.id), ['a', 'c']);
+});
+
+test('Each Mac keeps its own canvas in storage, and anything malformed is left out', () => {
+  const values = new Map<string, string>();
+  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
+  saveCanvasState(storage, 'host-a', { members: [member('a', 1, 2, 0.3)], seeded: true });
+  assert.ok(values.has(`${CANVAS_STORAGE_KEY}.host-a`));
+  assert.deepEqual(readCanvasState(storage, 'host-a'), { members: [member('a', 1, 2, 0.3)], seeded: true });
+  assert.deepEqual(readCanvasState(storage, 'host-b'), { members: [], seeded: false });
+  assert.deepEqual(parseCanvasState('not json'), { members: [], seeded: false });
+  const parsed = parseCanvasState(JSON.stringify({
+    seeded: true,
+    members: [
+      member('a'), member('a', 5), { id: 'b', x: 'left', y: 0, scale: 1 }, { id: 'c', x: 0, y: 0, scale: -1 },
+      member('d'), member('e'), member('f'), member('g'),
+    ],
+  }));
+  assert.deepEqual(parsed.members.map((entry) => entry.id), ['a', 'd', 'e', 'f']);
+});
+
+test('The title bar says how many devices and which is selected; only the selected streams at full rate', () => {
+  assert.equal(canvasSubtitle(1, null), '1 device');
+  assert.equal(canvasSubtitle(4, device('Test Watch')), '4 devices · Test Watch');
+  assert.equal(canvasFrameRate(true), 60);
+  assert.equal(canvasFrameRate(false), 30);
+});

@@ -1149,6 +1149,198 @@
     gap: 12px;
   }
 
+  /* MARK: Canvas */
+
+  /* The surface the canvas's devices stand on. Its dots move with the pan and scale with the zoom
+     (set from canvas.ts), and the world inside it is moved by one transform. */
+  .canvas-surface {
+    --canvas-dot: color-mix(in srgb, var(--secondary-text) 38%, transparent);
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background-color: var(--canvas-background);
+    background-image: radial-gradient(circle at center, var(--canvas-dot) 1px, transparent 1.4px);
+    background-size: 24px 24px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: grab;
+  }
+
+  .canvas-surface:active {
+    cursor: grabbing;
+  }
+
+  .canvas-world {
+    --canvas-zoom: 1;
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    transform-origin: 0 0;
+  }
+
+  .canvas-device {
+    position: absolute;
+    cursor: default;
+  }
+
+  /* The selected device stands above any it overlaps. */
+  .canvas-device[data-selected="true"] {
+    z-index: 1;
+  }
+
+  .stage.canvas-stage {
+    position: absolute;
+    inset: 0;
+    flex: none;
+    background: transparent;
+  }
+
+  .stage.canvas-stage:focus-visible {
+    outline: none;
+  }
+
+  /* Hugs the selected device's body; its width stays the same on screen at any zoom. */
+  .canvas-outline {
+    position: absolute;
+    inset: var(--margin);
+    border-radius: var(--outline-radius);
+    outline: calc(2px / var(--canvas-zoom)) solid var(--accent);
+    outline-offset: calc(3px / var(--canvas-zoom));
+    pointer-events: none;
+  }
+
+  /* The name above each device, drawn the same size at any zoom. */
+  .canvas-label-row {
+    position: absolute;
+    left: var(--margin);
+    bottom: calc(100% - var(--margin) + 6px / var(--canvas-zoom));
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    max-width: max(200px, calc(var(--box-width) * var(--canvas-zoom) + 24px));
+    transform: scale(calc(1 / var(--canvas-zoom)));
+    transform-origin: 0 100%;
+    white-space: nowrap;
+  }
+
+  .canvas-label {
+    min-width: 0;
+    overflow: hidden;
+    padding: 2px 8px;
+    border: 0;
+    border-radius: var(--radius-capsule);
+    background: transparent;
+    color: var(--secondary-text);
+    font-size: var(--text-callout);
+    font-weight: 500;
+    text-overflow: ellipsis;
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .canvas-label:hover {
+    background: var(--hover-fill);
+    color: var(--primary-text);
+  }
+
+  .canvas-label:active {
+    cursor: grabbing;
+  }
+
+  .canvas-device[data-selected="true"] .canvas-label {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
+  .canvas-remove {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--push-button);
+    color: var(--secondary-text);
+    opacity: 0;
+    transition: opacity 120ms;
+  }
+
+  .canvas-device:hover .canvas-remove,
+  .canvas-device[data-selected="true"] .canvas-remove,
+  .canvas-remove:focus-visible {
+    opacity: 1;
+  }
+
+  .canvas-remove:hover {
+    color: var(--primary-text);
+  }
+
+  /* The selected device's resize handle, at its body's bottom-right corner. */
+  .canvas-handle {
+    position: absolute;
+    right: var(--margin);
+    bottom: var(--margin);
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--on-accent);
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+    transform: translate(50%, 50%) scale(calc(1 / var(--canvas-zoom)));
+    cursor: nwse-resize;
+    touch-action: none;
+  }
+
+  .canvas-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 24px;
+    color: var(--secondary-text);
+    font-size: 12px;
+    text-align: center;
+    pointer-events: none;
+  }
+
+  .canvas-empty > * {
+    pointer-events: auto;
+  }
+
+  /* Add, the selected device's controls and Arrange, floating over the bottom of the canvas. */
+  .canvas-bar {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 0 16px 14px;
+    pointer-events: none;
+  }
+
+  .canvas-bar > * {
+    pointer-events: auto;
+  }
+
+  .canvas-bar > #toolbar {
+    padding: 0;
+    overflow: visible;
+  }
+
   .stage {
     position: relative;
     flex: 1;

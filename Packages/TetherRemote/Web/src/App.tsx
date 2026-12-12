@@ -10,7 +10,7 @@ import {
 } from './lib/devices.ts';
 import { FoldSender } from './lib/foldSender.ts';
 import { foldableDisplayLabel } from './lib/frame.ts';
-import { InputController } from './lib/input.ts';
+import { InputController, stagePoint } from './lib/input.ts';
 import { TouchStore, createStatisticsStore } from './lib/liveStore.ts';
 import { CrownTurner, hasDigitalCrown, rotateCrownArguments } from './lib/crown.ts';
 import { acceptsMedia } from './lib/mediaUpload.ts';
@@ -34,6 +34,10 @@ import {
 } from './lib/tools.ts';
 import { INSECURE_CONTEXT_MESSAGE, takePairingCode } from './lib/transport.ts';
 import { GridPanel } from './components/GridPanel.tsx';
+import { CanvasPanel } from './components/CanvasPanel.tsx';
+import type { CanvasEngine, CanvasHandle, CanvasZoomState } from './components/CanvasPanel.tsx';
+import { useCanvasModel } from './components/canvasModel.ts';
+import { addRefusal, canvasSubtitle, selectionAfterRemoval, selectionOnEntering } from './lib/canvas.ts';
 import { NewSimulatorDialog } from './components/NewSimulatorDialog.tsx';
 import { DuplicateEmulatorDialog, EditEmulatorDialog } from './components/EmulatorEditDialogs.tsx';
 import {
@@ -247,8 +251,31 @@ export function App() {
   // Imperative engine handles (not React render state).
   const protocolRef = useRef<Awaited<ReturnType<typeof loadProtocol>> | null>(null);
   const connectionRef = useRef<Connection | null>(null);
-  const mirrorRef = useRef<Mirror | null>(null);
-  const inputRef = useRef<InputController | null>(null);
+  // The single view's mirror and input. The page's actions go through `mirrorRef` and `inputRef`,
+  // which are the selected device's on the canvas while it shows, and these otherwise.
+  const mainMirrorRef = useRef<Mirror | null>(null);
+  const mainInputRef = useRef<InputController | null>(null);
+  const canvasActiveRef = useRef(false);
+  const canvasEnginesRef = useRef(new Map<string, CanvasEngine>());
+  const canvasHandleRef = useRef<CanvasHandle>(null);
+  const inputFactoryRef = useRef<((mirror: Mirror, stage: HTMLElement, touches: TouchStore) => InputController) | null>(null);
+  const activeEngine = useCallback((): CanvasEngine | null => (canvasActiveRef.current
+    ? canvasEnginesRef.current.get(selectedIdRef.current ?? '') ?? null
+    : null), []);
+  const mirrorRef = useMemo(() => ({
+    get current(): Mirror | null {
+      return canvasActiveRef.current ? activeEngine()?.mirror ?? null : mainMirrorRef.current;
+    },
+  }), [activeEngine]);
+  const inputRef = useMemo(() => ({
+    get current(): InputController | null {
+      return canvasActiveRef.current ? activeEngine()?.input ?? null : mainInputRef.current;
+    },
+  }), [activeEngine]);
+  /** Gives the keyboard to the screen the page's actions use. */
+  const focusStage = useCallback(() => {
+    (canvasActiveRef.current ? activeEngine()?.stage : stageRef.current)?.focus({ preventScroll: true });
+  }, [activeEngine]);
   const highlightStateRef = useRef<ElementHighlight | null>(null);
 
   // Core UI state.
@@ -258,11 +285,14 @@ export function App() {
     message: 'Connecting to Tether…',
   });
   const [hostName, setHostName] = useState('Tether');
+  /** The connected Mac's identifier, once the page knows it: the canvas is kept per Mac. */
+  const [hostId, setHostId] = useState<string | null>(null);
   const [devices, setDevices] = useState<Device[]>([]);
   const [devicesReady, setDevicesReady] = useState(false);
   const [selectedId, setSelectedId] = useState(() => readSelection());
   const [gridActive, setGridActive] = useState(false);
   const gridActiveRef = useRef(false);
+
   const focusStageOnReturn = useRef(false);
   const [bootingIds, setBootingIds] = useState(() => new Set<string>());
   const [shuttingDownIds, setShuttingDownIds] = useState(() => new Set<string>());
@@ -272,6 +302,12 @@ export function App() {
   const [agentStore, setAgentStore] = useState<AgentStore | null>(null);
   const [toolsTabRequest, setToolsTabRequest] = useState<{ id: string } | null>(null);
   const [showsFrame, setShowsFrame] = useState(() => readShowFrame());
+  const canvas = useCanvasModel(hostId, devices, devicesReady, showsFrame);
+  const canvasActive = canvas.active && !gridActive;
+  // Shown when the page opens, as it was left.
+  if (canvasActive && !canvasActiveRef.current && !gridActiveRef.current) canvasActiveRef.current = true;
+  const canvasMembersRef = useRef(canvas.members);
+  canvasMembersRef.current = canvas.members;
   const [showTouches, setShowTouches] = useState(() => readShowTouches());
   // Both change too often to be state of this component: see `lib/liveStore.ts`.
   const [touchStore] = useState(() => new TouchStore(readShowTouches()));
@@ -406,8 +442,9 @@ export function App() {
   const layoutHighlight = useCallback(() => {
     const mirror = mirrorRef.current;
     const protocol = protocolRef.current;
-    const overlay = overlayRef.current;
-    const highlight = highlightRef.current;
+    const engine = activeEngine();
+    const overlay = engine ? engine.overlay : overlayRef.current;
+    const highlight = engine ? engine.highlight : highlightRef.current;
     const active = highlightStateRef.current;
     if (!mirror || !protocol || !overlay || !highlight) return;
 
@@ -466,7 +503,7 @@ export function App() {
     } else {
       setExtraHighlights((prev) => (prev.length ? [] : prev));
     }
-  }, []);
+  }, [mirrorRef, activeEngine]);
 
   const handleHighlightChange = useCallback((active: ElementHighlight | null) => {
     highlightStateRef.current = active;
@@ -482,11 +519,11 @@ export function App() {
 
   const syncMirror = useCallback((list = devicesRef.current, chosenId = selectedIdRef.current) => {
     const connection = connectionRef.current;
-    const mirror = mirrorRef.current;
-    const input = inputRef.current;
+    const mirror = mainMirrorRef.current;
+    const input = mainInputRef.current;
     if (!connection || !mirror || !input) return;
     const device = list.find((entry) => entry.id === chosenId) ?? null;
-    if (gridActiveRef.current || !device || device.state !== 'booted' || !connection.isConnected
+    if (gridActiveRef.current || canvasActiveRef.current || !device || device.state !== 'booted' || !connection.isConnected
       || device.id === stoppedMirrorIdRef.current) {
       if (mirror.deviceId !== null) {
         input.cancelAll();
@@ -498,24 +535,117 @@ export function App() {
     }
   }, []);
 
+  /** Shows the state of the mirror the page's actions use, or of none. */
+  const publishMirror = useCallback(() => {
+    inputRef.current?.syncDisplay();
+    const m = mirrorRef.current;
+    setMirrorView({
+      deviceId: m?.deviceId ?? null,
+      status: m?.status ?? 'idle',
+      reason: m?.reason ?? '',
+      orientation: m?.orientation ?? 'portrait',
+      posture: m?.posture ?? null,
+      capabilities: m?.capabilities,
+      info: m?.info ?? null,
+      isModel3D: m?.isModel3D ?? false,
+    });
+    if (m && !canvasActiveRef.current) {
+      setZoomState({
+        mode: m.zoomState.mode,
+        canZoomIn: m.zoomState.canZoomIn,
+        canZoomOut: m.zoomState.canZoomOut,
+      });
+    }
+    layoutHighlight();
+  }, [inputRef, mirrorRef, layoutHighlight]);
+
   const toggleGrid = useCallback(() => {
     if (gridActiveRef.current) {
       setGridActive(false);
       return;
     }
     gridActiveRef.current = true;
+    if (canvasActiveRef.current) {
+      canvasActiveRef.current = false;
+      canvas.setActive(false);
+    }
     syncMirror();
     setGridActive(true);
-  }, [syncMirror]);
+  }, [syncMirror, canvas]);
 
   useLayoutEffect(() => {
     // The tiles dispose their mirrors during layout cleanup before the single mirror starts.
     if (gridActive || !gridActiveRef.current) return;
     gridActiveRef.current = false;
     syncMirror();
-    if (focusStageOnReturn.current) stageRef.current?.focus({ preventScroll: true });
+    if (focusStageOnReturn.current) focusStage();
     focusStageOnReturn.current = false;
-  }, [gridActive, syncMirror]);
+  }, [gridActive, syncMirror, focusStage]);
+
+  /** Chooses the selected device, as the page remembers it, and nothing else. */
+  const chooseSelection = useCallback((id: string) => {
+    selectedIdRef.current = id;
+    setSelectedId(id);
+    try {
+      if (remembersSelection(id)) localStorage.setItem(SELECTION_KEY, id);
+    } catch {
+      // Storage unavailable.
+    }
+  }, []);
+
+  const toggleCanvas = useCallback(() => {
+    if (canvasActiveRef.current) {
+      focusStageOnReturn.current = true;
+      canvas.setActive(false);
+      return;
+    }
+    canvasActiveRef.current = true;
+    // The single view's mirror stops: the canvas draws the selected device itself.
+    if (gridActiveRef.current) setGridActive(false);
+    else syncMirror();
+    setCapturesKeyboard(false);
+    mainInputRef.current?.setCapturesKeyboard(false);
+    setDesignTools((prev) => (prev.measuring || prev.magnifying ? { ...prev, measuring: false, magnifying: false } : prev));
+    canvas.setActive(true);
+    const next = selectionOnEntering(canvas.members, selectedIdRef.current);
+    if (next && next !== selectedIdRef.current) chooseSelection(next);
+    publishMirror();
+  }, [canvas, syncMirror, chooseSelection, publishMirror]);
+
+  useLayoutEffect(() => {
+    // The canvas's devices dispose their mirrors during layout cleanup before the single one starts.
+    if (canvas.active || !canvasActiveRef.current) return;
+    canvasActiveRef.current = false;
+    syncMirror();
+    publishMirror();
+    if (focusStageOnReturn.current) focusStage();
+    focusStageOnReturn.current = false;
+  }, [canvas.active, syncMirror, publishMirror, focusStage]);
+
+  // On the canvas the selection is always one of its devices, while it has any.
+  useEffect(() => {
+    if (!canvasActive || !canvas.members.length) return;
+    const next = selectionOnEntering(canvas.members, selectedId);
+    if (next && next !== selectedId) chooseSelection(next);
+  }, [canvasActive, canvas.members, selectedId, chooseSelection]);
+
+  // The selected device's mirror is the one the toolbar, the inspector and the shortcuts use.
+  useEffect(() => {
+    if (canvasActive) publishMirror();
+  }, [canvasActive, selectedId, publishMirror]);
+
+  const canvasEngine = useCallback((id: string, engine: CanvasEngine | null) => {
+    if (engine) canvasEnginesRef.current.set(id, engine);
+    else if (canvasEnginesRef.current.get(id)) canvasEnginesRef.current.delete(id);
+    if (id === selectedIdRef.current && canvasActiveRef.current) publishMirror();
+  }, [publishMirror]);
+
+  const canvasZoomChange = useCallback((zoom: CanvasZoomState) => {
+    if (canvasActiveRef.current) setZoomState(zoom);
+  }, []);
+
+  /** What the zoom controls and shortcuts act on: the canvas's surface, or the single mirror. */
+  const zoomTarget = useCallback(() => (canvasActiveRef.current ? canvasHandleRef.current : mainMirrorRef.current), []);
 
   // Bootstrap WASM protocol, Connection, Mirror and InputController once on mount.
   useEffect(() => {
@@ -546,28 +676,6 @@ export function App() {
       const agents = new AgentStore(connection);
       setAgentStore(agents);
 
-      const publishMirror = () => {
-        inputRef.current?.syncDisplay();
-        const m = mirrorRef.current;
-        if (!m) return;
-        setMirrorView({
-          deviceId: m.deviceId,
-          status: m.status,
-          reason: m.reason,
-          orientation: m.orientation,
-          posture: m.posture,
-          capabilities: m.capabilities,
-          info: m.info,
-          isModel3D: m.isModel3D,
-        });
-        setZoomState({
-          mode: m.zoomState.mode,
-          canZoomIn: m.zoomState.canZoomIn,
-          canZoomOut: m.zoomState.canZoomOut,
-        });
-        layoutHighlight();
-      };
-
       const mirror = new Mirror({
         protocol,
         connection,
@@ -583,10 +691,14 @@ export function App() {
           hinge: hingeRef.current,
           foldPanels: foldPanelsRef.current,
         },
-        onChange: publishMirror,
+        // While the canvas shows, its selected device's mirror is the one shown.
+        onChange: () => {
+          if (canvasActiveRef.current) mainInputRef.current?.syncDisplay();
+          else publishMirror();
+        },
       });
       mirror.setShowsFrame(readShowFrame());
-      mirrorRef.current = mirror;
+      mainMirrorRef.current = mirror;
 
       // Turns go out one call at a time; a failed turn says why once and drops the rest.
       const crown = new CrownTurner(
@@ -595,15 +707,16 @@ export function App() {
           .then((result) => { if (result.type === 'tool' && result.isError) throw new Error(result.text); }),
         (error) => showToast(forPeople(errorMessage(error))),
       );
-      const input = new InputController({
+      // The single view's input, and each canvas device's, are made alike.
+      const makeInput = (shown: Mirror, target: HTMLElement, touches: TouchStore) => new InputController({
         protocol,
         connection,
-        mirror,
-        stage,
-        touchVisuals: touchStore,
+        mirror: shown,
+        stage: target,
+        touchVisuals: touches,
         prepareText: (text) => {
           const typed = normalizeText(text);
-          const device = devicesRef.current.find((entry) => entry.id === mirror.deviceId);
+          const device = devicesRef.current.find((entry) => entry.id === shown.deviceId);
           const refusal = typingRefusal(device, typed);
           if (refusal) showToast(refusal);
           return refusal ? null : typed;
@@ -614,8 +727,10 @@ export function App() {
           return (turn) => crown.turn(deviceId, turn);
         },
       });
+      inputFactoryRef.current = makeInput;
+      const input = makeInput(mirror, stage, touchStore);
       input.setHeld(stageModeRef.current !== null);
-      inputRef.current = input;
+      mainInputRef.current = input;
 
       let devicesArrived = false;
       let toolsSession = 0;
@@ -623,6 +738,7 @@ export function App() {
       const unsubscribers = [
         connection.on('state', (state: ConnectionState) => {
           setConnectionState(state);
+          if (connection.config?.hostId) setHostId(connection.config.hostId);
           if (state.name === 'connected' && state.hostName) {
             setHostName(state.hostName);
           } else if (connection.config?.hostName) {
@@ -701,7 +817,8 @@ export function App() {
         globalThis.tetherStats = samples;
       }
       const statsTimer = setInterval(() => {
-        statisticsStore.set(mirror.statistics());
+        const shown = mirrorRef.current;
+        statisticsStore.set(shown?.statistics() ?? null);
         if (samples) {
           const entry = {
             visibility: document.visibilityState,
@@ -753,7 +870,7 @@ export function App() {
       clearTimeout(toastTimerRef.current);
       cleanupAll();
     };
-  }, [layoutHighlight, syncMirror, touchStore, statisticsStore]);
+  }, [layoutHighlight, publishMirror, syncMirror, touchStore, statisticsStore, mirrorRef]);
 
   const selectedDevice = useMemo(
     () => devices.find((device) => device.id === selectedId) ?? null,
@@ -799,13 +916,16 @@ export function App() {
 
   useEffect(() => {
     setPageTheme(theme.themeId, theme.mode);
-    mirrorRef.current?.syncAppearance();
+    mainMirrorRef.current?.syncAppearance();
+    for (const engine of canvasEnginesRef.current.values()) engine.mirror.syncAppearance();
   }, [theme]);
 
   // Keep the browser tab title updated.
   useEffect(() => {
     if (gridActive) {
       document.title = 'Devices – Tether';
+    } else if (canvasActive) {
+      document.title = 'Canvas – Tether';
     } else if (selectedDevice) {
       document.title = `${selectedDevice.name} – Tether`;
     } else if (connectionState.name === 'connected' && hostName) {
@@ -813,7 +933,7 @@ export function App() {
     } else {
       document.title = 'Tether';
     }
-  }, [gridActive, selectedDevice, connectionState.name, hostName]);
+  }, [gridActive, canvasActive, selectedDevice, connectionState.name, hostName]);
 
   // Sidebar controls.
   const showSidebar = useCallback((visible: boolean) => {
@@ -830,13 +950,7 @@ export function App() {
   }, [compact]);
 
   const selectDevice = useCallback((id: string) => {
-    selectedIdRef.current = id;
-    setSelectedId(id);
-    try {
-      if (remembersSelection(id)) localStorage.setItem(SELECTION_KEY, id);
-    } catch {
-      // Storage unavailable.
-    }
+    chooseSelection(id);
     if (compact) {
       setSidebarState('');
     }
@@ -845,13 +959,26 @@ export function App() {
       setGridActive(false);
       return;
     }
+    if (canvasActiveRef.current) {
+      // A device on the canvas is selected there; another shows alone, leaving the canvas.
+      if (canvasMembersRef.current.some((member) => member.id === id)) {
+        canvasHandleRef.current?.reveal(id);
+        const engine = canvasEnginesRef.current.get(id);
+        if (engine?.mirror.status === 'ended') engine.restart();
+        if (compact) engine?.stage.focus({ preventScroll: true });
+        return;
+      }
+      focusStageOnReturn.current = true;
+      canvas.setActive(false);
+      return;
+    }
     if (compact) stageRef.current?.focus({ preventScroll: true });
     const mirror = mirrorRef.current;
     if (mirror && mirror.deviceId === id && mirror.status === 'ended') {
       mirror.stop();
     }
     syncMirror(devicesRef.current, id);
-  }, [compact, syncMirror]);
+  }, [compact, syncMirror, chooseSelection, canvas]);
 
   const bootDevice = useCallback(async (device: Device) => {
     const connection = connectionRef.current;
@@ -891,7 +1018,7 @@ export function App() {
     const entries = deviceRowMenu(device, {
       tools: toolNameSet, mirroring, mirrorStopped, canCopy, canOpenWindow: typeof window.open === 'function', busy,
     });
-    return entries.map((entry) => (entry === 'separator'
+    const actions: DeviceAction[] = entries.map((entry) => (entry === 'separator'
       ? entry
       : {
         label: entry.label,
@@ -899,7 +1026,19 @@ export function App() {
         destructive: entry.destructive,
         onClick: () => runRowActionRef.current(device, entry.action),
       }));
-  }, [toolNameSet, mirrorView.deviceId, mirrorView.status, stoppedMirrorId, selectedId, bootingIds, shuttingDownIds]);
+    const onCanvas = canvas.isMember(device.id);
+    return [
+      ...actions,
+      'separator',
+      onCanvas
+        ? { label: 'Remove from Canvas', onClick: () => removeFromCanvasRef.current(device.id) }
+        : {
+          label: 'Add to Canvas',
+          disabled: Boolean(addRefusal(canvas.members)),
+          onClick: () => addToCanvasRef.current(device, false),
+        },
+    ];
+  }, [toolNameSet, mirrorView.deviceId, mirrorView.status, stoppedMirrorId, selectedId, bootingIds, shuttingDownIds, canvas]);
 
   const emulatorSaved = useCallback((message: string) => {
     setEditingEmulator(null);
@@ -1000,8 +1139,8 @@ export function App() {
     for (const old of screenshotUrlRef.current) URL.revokeObjectURL(old);
     screenshotUrlRef.current = [];
     setScreenshot(null);
-    stageRef.current?.focus({ preventScroll: true });
-  }, []);
+    focusStage();
+  }, [focusStage]);
 
   // Screen recording of the selected device, and auto-reset on disconnect.
   const isRecordingSelected = Boolean(recording && selectedId && recording.deviceId === selectedId);
@@ -1045,13 +1184,11 @@ export function App() {
   const inspectTreePoint = useCallback((event: Pick<PointerEvent, 'clientX' | 'clientY'>, tree: Pick<ElementTree, 'screen'>) => {
     const mirror = mirrorRef.current;
     const protocol = protocolRef.current;
-    const stage = stageRef.current;
+    const stage = canvasActiveRef.current ? activeEngine()?.stage : stageRef.current;
     if (!mirror || !protocol || !stage || !tree || mirror.status !== 'live' || !mirror.touchTarget) {
       return null;
     }
-    const bounds = stage.getBoundingClientRect();
-    const viewX = event.clientX - bounds.left + stage.scrollLeft;
-    const viewY = event.clientY - bounds.top + stage.scrollTop;
+    const { x: viewX, y: viewY } = stagePoint(stage, event);
     if (typeof mirror.treePointForView === 'function') {
       const mapped = mirror.treePointForView(viewX, viewY, tree.screen, protocol.quarterTurns(mirror.orientation));
       if (mapped !== undefined) return mapped;
@@ -1060,7 +1197,7 @@ export function App() {
     if (!picture) return null;
     const flat = mirror.flatPoint(viewX, viewY);
     return treePoint(flat.x, flat.y, tree.screen, picture, protocol.quarterTurns(mirror.orientation));
-  }, []);
+  }, [mirrorRef, activeEngine]);
 
   const handleInspectMove = useCallback((event: ReactPointerEvent) => {
     event.stopPropagation();
@@ -1171,7 +1308,7 @@ export function App() {
     setShowsFrame((prev) => {
       const next = !prev;
       try { localStorage.setItem(SHOW_FRAME_KEY, String(next)); } catch { /* ignore */ }
-      mirrorRef.current?.setShowsFrame(next);
+      mainMirrorRef.current?.setShowsFrame(next);
       return next;
     });
   }, []);
@@ -1185,10 +1322,10 @@ export function App() {
     setCapturesKeyboard((prev) => {
       const next = !prev;
       inputRef.current?.setCapturesKeyboard(next);
-      if (next) stageRef.current?.focus({ preventScroll: true });
+      if (next) focusStage();
       return next;
     });
-  }, []);
+  }, [inputRef, focusStage]);
 
   useEffect(() => {
     if (mirrorView.status !== 'live' && capturesKeyboard) {
@@ -1206,8 +1343,8 @@ export function App() {
 
   const closeViewInspector = useCallback(() => {
     setViewInspectorOpen(false);
-    stageRef.current?.focus({ preventScroll: true });
-  }, []);
+    focusStage();
+  }, [focusStage]);
 
   const comparisonUrlRef = useRef<string | null>(null);
   useEffect(() => () => {
@@ -1396,22 +1533,27 @@ export function App() {
   const reconnectMirror = useCallback(() => {
     const id = selectedIdRef.current;
     const mirror = mirrorRef.current;
-    if (!id || !mirror) return;
+    if (!id || (!mirror && !canvasActiveRef.current)) return;
     if (stoppedMirrorIdRef.current === id) {
       stoppedMirrorIdRef.current = null;
       setStoppedMirrorId(null);
     }
-    mirror.stop();
+    if (canvasActiveRef.current) {
+      activeEngine()?.restart();
+      return;
+    }
+    mirror?.stop();
     syncMirror(devicesRef.current, id);
-  }, [syncMirror]);
+  }, [syncMirror, mirrorRef, activeEngine]);
 
   /** The Mac's Stop Mirroring: the picture stops and the device keeps running. */
   const stopMirroring = useCallback((device: Device) => {
     stoppedMirrorIdRef.current = device.id;
     setStoppedMirrorId(device.id);
     inputRef.current?.cancelAll();
-    if (mirrorRef.current?.deviceId === device.id) mirrorRef.current.stop();
-  }, []);
+    const shown = mirrorRef.current;
+    if (shown?.deviceId === device.id) shown.stop();
+  }, [inputRef, mirrorRef]);
 
   /** Starts a stopped Android emulator without its saved state. */
   const coldBootDevice = useCallback(async (device: Device) => {
@@ -1468,6 +1610,39 @@ export function App() {
     }
   };
   runRowActionRef.current = runRowAction;
+
+  /** Puts a device on the canvas, starting it first when asked; selects it there. */
+  const addToCanvas = (device: Device, start: boolean) => {
+    const refusal = canvas.add(device);
+    if (refusal) {
+      showToast(refusal);
+      return;
+    }
+    if (start) void bootDevice(device);
+    if (canvasActiveRef.current) chooseSelection(device.id);
+  };
+  const addToCanvasRef = useRef(addToCanvas);
+  addToCanvasRef.current = addToCanvas;
+
+  /** Takes a device off the canvas; the selection moves to its neighbour when it was selected. */
+  const removeFromCanvas = (id: string) => {
+    const next = selectionAfterRemoval(canvas.members, id, selectedIdRef.current);
+    canvas.remove(id);
+    if (canvasActiveRef.current && next && next !== selectedIdRef.current) chooseSelection(next);
+  };
+  const removeFromCanvasRef = useRef(removeFromCanvas);
+  removeFromCanvasRef.current = removeFromCanvas;
+
+  const openAlone = useCallback((id: string) => {
+    chooseSelection(id);
+    focusStageOnReturn.current = true;
+    canvas.setActive(false);
+  }, [chooseSelection, canvas]);
+
+  const createCanvasInput = useCallback(
+    (mirror: Mirror, stage: HTMLDivElement, touches: TouchStore) => inputFactoryRef.current!(mirror, stage, touches),
+    [],
+  );
 
   const systemAction = useCallback(async (action: SystemActionName) => {
     const device = devicesRef.current.find((entry) => entry.id === selectedIdRef.current);
@@ -1563,21 +1738,21 @@ export function App() {
         toggleTools();
       } else if (!capturesKeyboard && !event.altKey && (event.code === 'Equal' || event.code === 'NumpadAdd')) {
         event.preventDefault();
-        mirrorRef.current?.zoomIn();
+        zoomTarget()?.zoomIn();
       } else if (!capturesKeyboard && !event.altKey && (event.code === 'Minus' || event.code === 'NumpadSubtract')) {
         event.preventDefault();
-        mirrorRef.current?.zoomOut();
+        zoomTarget()?.zoomOut();
       } else if (!capturesKeyboard && !event.altKey && event.code === 'Digit0') {
         event.preventDefault();
-        mirrorRef.current?.fitToWindow();
+        zoomTarget()?.fitToWindow();
       } else if (!capturesKeyboard && !event.altKey && event.code === 'Digit1') {
         event.preventDefault();
-        mirrorRef.current?.actualSize();
+        zoomTarget()?.actualSize();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [gridActive, viewInspectorOpen, inspectorAvailable, capturesKeyboard, toggleTools]);
+  }, [gridActive, viewInspectorOpen, inspectorAvailable, capturesKeyboard, toggleTools, zoomTarget]);
 
   // ⌘, opens Settings, as in the Mac app. While the keyboard is captured the keys are the device's.
   useEffect(() => {
@@ -1607,6 +1782,38 @@ export function App() {
     window.addEventListener('keydown', onKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
   }, [gridActive, capturesKeyboard, canShakeSelected, shake]);
+
+  const toolbar = (
+    <Toolbar
+      device={selectedDevice}
+      connected={connected}
+      mirrorStatus={mirrorView.status}
+      mirrorDeviceId={mirrorView.deviceId}
+      capabilities={activeCapabilities}
+      statistics={statisticsStore}
+      posture={mirrorView.posture}
+      pendingAngle={pendingFoldAngle}
+      capturingScreenshot={capturingScreenshot}
+      canRecord={canRecord}
+      canGoBack={canGoBack}
+      recording={isRecordingSelected}
+      recordingBusy={recordingBusy}
+      recordingStartedAt={recording?.startedAt ?? null}
+      onRetryMirror={selectDevice}
+      onPressButton={pressButton}
+      onGoBack={() => void goBack()}
+      onScreenshot={takeScreenshot}
+      onToggleRecording={toggleRecording}
+      onRotateLeft={() => rotateDevice('left')}
+      onRotateRight={() => rotateDevice('right')}
+      orientation={mirrorView.orientation}
+      onSetOrientation={(orientation) => void setOrientation(orientation)}
+      onFoldPosture={(posture) => fold({ type: 'posture', posture })}
+      onFoldAngle={(degrees) => fold({ type: 'hingeAngle', degrees })}
+      agents={agentStore}
+      onShowAgentActivity={showAgentActivity}
+    />
+  );
 
   return (
     <MacTooltipProvider>
@@ -1657,6 +1864,9 @@ export function App() {
           <Titlebar
             gridActive={gridActive}
             onToggleGrid={toggleGrid}
+            canvasActive={canvasActive}
+            onToggleCanvas={toggleCanvas}
+            canvasSubtitle={canvasActive ? canvasSubtitle(canvas.members.length, selectedDevice) : ''}
             device={gridActive ? null : selectedDevice}
             activeDisplayLabel={activeDisplayLabel}
             mirrorStatus={mirrorView.status}
@@ -1668,10 +1878,10 @@ export function App() {
             capturesKeyboard={capturesKeyboard}
             onToggleCaptureKeyboard={toggleCaptureKeyboard}
             zoom={zoomState}
-            onZoomOut={() => mirrorRef.current?.zoomOut()}
-            onZoomFit={() => mirrorRef.current?.fitToWindow()}
-            onZoomActual={() => mirrorRef.current?.actualSize()}
-            onZoomIn={() => mirrorRef.current?.zoomIn()}
+            onZoomOut={() => zoomTarget()?.zoomOut()}
+            onZoomFit={() => zoomTarget()?.fitToWindow()}
+            onZoomActual={() => zoomTarget()?.actualSize()}
+            onZoomIn={() => zoomTarget()?.zoomIn()}
             designTools={designTools}
             onChangeDesignTools={changeDesignTools}
             onPickComparison={pickComparison}
@@ -1713,7 +1923,7 @@ export function App() {
           />
 
           <Stage
-            hidden={gridActive}
+            hidden={gridActive || canvasActive}
             connection={connectionRef.current}
             mediaDeviceId={mediaDeviceId}
             mediaInputRef={mediaInputRef}
@@ -1759,37 +1969,42 @@ export function App() {
               onBoot={bootDevice}
               onShutdown={askToShutDown}
             />
-          ) : (
-            <Toolbar
-              device={selectedDevice}
-              connected={connected}
-              mirrorStatus={mirrorView.status}
-              mirrorDeviceId={mirrorView.deviceId}
-              capabilities={activeCapabilities}
-              statistics={statisticsStore}
-              posture={mirrorView.posture}
-              pendingAngle={pendingFoldAngle}
-              capturingScreenshot={capturingScreenshot}
-              canRecord={canRecord}
-              canGoBack={canGoBack}
-              recording={isRecordingSelected}
-              recordingBusy={recordingBusy}
-              recordingStartedAt={recording?.startedAt ?? null}
-              onRetryMirror={selectDevice}
-              onPressButton={pressButton}
-              onGoBack={() => void goBack()}
-              onScreenshot={takeScreenshot}
-              onToggleRecording={toggleRecording}
-              onRotateLeft={() => rotateDevice('left')}
-              onRotateRight={() => rotateDevice('right')}
-              orientation={mirrorView.orientation}
-              onSetOrientation={(orientation) => void setOrientation(orientation)}
-              onFoldPosture={(posture) => fold({ type: 'posture', posture })}
-              onFoldAngle={(degrees) => fold({ type: 'hingeAngle', degrees })}
-              agents={agentStore}
-              onShowAgentActivity={showAgentActivity}
+          ) : canvasActive ? (
+            <CanvasPanel
+              model={canvas}
+              devices={devices}
+              connection={connectionRef.current}
+              protocol={protocolRef.current}
+              codecPreference={streamCodec}
+              ready={connected && devicesReady}
+              waitingMessage={connected ? 'Loading devices…' : connectionState.message}
+              selectedId={selectedId}
+              showsFrame={showsFrame}
+              showTouches={showTouches}
+              capturesKeyboard={capturesKeyboard}
+              bootingIds={bootingIds}
+              shuttingDownIds={shuttingDownIds}
+              stoppedMirrorId={stoppedMirrorId}
+              stageMode={stageMode}
+              mediaDeviceId={mediaDeviceId}
+              mediaInputRef={mediaInputRef}
+              createInput={createCanvasInput}
+              onSelect={chooseSelection}
+              onOpenAlone={openAlone}
+              onAdd={(device, start) => addToCanvasRef.current(device, start)}
+              onRemove={(id) => removeFromCanvasRef.current(id)}
+              onBoot={(device) => void bootDevice(device)}
+              onStartMirroring={(device) => runRowActionRef.current(device, 'reconnect')}
+              onEngine={canvasEngine}
+              onSelectedMirrorChange={publishMirror}
+              onZoomChange={canvasZoomChange}
+              onInspectDown={handleInspectDown}
+              onInspectMove={handleInspectMove}
+              onInspectLeave={handleInspectLeave}
+              handleRef={canvasHandleRef}
+              toolbar={toolbar}
             />
-          )}
+          ) : toolbar}
 
           <div id="toast" className="toast" role="alert" hidden={!toastMessage}>
             {toastMessage}

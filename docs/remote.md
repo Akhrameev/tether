@@ -16,7 +16,7 @@ nothing to install. [`tether serve`](standalone.md) serves the same page on a Ma
 
 ### Mirror and control
 
-- A single device, or a live grid of several devices.
+- A single device, a live grid of several devices, or a canvas of up to four (below).
 - Trackpad and mouse scrolling are forwarded, a trackpad pinch zooms, and scrolling up from the
   bottom edge goes Home.
 - Shake, Mute, Control Center, Notification Center and Spotlight for iPhone and iPad simulators;
@@ -25,6 +25,32 @@ nothing to install. [`tether serve`](standalone.md) serves the same page on a Ma
 - The Design Tools' Magnifier and an orientation picker.
 - Media import into a simulator's Photos or an Android emulator's gallery, by drag and drop or
   More Actions ▸ Import Media….
+
+### The canvas
+
+The Canvas button in the title bar, beside Grid, lays several devices side by side on one dotted
+surface, each live and controlled where it stands. The browser remembers whether the canvas
+shows, which devices are on it and where, separately for each Mac it pairs with.
+
+- The first time it shows, the canvas takes the running devices. The + button beside the toolbar
+  adds a running device, or starts a stopped simulator or emulator and adds it; a device's context
+  menu, in the sidebar or on its name, has Add to Canvas and Remove from Canvas. A device on the
+  canvas that is not running shows a Start button in its place.
+- The canvas holds four devices. Neither the Mac app nor `tether serve` limits the streams one
+  browser runs; each device on the canvas costs the Mac a capture and an encoder and the browser a
+  decoder, so the page stops at the number the Grid shows at once.
+- Arrange lines the devices up in one row at their real proportions. Drag a device's name to move
+  it; the handle at the selected device's corner resizes it. A device that turns or folds keeps its
+  place and size.
+- Scroll or drag the background to pan, and pinch or ⌘-scroll (Control-scroll) to zoom; the
+  title bar's zoom buttons zoom the canvas, and Zoom to Fit shows every device. Scrolling or
+  pinching over a device goes to the device, as a touch does.
+- Clicking a device selects it, and the inspector, the toolbar and the keyboard follow the
+  selected device: screenshots, recording, the web element picker and the View Inspector act on
+  it. The Design Tools need the device shown alone. Choosing a device on the canvas in the
+  sidebar brings it into view; choosing another one shows it alone.
+- The selected device streams at up to 60 frames a second and the others at 30, each sized for
+  how large it is drawn; leaving the canvas or removing a device stops its stream.
 
 ### Creating and managing devices
 

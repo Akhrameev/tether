@@ -13,6 +13,7 @@ import {
   Keyboard,
   KeyboardOff,
   Layers3,
+  LayoutFreeform,
   LayoutGrid,
   Lock,
   Mic,
@@ -63,6 +64,11 @@ export interface ZoomControlsState {
 interface TitlebarProps {
   gridActive: boolean;
   onToggleGrid: () => void;
+  /** The canvas: several devices side by side. Exclusive with the Grid. */
+  canvasActive: boolean;
+  onToggleCanvas: () => void;
+  /** "4 devices · Apple Watch Ultra 4" while the canvas shows. */
+  canvasSubtitle: string;
   device: Device | null;
   activeDisplayLabel?: 'Cover' | 'Inner' | null;
   mirrorStatus: MirrorStatus;
@@ -122,6 +128,9 @@ interface TitlebarProps {
 export function Titlebar({
   gridActive,
   onToggleGrid,
+  canvasActive,
+  onToggleCanvas,
+  canvasSubtitle,
   device,
   activeDisplayLabel = null,
   mirrorStatus,
@@ -176,11 +185,14 @@ export function Titlebar({
 }: TitlebarProps) {
   const isAndroid = device?.platform === 'android';
   const hasPicture = mirrorStatus === 'live';
+  // The canvas zooms its whole surface, whether or not the selected device shows a picture.
+  const canZoom = canvasActive || hasPicture;
   const inspectorLabel = inspectorShown ? 'Hide Inspector' : 'Show Inspector';
   const frameLabel = showsFrame ? 'Hide Device Frame' : 'Show Device Frame';
   const keyboardLabel = capturesKeyboard ? 'Release Keyboard' : 'Capture Keyboard';
   const viewLabel = gridActive ? 'Switch to Single View' : 'Switch to Grid View';
-  const subtitle = device
+  const canvasLabel = canvasActive ? 'Show One Device' : 'Show Devices on a Canvas';
+  const subtitle = canvasActive ? canvasSubtitle : device
     ? [describeSystem(device), activeDisplayLabel].filter(Boolean).join(' · ')
     : '';
 
@@ -207,7 +219,7 @@ export function Titlebar({
           id="device-title"
           className="text-[13px] font-semibold leading-tight text-primary truncate"
         >
-          {gridActive ? 'Devices' : device?.name ?? 'Tether'}
+          {gridActive ? 'Devices' : canvasActive ? 'Canvas' : device?.name ?? 'Tether'}
         </h2>
         <p
           id="device-subtitle"
@@ -227,6 +239,17 @@ export function Titlebar({
             onClick={onToggleGrid}
           >
             <LayoutGrid size={16} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        </MacTooltip>
+        <MacTooltip label={canvasLabel}>
+          <button
+            type="button"
+            className="glass-button"
+            aria-label="Canvas"
+            aria-pressed={canvasActive}
+            onClick={onToggleCanvas}
+          >
+            <LayoutFreeform size={16} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </MacTooltip>
         <MacTooltip label={keyboardLabel}>
@@ -251,7 +274,7 @@ export function Titlebar({
               type="button"
               className="capsule-button"
               aria-label="Zoom Out"
-              disabled={!hasPicture || !zoom.canZoomOut}
+              disabled={!canZoom || !zoom.canZoomOut}
               onClick={onZoomOut}
             >
               <Icon name="zoom-out" className="icon w-4 h-4" />
@@ -264,7 +287,7 @@ export function Titlebar({
               className="capsule-button"
               aria-label="Zoom to Fit"
               aria-pressed={zoom.mode === 'fit'}
-              disabled={!hasPicture}
+              disabled={!canZoom}
               onClick={onZoomFit}
             >
               <Icon name="zoom-fit" className="icon w-4 h-4" />
@@ -277,7 +300,7 @@ export function Titlebar({
               className="capsule-button"
               aria-label="Actual Size"
               aria-pressed={zoom.mode === 1}
-              disabled={!hasPicture}
+              disabled={!canZoom}
               onClick={onZoomActual}
             >
               <Icon name="zoom-actual" className="icon w-4 h-4" />
@@ -289,7 +312,7 @@ export function Titlebar({
               type="button"
               className="capsule-button"
               aria-label="Zoom In"
-              disabled={!hasPicture || !zoom.canZoomIn}
+              disabled={!canZoom || !zoom.canZoomIn}
               onClick={onZoomIn}
             >
               <Icon name="zoom-in" className="icon w-4 h-4" />
@@ -300,7 +323,8 @@ export function Titlebar({
         <div className="capsule titlebar-capsule">
           {!gridActive && (
             <DesignToolsPopover
-              disabled={!hasPicture}
+              disabled={!hasPicture || canvasActive}
+              help={canvasActive ? 'Design Tools: open the device alone to use them' : undefined}
               state={designTools}
               onChange={onChangeDesignTools}
               onPickComparison={onPickComparison}
