@@ -365,7 +365,7 @@ folder; its browser page is offered capture only with `tether serve --browser-ne
 | `tether devices select [<device>]`, `tether devices remove <device>`, `tether devices unpair <device>`, `tether mirror start\|stop\|reconnect [<device>]` | `select_device`, `remove_device_from_list`, `unpair_device`, `start_mirroring`, `stop_mirroring`, `reconnect_mirroring` |
 | `tether screenshot [-o file]`, `tether elements [--interactive] [--refs [--all]] [--reading-order]` | `screenshot`, `describe_ui` |
 | `tether settle [--timeout <ms>] [--json]` | `settle` |
-| `tether watch [--fps n] [--native]` (the live screen for a person at a terminal; it needs a tty, so not for agents) | `screenshot`, repeatedly |
+| `tether watch [--fps n] [--native]` (the live screen for a person at a terminal; it needs a tty, so not for agents) | `watch_frame`, repeatedly (`screenshot` against an older Tether) |
 | `tether tap @eN`, `tether double-tap @eN`, `tether long-press @eN` (each accepts `--settle [--timeout <ms>]`) | `tap`, `double_tap`, `long_press` |
 | `tether swipe`, `tether drag`, `tether scroll`, `tether pinch` | `swipe`, `drag`, `scroll`, `pinch` |
 | `tether type [--clear]`, `tether fill`, `tether key`, `tether press [--hold ms]`, `tether crown <amount> [--ms]`, `tether system`, `tether rotate <orientation>`, `tether fold <closed\|half-open\|open\|degrees>`, `tether back`, `tether hide-keyboard` | `type_text`, `fill`, `press_key`, `press_button`, `rotate_crown`, `system_action`, `rotate`, `set_device_setting`, `go_back`, `hide_keyboard` |

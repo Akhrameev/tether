@@ -3340,7 +3340,10 @@ A name is 1 to 64 letters, digits, spaces and - _ . , ( ) ' +; load and delete a
                 "count",
                 "Ask for at most this many frames a second, 1 to 30. Default 10.",
             ),
-            Opt::flag("native", "Every device pixel, not one pixel per point."),
+            Opt::flag(
+                "native",
+                "Start from every device pixel, not one per point; no frame is larger than the terminal shows it.",
+            ),
             Opt::flag(
                 "force",
                 "Do not ask the terminal whether it shows Kitty graphics.",

@@ -124,6 +124,28 @@ pub fn fit(window: Window, image: (u32, u32)) -> Option<Cells> {
     })
 }
 
+/// The longest side, in pixels, an image needs to fill the box it is drawn in: the box [`fit`]
+/// gives `image` (only its shape counts), or the whole room above the status line when the image
+/// is not known yet. `None` when the terminal does not say how big it is in pixels, or there is
+/// no room.
+pub fn longest_edge(window: Window, image: Option<(u32, u32)>) -> Option<u32> {
+    if window.width == 0 || window.height == 0 || window.rows < 2 || window.columns == 0 {
+        return None;
+    }
+    let cell_width = f64::from(window.width) / f64::from(window.columns);
+    let cell_height = f64::from(window.height) / f64::from(window.rows);
+    let (columns, rows) = match image {
+        Some(image) => {
+            let cells = fit(window, image)?;
+            (cells.columns, cells.rows)
+        }
+        None => (window.columns, window.rows - 1),
+    };
+    let width = f64::from(columns) * cell_width;
+    let height = f64::from(rows) * cell_height;
+    Some(width.max(height).ceil() as u32)
+}
+
 /// Draws `png` over `cells`, replacing what was last drawn with the same ids: the cursor is
 /// moved there, then the image is transmitted and displayed (`a=T`) without replies (`q=2`) and
 /// without moving the cursor (`C=1`). The update is marked as one (mode 2026), so a terminal
@@ -303,6 +325,26 @@ pub mod tests {
         // A sliver still shows one cell each way at least.
         let cells = fit(window(2, 1, 0, 0), (402, 874)).unwrap();
         assert_eq!((cells.columns, cells.rows), (1, 1));
+    }
+
+    #[test]
+    fn the_longest_edge_is_the_box_the_image_is_drawn_in() {
+        // Cells of 10 by 20 pixels: a phone fills 49 rows, 980 pixels, of a wide terminal.
+        let wide = window(50, 200, 2000, 1000);
+        assert_eq!(longest_edge(wide, Some((402, 874))), Some(980));
+        // Only the shape counts: the same phone at native resolution needs the same box.
+        assert_eq!(longest_edge(wide, Some((1206, 2622))), Some(980));
+        // Turned, it fills the width of a narrow one.
+        assert_eq!(
+            longest_edge(window(60, 60, 600, 1200), Some((874, 402))),
+            Some(600)
+        );
+        // Before the first frame, the whole room above the status line.
+        assert_eq!(longest_edge(wide, None), Some(2000));
+        assert_eq!(longest_edge(window(50, 20, 200, 1000), None), Some(980));
+        // A terminal that gives no pixel size, or no room, asks for no limit.
+        assert_eq!(longest_edge(window(50, 200, 0, 0), Some((402, 874))), None);
+        assert_eq!(longest_edge(window(1, 80, 800, 20), Some((402, 874))), None);
     }
 
     #[test]

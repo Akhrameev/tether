@@ -54,13 +54,19 @@ next to an agent or over SSH. It works in terminals with the Kitty graphics prot
 Ghostty, kitty and WezTerm; in others it says so and exits. It is view only: no taps or keys reach
 the device. `q`, Esc or Control-C quits.
 
-`--fps <count>` sets the most frames asked for each second (1 to 30, 10 by default), `--native`
-asks for every device pixel instead of one per point, and `--force` skips the question it puts to
-the terminal first. `--device` picks the device, as for `tether screenshot`, and after
+`--fps <count>` sets the most frames asked for each second (1 to 30, 10 by default), and
+`--force` skips the question it puts to the terminal first. Frames are one image pixel per point
+unless the terminal shows them smaller: when it reports its size in pixels, no frame is larger than
+the box it is drawn in. `--native` starts from every device pixel instead, so the picture is as
+sharp as that box allows. `--device` picks the device, as for `tether screenshot`, and after
 `tether connect` it shows a device on the other Mac.
 
-Each frame is a `screenshot` call, listed like any other: while it runs, these calls soon push older
-ones out of Tether's activity list, and `tether headless` prints a line for each.
+Each frame is a `watch_frame` call that names the frame already on screen, so while the screen is
+still Tether answers in a few bytes instead of sending the picture again. Tether's activity list
+shows the whole view as one entry, "Watching the screen", from the first frame until a few seconds
+after the last, with how long it lasted; it does not mark the device as being used by an agent,
+and `tether headless` prints a line when it starts and one when it ends. Against a Tether older
+than `watch_frame`, each frame is a `screenshot` call, listed like any other.
 
 ## Approvals in a terminal
 

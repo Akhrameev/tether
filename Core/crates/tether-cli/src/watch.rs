@@ -1,9 +1,12 @@
 //! `tether watch`: a device's live screen in a terminal that shows images with the Kitty
 //! graphics protocol. View only; nothing is sent to the device.
 //!
-//! It asks the `screenshot` tool for one PNG after another over one connection, so it works the
-//! same against the app, the standalone daemon and a remote address. One call is in flight at a
-//! time, on a thread of its own, so a slow one never delays quitting.
+//! It asks the `watch_frame` tool for one frame after another over one connection, so it works
+//! the same against the app, the standalone daemon and a remote address. Each call names the frame
+//! already on screen, so a still screen comes back as a short "unchanged" line, and asks for no
+//! more pixels than the box the image is drawn in. A Tether older than `watch_frame` gets
+//! `screenshot` calls instead, and frames are compared here. One call is in flight at a time, on a
+//! thread of its own, so a slow one never delays quitting.
 
 mod kitty;
 mod tty;
@@ -22,7 +25,9 @@ use kitty::{Answer, Cells, Window};
 pub const DEFAULT_FPS: u32 = 10;
 pub const MAXIMUM_FPS: u32 = 30;
 
-const TOOL: &str = "screenshot";
+/// The tool for each frame, and the one a Tether without it is asked instead.
+const FRAME_TOOL: &str = "watch_frame";
+const SCREENSHOT_TOOL: &str = "screenshot";
 /// The image and placement every frame is drawn as ("teth"), unlikely to be another program's.
 const IMAGE: u32 = 0x7465_7468;
 const PLACEMENT: u32 = 1;
@@ -72,12 +77,40 @@ trait Screen {
     fn wait(&mut self, timeout: Duration) -> Event;
 }
 
+/// One frame as it arrived.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Frame {
+    Image(Vec<u8>),
+    /// The same as the last image.
+    Unchanged,
+}
+
 /// Where the frames come from, one at a time.
 trait Frames {
-    /// Starts fetching a frame. Only called when none is being fetched.
-    fn request(&mut self);
-    /// The frame's PNG, if it has arrived.
-    fn take(&mut self) -> Option<Result<Vec<u8>, End>>;
+    /// Starts fetching a frame no larger than `longest_edge` pixels on its longest side, if
+    /// given. Only called when none is being fetched.
+    fn request(&mut self, longest_edge: Option<u32>);
+    /// The frame, if it has arrived.
+    fn take(&mut self) -> Option<Result<Frame, End>>;
+}
+
+/// The size limit asked for, worked out again only when the window or the way the image faces
+/// changes, so that rounding never makes it, and with it the frame, change from one to the next.
+#[derive(Default)]
+struct Limit {
+    key: Option<(Window, Option<bool>)>,
+    value: Option<u32>,
+}
+
+impl Limit {
+    fn get(&mut self, window: Window, image: Option<(u32, u32)>) -> Option<u32> {
+        let key = (window, image.map(|(width, height)| width > height));
+        if self.key != Some(key) {
+            self.key = Some(key);
+            self.value = kitty::longest_edge(window, image);
+        }
+        self.value
+    }
 }
 
 /// The screen while the view is on it: leaves it as it was when dropped, however the view ends.
@@ -200,12 +233,13 @@ fn draw_frames(
     screen.write(ENTER)?;
     let mut drawn = Drawn::default();
     let mut rate = Rate::default();
+    let mut limit = Limit::default();
     let mut next = Instant::now();
     let mut fetching = false;
     loop {
         let now = Instant::now();
         if !fetching && now >= next {
-            frames.request();
+            frames.request(limit.get(screen.window(), drawn.size));
             fetching = true;
             next = now + interval;
         }
@@ -234,11 +268,12 @@ fn draw_frames(
         };
         fetching = false;
         let png = match frame {
-            Ok(png) => png,
+            Ok(Frame::Image(png)) => Some(png),
+            Ok(Frame::Unchanged) => None,
             Err(end) => return Ok(end),
         };
         rate.count(Instant::now());
-        if png != drawn.png {
+        if let Some(png) = png.filter(|png| *png != drawn.png) {
             let Some(size) = kitty::png_size(&png) else {
                 return Ok(End::Failed(Failure::new(
                     exit::FAILED,
@@ -253,49 +288,128 @@ fn draw_frames(
     }
 }
 
-/// The PNG in the `screenshot` tool's result.
-fn png_of(result: Value) -> Result<Vec<u8>, End> {
+/// The content blocks of a tool's result, or how the view ends when it is an error.
+fn blocks(result: &Value) -> Result<&[Value], End> {
     if result.get("isError").and_then(Value::as_bool) == Some(true) {
-        return Err(End::Tool(result));
+        return Err(End::Tool(result.clone()));
     }
-    result
+    Ok(result
         .get("content")
         .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|block| block.get("type").and_then(Value::as_str) == Some("image"))
+        .map_or(&[], Vec::as_slice))
+}
+
+/// The decoded data of the first block of `kind`.
+fn block_data(blocks: &[Value], kind: &str) -> Option<Vec<u8>> {
+    blocks
+        .iter()
+        .find(|block| block.get("type").and_then(Value::as_str) == Some(kind))
         .and_then(|block| block.get("data").and_then(Value::as_str))
         .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok())
-        .ok_or_else(|| {
-            End::Failed(Failure::new(
-                exit::FAILED,
-                "Tether sent a screenshot without an image.",
-            ))
-        })
+}
+
+fn without_image() -> End {
+    End::Failed(Failure::new(
+        exit::FAILED,
+        "Tether sent a screenshot without an image.",
+    ))
+}
+
+/// The PNG in the `screenshot` tool's result.
+fn png_of(result: Value) -> Result<Vec<u8>, End> {
+    block_data(blocks(&result)?, "image").ok_or_else(without_image)
+}
+
+/// The frame in a `watch_frame` result, and its token for the next call. An unchanged frame keeps
+/// the token it was asked with.
+fn frame_of(result: Value) -> Result<(Frame, Option<String>), End> {
+    let blocks = blocks(&result)?;
+    let line: Option<Value> = blocks
+        .iter()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|block| block.get("text").and_then(Value::as_str))
+        .find_map(|text| serde_json::from_str(text).ok());
+    let token = line
+        .as_ref()
+        .and_then(|line| line.get("frame"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let unchanged = line
+        .as_ref()
+        .and_then(|line| line.get("unchanged"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    if unchanged {
+        return Ok((Frame::Unchanged, token));
+    }
+    let png = block_data(blocks, "image").ok_or_else(without_image)?;
+    Ok((Frame::Image(png), token))
+}
+
+/// How the frames are asked for.
+enum Source {
+    /// `watch_frame`, with these arguments besides the size limit and the frame already had.
+    WatchFrame(Map<String, Value>),
+    /// `screenshot`, for a Tether without `watch_frame`: always the whole image.
+    Screenshot(Map<String, Value>),
+}
+
+impl Source {
+    fn tool(&self) -> &'static str {
+        match self {
+            Self::WatchFrame(_) => FRAME_TOOL,
+            Self::Screenshot(_) => SCREENSHOT_TOOL,
+        }
+    }
+
+    /// Takes one frame. `have` is the token of the last image, kept up to date.
+    fn fetch(
+        &self,
+        session: &mut Session,
+        longest_edge: Option<u32>,
+        have: &mut Option<String>,
+    ) -> Result<Frame, End> {
+        match self {
+            Self::WatchFrame(arguments) => {
+                let mut arguments = arguments.clone();
+                if let Some(edge) = longest_edge {
+                    arguments.insert("max_long_edge".into(), json!(edge));
+                }
+                if let Some(token) = have.as_ref() {
+                    arguments.insert("have".into(), json!(token));
+                }
+                let result = session.call(FRAME_TOOL, arguments).map_err(End::Failed)?;
+                let (frame, token) = frame_of(result)?;
+                if matches!(frame, Frame::Image(_)) || token.is_none() {
+                    *have = token;
+                }
+                Ok(frame)
+            }
+            Self::Screenshot(arguments) => session
+                .call(SCREENSHOT_TOOL, arguments.clone())
+                .map_err(End::Failed)
+                .and_then(png_of)
+                .map(Frame::Image),
+        }
+    }
 }
 
 /// Frames from Tether, each fetched by a thread that owns the connection.
 struct Fetched {
-    ask: Sender<()>,
-    got: Receiver<Result<Vec<u8>, End>>,
+    ask: Sender<Option<u32>>,
+    got: Receiver<Result<Frame, End>>,
 }
 
 impl Fetched {
     /// `wake` is written to when a frame arrives.
-    fn start(
-        mut session: Session,
-        arguments: Map<String, Value>,
-        mut wake: impl Write + Send + 'static,
-    ) -> Self {
-        let (ask, asked) = channel::<()>();
+    fn start(mut session: Session, source: Source, mut wake: impl Write + Send + 'static) -> Self {
+        let (ask, asked) = channel::<Option<u32>>();
         let (give, got) = channel();
         // Not joined: it ends when `ask` is dropped, or with the process in the middle of a call.
         std::thread::spawn(move || {
-            for () in asked {
-                let frame = session
-                    .call(TOOL, arguments.clone())
-                    .map_err(End::Failed)
-                    .and_then(png_of);
+            let mut have = None;
+            for longest_edge in asked {
+                let frame = source.fetch(&mut session, longest_edge, &mut have);
                 if give.send(frame).is_err() {
                     break;
                 }
@@ -308,12 +422,12 @@ impl Fetched {
 }
 
 impl Frames for Fetched {
-    fn request(&mut self) {
+    fn request(&mut self, longest_edge: Option<u32>) {
         // A thread that is gone is reported by `take`.
-        let _ = self.ask.send(());
+        let _ = self.ask.send(longest_edge);
     }
 
-    fn take(&mut self) -> Option<Result<Vec<u8>, End>> {
+    fn take(&mut self) -> Option<Result<Frame, End>> {
         match self.got.try_recv() {
             Ok(frame) => Some(frame),
             Err(TryRecvError::Empty) => None,
@@ -347,6 +461,37 @@ fn check_terminal() -> Result<(), i32> {
     Err(exit::FAILED)
 }
 
+/// `watch_frame` when this Tether offers it, else `screenshot`, with the arguments every call
+/// takes; `None` when it offers neither. `tools` is what `tools/list` returned.
+fn source(tools: &[Value], request: &Request, device: Option<&str>) -> Option<Source> {
+    let named = |name: &str| {
+        tools
+            .iter()
+            .find(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
+    };
+    let (tool, frames) = match named(FRAME_TOOL) {
+        Some(tool) => (tool, true),
+        None => (named(SCREENSHOT_TOOL)?, false),
+    };
+    let mut arguments = Map::new();
+    if !frames {
+        arguments.insert("format".into(), json!("png"));
+    }
+    if request.native {
+        arguments.insert("resolution".into(), json!("native"));
+    }
+    if let Some(device) = device
+        && has_property(tool, "device")
+    {
+        arguments.insert("device".into(), json!(device));
+    }
+    Some(if frames {
+        Source::WatchFrame(arguments)
+    } else {
+        Source::Screenshot(arguments)
+    })
+}
+
 /// Runs `tether watch` and returns the exit status.
 pub fn run(request: &Request, mut options: Options, device: Option<&str>) -> i32 {
     if !io::stdout().is_terminal() {
@@ -364,24 +509,17 @@ pub fn run(request: &Request, mut options: Options, device: Option<&str>) -> i32
         Ok(session) => session,
         Err(failure) => return crate::fail(&failure),
     };
-    let tool = match session.require(TOOL) {
-        Ok(tool) => tool,
-        Err(failure) => return crate::fail(&failure),
+    let Some(source) = source(&session.tools, request, device) else {
+        let failure = session
+            .require(SCREENSHOT_TOOL)
+            .expect_err("source finds screenshot when it is offered");
+        return crate::fail(&failure);
     };
-    let mut arguments = Map::new();
-    arguments.insert("format".into(), json!("png"));
-    if request.native {
-        arguments.insert("resolution".into(), json!("native"));
-    }
-    if let Some(device) = device
-        && has_property(tool, "device")
-    {
-        arguments.insert("device".into(), json!(device));
-    }
+    let tool = source.tool();
 
     let end = tty::Terminal::open()
         .and_then(|mut terminal| {
-            let mut frames = Fetched::start(session, arguments, terminal.waker()?);
+            let mut frames = Fetched::start(session, source, terminal.waker()?);
             let interval = Duration::from_secs(1) / request.fps.clamp(1, MAXIMUM_FPS);
             Ok(view(&mut terminal, &mut frames, interval, device))
         })
@@ -398,7 +536,7 @@ pub fn run(request: &Request, mut options: Options, device: Option<&str>) -> i32
         End::Tool(result) => render::show(
             &result,
             &render::Output {
-                tool: TOOL,
+                tool,
                 json: false,
                 save_to: None,
                 path_only: false,
@@ -471,24 +609,32 @@ mod tests {
 
     /// Frames from a script, each there as soon as it is asked for; then the person quits.
     struct FakeFrames {
-        frames: VecDeque<Result<Vec<u8>, End>>,
+        frames: VecDeque<Result<Frame, End>>,
         asked: usize,
+        /// The size limit of each request.
+        limits: Vec<Option<u32>>,
     }
 
     impl FakeFrames {
         fn new(frames: Vec<Result<Vec<u8>, End>>) -> Self {
+            Self::of(frames.into_iter().map(|f| f.map(Frame::Image)).collect())
+        }
+
+        fn of(frames: Vec<Result<Frame, End>>) -> Self {
             Self {
                 frames: frames.into(),
                 asked: 0,
+                limits: Vec::new(),
             }
         }
     }
 
     impl Frames for FakeFrames {
-        fn request(&mut self) {
+        fn request(&mut self, longest_edge: Option<u32>) {
             self.asked += 1;
+            self.limits.push(longest_edge);
         }
-        fn take(&mut self) -> Option<Result<Vec<u8>, End>> {
+        fn take(&mut self) -> Option<Result<Frame, End>> {
             Some(
                 self.frames
                     .pop_front()
@@ -592,10 +738,10 @@ mod tests {
     fn a_panic_restores_the_terminal() {
         struct Panics;
         impl Frames for Panics {
-            fn request(&mut self) {
+            fn request(&mut self, _: Option<u32>) {
                 panic!("on purpose");
             }
-            fn take(&mut self) -> Option<Result<Vec<u8>, End>> {
+            fn take(&mut self) -> Option<Result<Frame, End>> {
                 None
             }
         }
@@ -656,5 +802,134 @@ mod tests {
         assert!(matches!(png_of(result), Ok(png) if png == b"hello"));
         let empty = json!({"content": [{"type": "text", "text": "?"}]});
         assert!(matches!(png_of(empty), Err(End::Failed(_))));
+    }
+
+    #[test]
+    fn an_unchanged_frame_draws_nothing_and_still_counts() {
+        let mut screen = FakeScreen::new(&[]);
+        let mut frames = FakeFrames::of(vec![
+            Ok(Frame::Image(png(402, 874, 100))),
+            Ok(Frame::Unchanged),
+            Ok(Frame::Unchanged),
+            Ok(Frame::Image(png(402, 874, 101))),
+            Ok(Frame::Unchanged),
+        ]);
+        let end = view(
+            &mut screen,
+            &mut frames,
+            Duration::ZERO,
+            Some("Test iPhone"),
+        );
+        assert!(matches!(end, End::Stopped(exit::OK)));
+        assert_eq!(frames.asked, 6);
+        assert_eq!(screen.images(), 2);
+        assert!(screen.text().contains("Test iPhone · 402×874 · q to quit"));
+        screen.assert_restored();
+    }
+
+    #[test]
+    fn frames_are_asked_for_no_larger_than_their_box() {
+        // Cells of 10 by 20 pixels: before the first frame the room (2000 wide), then the 980
+        // pixels a phone's height fills, and no more questions about it while nothing changes.
+        let mut screen = FakeScreen::new(&[]);
+        let mut frames = FakeFrames::new(vec![
+            Ok(png(1206, 2622, 0)),
+            Ok(png(450, 980, 0)),
+            Ok(png(450, 980, 0)),
+            // Turned: the box is now the terminal's whole width.
+            Ok(png(980, 450, 0)),
+        ]);
+        view(&mut screen, &mut frames, Duration::ZERO, None);
+        assert_eq!(
+            frames.limits,
+            [Some(2000), Some(980), Some(980), Some(980), Some(2000)]
+        );
+
+        // A terminal that does not give its size in pixels is asked nothing new.
+        let mut screen = FakeScreen::new(&[]);
+        screen.window.width = 0;
+        screen.window.height = 0;
+        let mut frames = FakeFrames::new(vec![Ok(png(402, 874, 0))]);
+        view(&mut screen, &mut frames, Duration::ZERO, None);
+        assert_eq!(frames.limits, [None, None]);
+    }
+
+    #[test]
+    fn a_resized_window_asks_for_its_new_box() {
+        let mut limit = Limit::default();
+        let wide = Window {
+            rows: 50,
+            columns: 200,
+            width: 2000,
+            height: 1000,
+        };
+        assert_eq!(limit.get(wide, Some((402, 874))), Some(980));
+        let taller = Window {
+            rows: 100,
+            height: 2000,
+            ..wide
+        };
+        assert_eq!(limit.get(taller, Some((402, 874))), Some(1980));
+        // The same shape at another size does not move it, so frames keep their size.
+        assert_eq!(limit.get(taller, Some((909, 1980))), Some(1980));
+    }
+
+    #[test]
+    fn an_older_tether_is_asked_for_screenshots() {
+        let request = Request {
+            fps: 10,
+            native: true,
+            force: false,
+        };
+        let with_device = json!({"inputSchema": {"properties": {"device": {}}}});
+        let tool = |name: &str| {
+            let mut tool = with_device.clone();
+            tool["name"] = json!(name);
+            tool
+        };
+        let new = [tool("screenshot"), tool("watch_frame")];
+        let Some(Source::WatchFrame(arguments)) = source(&new, &request, Some("Test iPhone"))
+        else {
+            panic!("watch_frame not chosen");
+        };
+        assert_eq!(
+            Value::Object(arguments),
+            json!({"resolution": "native", "device": "Test iPhone"})
+        );
+
+        let old = [tool("screenshot")];
+        let Some(Source::Screenshot(arguments)) = source(&old, &request, None) else {
+            panic!("screenshot not chosen");
+        };
+        assert_eq!(
+            Value::Object(arguments),
+            json!({"format": "png", "resolution": "native"})
+        );
+        assert!(source(&[], &request, None).is_none());
+    }
+
+    #[test]
+    fn the_watch_frame_result_gives_the_frame_and_its_token() {
+        let image = json!({"content": [
+            {"type": "image", "mimeType": "image/png", "data": "aGVsbG8="},
+            {"type": "text", "text": r#"{"frame":"00000000000000a1","unchanged":false,"width":402,"height":874}"#},
+        ]});
+        let (frame, token) = frame_of(image).unwrap();
+        assert_eq!(frame, Frame::Image(b"hello".to_vec()));
+        assert_eq!(token.as_deref(), Some("00000000000000a1"));
+
+        let unchanged = json!({"content": [
+            {"type": "text", "text": r#"{"frame":"00000000000000a1","unchanged":true,"width":402,"height":874}"#},
+        ]});
+        let (frame, token) = frame_of(unchanged).unwrap();
+        assert_eq!(frame, Frame::Unchanged);
+        assert_eq!(token.as_deref(), Some("00000000000000a1"));
+
+        // Neither an image nor "unchanged": not a frame.
+        let empty = json!({"content": [{"type": "text", "text": "{}"}]});
+        assert!(matches!(frame_of(empty), Err(End::Failed(_))));
+        let error =
+            json!({"isError": true, "content": [{"type": "text", "text": "No such device."}]});
+        assert!(matches!(frame_of(error), Err(End::Tool(_))));
     }
 }
