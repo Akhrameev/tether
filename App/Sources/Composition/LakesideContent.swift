@@ -304,35 +304,63 @@ enum LakesideContent {
 
     // MARK: Accessibility
 
-    /// An audit of the screen the iPhone shows, made from its elements: controls smaller than
-    /// 44×44 points are flagged, as Tether's audit flags them. VoiceOver goes through the elements
-    /// in reading order.
-    static func accessibility(screens: LakesideScreens = .main) -> FakeAccessibilityService {
+    /// What Tether's audit reports on the listing when Lakeside runs with
+    /// `-LakesideAuditFaults YES`, the three faults its README describes: Save to favorites drawn
+    /// at 24 points with no larger hit area, "Dolomites, Italy" in a grey with too little
+    /// contrast against the sheet, and the photo without a label. The titles and advice are the
+    /// audit's own. VoiceOver goes through the iPhone's elements in reading order, the photo
+    /// without its label.
+    static func accessibility(appearance: Appearance = .dark, screens: LakesideScreens = .main) -> FakeAccessibilityService {
         let elements = screens.layout(of: .iPhone).elements
+        func element(_ identifier: String) -> LakesideScreens.Element? { elements.first { $0.identifier == identifier } }
+        func audited(_ element: LakesideScreens.Element, label: String?? = .none, frame: CGRect? = nil) -> AccessibilityAuditElement {
+            AccessibilityAuditElement(
+                role: element.role, label: label ?? element.label, identifier: element.identifier, frame: frame ?? element.rect)
+        }
         var issues: [AccessibilityIssue] = []
-        for (index, element) in elements.enumerated()
-        where element.role == "Button" && (element.rect.width < 44 || element.rect.height < 44) {
-            let size = "\(Int(element.rect.width.rounded()))×\(Int(element.rect.height.rounded()))"
+        if let save = element("save_favorite") {
+            let small = CGRect(x: save.rect.midX - 12, y: save.rect.midY - 12, width: 24, height: 24)
             issues.append(AccessibilityIssue(
-                id: "touch-target-\(index)", check: "touch-target", severity: .warning,
-                elements: [AccessibilityAuditElement(role: element.role, label: element.label, identifier: element.identifier, frame: element.rect)],
-                title: "Touch target is \(size) pt, smaller than 44×44 pt",
-                why: "Small targets are hard to hit for people with limited dexterity.",
-                fix: "Make the tappable area at least 44×44 pt."
+                id: "touch-target-1", check: "touch-target", severity: .error, elements: [audited(save, frame: small)],
+                title: "Touch target is 24×24 pt, smaller than 44×44 pt",
+                why: "Small targets are hard to hit for people with limited dexterity or tremor and easy to miss for everyone; Apple's guidelines ask for 44×44 pt and WCAG 2.2 for at least 24×24 pt.",
+                fix: "Make the tappable area at least 44×44 pt, for example with padding or a larger content shape, while keeping the visible size if needed."
             ))
         }
-        let warnings = issues.count
+        if let location = element("location") {
+            // Lakeside's grey (`#B8BCC4`, `#4A4D55` in dark) against the sheet in the screenshot.
+            let (ratio, colours) = appearance == .dark ? ("2.1", "#4A4D55 on #16171C") : ("1.9", "#B8BCC4 on #FFFFFF")
+            issues.append(AccessibilityIssue(
+                id: "contrast-1", check: "contrast", severity: .error, elements: [audited(location)],
+                title: "Text contrast is about \(ratio):1, below 4.5:1",
+                why: "Low-contrast text is hard to read for people with low vision or colour blindness, and for anyone in bright light. WCAG AA asks for 4.5:1, or 3:1 for large text.",
+                fix: "Darken the text or lighten its background (or the reverse in Dark Mode); system colours such as label and secondaryLabel adapt for you. Check again with Increase Contrast on.",
+                detail: "Estimated from the screenshot: \(colours), text about 15 pt", isEstimate: true
+            ))
+        }
+        if let photo = element("photo_pager") {
+            issues.append(AccessibilityIssue(
+                id: "image-1", check: "image", severity: .warning, elements: [audited(photo, label: .some(nil))],
+                title: "Image without a label is exposed to VoiceOver",
+                why: "VoiceOver stops on it and says only \"Image\" (or reads its file name), so a listener cannot tell whether it matters.",
+                fix: "Give it a label that says what it shows, or hide it from accessibility if it is decoration."
+            ))
+        }
+        let texts = elements.filter { $0.role == "StaticText" }.count
         let report = AccessibilityAuditReport(
-            issues: issues, elementsChecked: elements.count, contrastChecked: elements.filter { $0.role == "StaticText" }.count,
+            issues: issues, elementsChecked: elements.count, contrastChecked: texts,
             notes: ["Contrast ratios are estimates read from the screenshot's pixels, not from the colours the app set."],
-            text: "Accessibility audit: no errors, \(warnings) warning\(warnings == 1 ? "" : "s"), no notices among \(elements.count) elements on screen."
+            text: "Accessibility audit: 2 errors, 1 warning, no notices among \(elements.count) elements on screen."
         )
         let stops = elements.map { element in
-            let traits = element.traits ?? (element.role == "Button" ? ["Button"] : [])
-            let spoken = [element.label, element.value].compactMap { $0 } + (element.isHeading ? ["Heading"] : traits.filter { $0 != "header" })
+            let isPhoto = element.identifier == "photo_pager"
+            let label = isPhoto ? nil : element.label
+            let value = isPhoto ? nil : element.value
+            let traits = element.isHeading ? ["Heading"] : (element.role == "Button" ? ["Button"] : [])
+            let spoken = [label, value].compactMap { $0 } + (isPhoto ? ["Image"] : traits)
             return VoiceOverStop(
                 role: element.isHeading ? "Heading" : element.role, identifier: element.identifier, frame: element.rect,
-                label: element.label, value: element.value, traits: element.isHeading ? ["Heading"] : traits,
+                label: label, value: value, traits: traits,
                 announcement: spoken.joined(separator: ", "), isHeading: element.isHeading)
         }
         return FakeAccessibilityService(report: report, stops: stops)

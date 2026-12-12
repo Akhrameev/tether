@@ -193,7 +193,7 @@ final class AppEnvironment {
             buildSettings: lakeside ? LakesideContent.buildSettings(for: Lakeside.devices()) : InMemoryBuildSettingsStore(),
             buildHistory: lakeside ? LakesideContent.buildHistory() : FakeBuildHistoryService.demo(),
             appActions: lakeside ? LakesideContent.appActions() : InMemoryAppActionsStore.demo(),
-            accessibility: lakeside ? LakesideContent.accessibility() : FakeAccessibilityService.demo(),
+            accessibility: lakeside ? LakesideContent.accessibility(appearance: DemoContent.deviceAppearance()) : FakeAccessibilityService.demo(),
             networkCapture: demoNetworkCapture(lakeside: lakeside),
             remoteControl: FakeRemoteControl.demo(),
             agentConnections: FakeAgentConnectionService.demo(),

@@ -15,6 +15,10 @@ pattern, so the screenshots in `App/Screenshots` show a real app.
 `App/Sources/Composition/Lakeside*.swift` reads them; a screen without a picture shows the test
 pattern.
 
+`App/Scripts/import-demo-screens.py` makes both from screenshots of Lakeside taken on a simulator
+or emulator made for it and what Tether's `describe_ui` returned for the same screen. Its header
+says how the shots are named.
+
 ## Photos
 
 The listing's photos come from Unsplash, under the

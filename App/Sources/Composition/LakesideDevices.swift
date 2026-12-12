@@ -38,8 +38,8 @@ enum Lakeside {
                 modelName: "iPhone 17", modelIdentifier: "iPhone18,3", state: .booted, backendID: backendID
             ),
             DeviceDescriptor(
-                id: iPadID, name: "iPad Air 11-inch (M3)", kind: .simulator, platform: .iPadOS, osVersion: "26.3",
-                modelName: "iPad Air 11-inch (M3)", modelIdentifier: "iPad15,3", state: .shutdown, backendID: backendID
+                id: iPadID, name: "iPad (A16)", kind: .simulator, platform: .iPadOS, osVersion: "26.3",
+                modelName: "iPad (A16)", modelIdentifier: "iPad15,7", state: .shutdown, backendID: backendID
             ),
             DeviceDescriptor(
                 id: phoneID, name: "Test iPhone", kind: .physical, platform: .iOS, osVersion: "26.3",

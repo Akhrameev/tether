@@ -31,7 +31,7 @@ struct LakesideDemoTests {
         try await withDefaults([DemoContent.duoKey: true, DemoContent.canvasKey: true]) { defaults in
             let devices = try await DemoContent.backend(options: Self.app, defaults: defaults).devices()
             #expect(devices.map(\.name) == [
-                "iPhone 17", "iPad Air 11-inch (M3)", "Apple Watch Series 11 (46mm)", "Test iPhone", "iPhone Duo", "Pixel 9",
+                "iPhone 17", "iPad (A16)", "Apple Watch Series 11 (46mm)", "Test iPhone", "iPhone Duo", "Pixel 9",
             ])
             for device in devices {
                 #expect(!device.name.localizedCaseInsensitiveContains("fake"))
@@ -148,7 +148,9 @@ struct LakesideDemoTests {
         #expect(activity.map(\.tool).contains("launch_app"))
         #expect(activity.first?.summary == "Launch \(Lakeside.bundleID)")
         #expect(activity.allSatisfy { $0.deviceID == Lakeside.iPhoneID && $0.outcome == .succeeded })
-        #expect(activity.contains { $0.summary == "Tap (201, 767.5)" })
+        // Reserve is tapped at its centre, written as Tether's core writes a point.
+        let reserve = try #require(LakesideScreens.main.layout(of: .iPhone).elements.first { $0.identifier == "reserve" })
+        #expect(activity.contains { $0.summary == "Tap (\(Int(reserve.rect.midX)), \(String(format: "%.1f", reserve.rect.midY)))" })
     }
 
     @Test func theViewInspectorShowsLakesidesListing() async throws {
