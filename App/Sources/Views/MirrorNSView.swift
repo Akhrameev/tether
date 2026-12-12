@@ -161,10 +161,10 @@ final class MirrorNSView: NSView {
     private var reportedDrawing: (size: CGSize, isLive: Bool)?
     /// On the device canvas, whether the scroll going on is the canvas's; nil before the first.
     private var scrollGoesToCanvas: Bool?
-    /// The device's body in the view, and its corner radius, for the canvas's selection outline.
-    var bodyOutline: (rect: CGRect, cornerRadius: CGFloat)? {
+    /// The device's body in the view, and its corners' radii, for the canvas's selection outline.
+    var bodyOutline: (rect: CGRect, corners: DeviceShape.Corners)? {
         guard let geometry, !geometry.isEmpty else { return nil }
-        return (geometry.bodyViewRect, geometry.shape.bodyCornerRadius * geometry.scale)
+        return (geometry.bodyViewRect, geometry.bodyViewCorners)
     }
     /// The shape family drawn by the last layout, before the frame setting.
     private var drawnFamily: DeviceShape.Family?
@@ -1273,16 +1273,18 @@ final class MirrorNSView: NSView {
         CATransaction.commit()
     }
 
+    // A drag that carries no file for the device is offered to the view around it: on the device
+    // canvas, a device dragged from the sidebar can be dropped over another device.
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        droppedFiles(in: sender) == nil ? [] : .copy
+        droppedFiles(in: sender) == nil ? superview?.draggingEntered(sender) ?? [] : .copy
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        droppedFiles(in: sender) == nil ? [] : .copy
+        droppedFiles(in: sender) == nil ? superview?.draggingUpdated(sender) ?? [] : .copy
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        guard let files = droppedFiles(in: sender) else { return false }
+        guard let files = droppedFiles(in: sender) else { return superview?.performDragOperation(sender) ?? false }
         switch files {
         case .apps(let urls): onDropApps?(urls)
         case .design(let url): onDropDesignImage?(url)

@@ -214,10 +214,10 @@ final class DeviceCanvasNSView: NSView {
         let rect = convert(body.rect, from: item.mirrorView)
         let inset = -CanvasSelectionOutline.gap
         outline.frame = rect.insetBy(dx: inset - outline.lineWidth, dy: inset - outline.lineWidth)
-        outline.cornerRadius = body.cornerRadius - inset + outline.lineWidth
+        outline.corners = body.corners.inset(by: inset - outline.lineWidth)
         outline.isHidden = false
         // The handle sits on the outline's bottom-right corner, pulled in along the curve.
-        let pull = outline.cornerRadius * (1 - 1 / sqrt(2))
+        let pull = outline.corners.bottomRight * (1 - 1 / sqrt(2))
         grip.frame = CGRect(
             x: outline.frame.maxX - pull - CanvasResizeGrip.size / 2,
             y: outline.frame.maxY - pull - CanvasResizeGrip.size / 2,
@@ -710,15 +710,33 @@ final class CanvasSelectionOutline: NSView {
     let lineWidth: CGFloat = 2
 
     var color: NSColor = .controlAccentColor { didSet { updateColors() } }
-    var cornerRadius: CGFloat = 0 { didSet { layer?.cornerRadius = max(0, cornerRadius) } }
+    /// The line's corner radii at its outer edge. They follow the body's, which differ on a
+    /// closed foldable: square at the hinge, round on the other side.
+    var corners = DeviceShape.Corners.uniform(0) {
+        didSet { if corners != oldValue { needsLayout = true } }
+    }
+    private let line = CAShapeLayer()
+
+    override var isFlipped: Bool { true }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.borderWidth = lineWidth
         layer?.zPosition = 10_000
-        layer?.actions = ["position": NSNull(), "bounds": NSNull(), "cornerRadius": NSNull()]
+        layer?.actions = ["position": NSNull(), "bounds": NSNull()]
+        line.fillColor = nil
+        line.lineWidth = lineWidth
+        line.actions = ["path": NSNull(), "position": NSNull(), "bounds": NSNull(), "strokeColor": NSNull()]
+        layer?.addSublayer(line)
         updateColors()
+    }
+
+    override func layout() {
+        super.layout()
+        line.frame = bounds
+        // The line is centred on its path, half its width inside the view's edge.
+        let half = lineWidth / 2
+        line.path = corners.inset(by: half).path(in: bounds.insetBy(dx: half, dy: half), continuous: false)
     }
 
     @available(*, unavailable)
@@ -726,7 +744,7 @@ final class CanvasSelectionOutline: NSView {
 
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.borderColor = color.cgColor
+            line.strokeColor = color.cgColor
         }
     }
 

@@ -259,6 +259,33 @@ struct MirrorGeometry: Equatable, Sendable {
         )
     }
 
+    /// The body's corner radii in the view, as the device stands now: a closed foldable's hinge
+    /// side has squarer corners than its outer side, wherever turning the device puts it.
+    var bodyViewCorners: DeviceShape.Corners {
+        let native = shape.bodyCorners ?? .uniform(shape.bodyCornerRadius)
+        let body = bodyInCanvas
+        let upright = orientation.uprightRect(for: body, in: canvasSize)
+        var corners = DeviceShape.Corners.uniform(0)
+        let nativeCorners: [(CGPoint, CGFloat)] = [
+            (CGPoint(x: body.minX, y: body.minY), native.topLeft),
+            (CGPoint(x: body.maxX, y: body.minY), native.topRight),
+            (CGPoint(x: body.maxX, y: body.maxY), native.bottomRight),
+            (CGPoint(x: body.minX, y: body.maxY), native.bottomLeft),
+        ]
+        for (point, radius) in nativeCorners {
+            let turned = orientation.uprightPoint(for: point, in: canvasSize)
+            let isLeft = abs(turned.x - upright.minX) < abs(turned.x - upright.maxX)
+            let isTop = abs(turned.y - upright.minY) < abs(turned.y - upright.maxY)
+            switch (isLeft, isTop) {
+            case (true, true): corners.topLeft = radius
+            case (false, true): corners.topRight = radius
+            case (false, false): corners.bottomRight = radius
+            case (true, false): corners.bottomLeft = radius
+            }
+        }
+        return corners.scaled(by: scale)
+    }
+
     // MARK: The drawn device
 
     /// The button or other control of the drawn device under `viewPoint`.

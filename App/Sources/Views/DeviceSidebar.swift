@@ -727,13 +727,10 @@ struct EmptyDevicesView: View {
 extension View {
     /// Lets a sidebar row be dragged onto the device canvas, which adds the device where it is
     /// dropped. The drag carries the device's identifier as plain text.
+    ///
+    /// The list itself starts the drag, from anywhere on the row, rather than a drag gesture on
+    /// the row's content, which was hard to start.
     func draggableToDeviceCanvas(_ device: DeviceDescriptor) -> some View {
-        onDrag {
-            NSItemProvider(object: device.id.rawValue as NSString)
-        } preview: {
-            Label(device.name, systemImage: device.platform.symbolName)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-        }
+        itemProvider { NSItemProvider(object: device.id.rawValue as NSString) }
     }
 }
