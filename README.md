@@ -217,7 +217,7 @@ approvals are asked in a terminal.
 
 ### And more
 
-- **Themes**: 27 built-in colour themes and your own, imported and exported as JSON files. The
+- **Themes**: 29 built-in colour themes and your own, imported and exported as JSON files. The
   browser page offers the same built-in themes.
 - **Diagnostics export** for bug reports, with names, paths and device identifiers scrubbed.
 - No analytics and no account. The only server Tether calls on its own is GitHub, to check for
