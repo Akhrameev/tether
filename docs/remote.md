@@ -16,7 +16,7 @@ nothing to install. [`tether serve`](standalone.md) serves the same page on a Ma
 
 ### Mirror and control
 
-- A single device, a live grid of several devices, or a canvas of up to four (below).
+- A single device, a live grid of several devices, or a canvas of up to nine (below).
 - Trackpad and mouse scrolling are forwarded, a trackpad pinch zooms, and scrolling up from the
   bottom edge goes Home.
 - Shake, Mute, Control Center, Notification Center and Spotlight for iPhone and iPad simulators;
@@ -42,9 +42,9 @@ canvas shows, which devices are on it and where, separately for each Mac it pair
   the device has the keyboard (after a click on the device itself, or with Capture Keyboard on); a
   click on its name or on the empty space takes the keyboard back. A device on the canvas that is
   not running shows a Start button in its place.
-- The canvas holds four devices. Neither the Mac app nor `tether serve` limits the streams one
-  browser runs; each device on the canvas costs the Mac a capture and an encoder and the browser a
-  decoder, so the page stops at the number the Grid shows at once.
+- The canvas holds nine devices, and takes up to four by itself the first time. Neither the Mac
+  app nor `tether serve` limits the streams one browser runs; each device on the canvas costs the
+  Mac a capture and an encoder and the browser a decoder, so the page stops there.
 - Arrange lines the devices up in one row at their real proportions. Drag a device's name to move
   it; the handle at the selected device's corner resizes it. A device that turns or folds keeps its
   place and size.

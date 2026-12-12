@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  ARRANGE_GAP, ARRANGE_SCALE, CANVAS_LIMIT, CANVAS_STORAGE_KEY, MAX_LONG_SIDE, MAX_ZOOM, MIN_LONG_SIDE, MIN_ZOOM,
+  ARRANGE_GAP, ARRANGE_SCALE, CANVAS_LIMIT, CANVAS_SEED_LIMIT, CANVAS_STORAGE_KEY, MAX_LONG_SIDE, MAX_ZOOM, MIN_LONG_SIDE, MIN_ZOOM,
   addCandidates, addRefusal, arrange, bodyPoints, canvasFrameRate, canvasSubtitle, fitViewport, hitTest,
   initialMembers, keepListed, memberBox, parseCanvasState, placeNew, readCanvasState, removeMember,
   resizeFromCorner, revealBox, saveCanvasState, selectionAfterRemoval, selectionOnEntering, sidebarChoice,
@@ -136,12 +136,12 @@ test('Revealing a device moves the view the least, and leaves it alone when the 
   assert.ok(tooLarge.zoom < 1);
 });
 
-test('The canvas takes the running devices when first shown, up to its limit', () => {
+test('The canvas takes the running devices when first shown, up to its seed limit', () => {
   const devices = [
     device('Zeta'), device('Alpha'), device('Stopped', 'shutdown'), device('Beta'), device('Gamma'), device('Delta'),
   ];
   const ids = initialMembers(devices);
-  assert.equal(ids.length, CANVAS_LIMIT);
+  assert.equal(ids.length, CANVAS_SEED_LIMIT);
   assert.ok(!ids.includes('test-stopped'));
 });
 
@@ -161,7 +161,7 @@ test('Add offers running devices not on the canvas and stopped ones it can start
   assert.deepEqual(candidates.startable.map((entry) => entry.id), ['test-stopped']);
   assert.equal(addRefusal([member('a')]), null);
   const full = Array.from({ length: CANVAS_LIMIT }, (_, index) => member(`m${index}`));
-  assert.match(addRefusal(full) ?? '', /up to 4 devices/);
+  assert.match(addRefusal(full) ?? '', /up to 9 devices/);
 });
 
 test('The selection moves with the keyboard, follows removal and settles on entering', () => {
@@ -194,10 +194,13 @@ test('Each Mac keeps its own canvas in storage, and anything malformed is left o
     seeded: true,
     members: [
       member('a'), member('a', 5), { id: 'b', x: 'left', y: 0, scale: 1 }, { id: 'c', x: 0, y: 0, scale: -1 },
-      member('d'), member('e'), member('f'), member('g'),
+      ...Array.from({ length: CANVAS_LIMIT }, (_, index) => member(`m${index}`)),
     ],
   }));
-  assert.deepEqual(parsed.members.map((entry) => entry.id), ['a', 'd', 'e', 'f']);
+  assert.deepEqual(
+    parsed.members.map((entry) => entry.id),
+    ['a', ...Array.from({ length: CANVAS_LIMIT - 1 }, (_, index) => `m${index}`)],
+  );
 });
 
 test('The title bar says how many devices and which is selected; only the selected streams at full rate', () => {

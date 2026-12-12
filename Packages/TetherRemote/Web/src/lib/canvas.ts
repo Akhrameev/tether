@@ -11,10 +11,12 @@ import { BARE_MARGIN, BARE_SHAPE, VIEW_MARGIN, placeholderScreenSize, shapeForDe
 /**
  * The most devices the canvas holds. Neither host limits the streams one connection may run (the
  * Mac app and `tether serve` both start one capture and encoder per stream asked for), so the
- * limit is the page's: each stream costs the host a capture and an encoder and the page a decoder,
- * and four is what the Grid shows at once.
+ * limit is the page's: each stream costs the host a capture and an encoder and the page a decoder.
  */
-export const CANVAS_LIMIT = 4;
+export const CANVAS_LIMIT = 9;
+
+/** How many running devices the canvas takes by itself when it is first shown, as the Mac app does. */
+export const CANVAS_SEED_LIMIT = 4;
 
 /** The prefix of where the canvas's devices are kept in the browser's storage, followed by the host's identifier. */
 export const CANVAS_STORAGE_KEY = 'tether.remote.canvas';
@@ -292,10 +294,10 @@ export function sameViewport(a: Viewport, b: Viewport): boolean {
 
 // MARK: Members
 
-/** The devices the canvas takes when it is first shown: the running ones, by name, up to the limit. */
+/** The devices the canvas takes when it is first shown: the running ones, by name, up to the seed limit. */
 export function initialMembers(devices: readonly Device[]): string[] {
   return devices.filter((device) => device.state === 'booted').sort(inDisplayOrder)
-    .slice(0, CANVAS_LIMIT).map((device) => device.id);
+    .slice(0, CANVAS_SEED_LIMIT).map((device) => device.id);
 }
 
 /** The members whose devices the host still lists: a device it no longer lists drops off. */
