@@ -105,9 +105,12 @@ export class DemoDevice implements ToolDevice {
   }
 
   /** Turns the device; returns why it cannot, or null. */
-  setOrientation(orientation: Orientation): string | null {
+  setOrientation(requested: Orientation): string | null {
+    // Lakeside has no upside-down screens, so a turn past landscape stands the device upright
+    // again: the toolbar's single Rotate Left button then cycles portrait, landscape, portrait
+    // instead of stopping at a refusal with the device stuck on its side.
+    const orientation = requested === 'portraitUpsideDown' ? 'portrait' : requested;
     const landscape = orientation === 'landscapeLeft' || orientation === 'landscapeRight';
-    if (orientation === 'portraitUpsideDown') return `Lakeside does not turn upside down on the ${this.spec.name}.`;
     if (landscape && !this.spec.landscape) return `Lakeside runs upright only on the demo’s ${this.spec.name}.`;
     if (landscape && !this.spec.landscape?.pictures[this.appearance].listing) {
       return `Lakeside’s landscape screens on the ${this.spec.name} are in light appearance only; switch it to light first.`;

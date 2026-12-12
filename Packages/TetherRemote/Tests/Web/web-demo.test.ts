@@ -255,6 +255,13 @@ test('answers the page’s requests from demo data', async () => {
   const turned = client.request({ type: 'setOrientation', deviceId: PIXEL_ID, orientation: 'landscapeLeft' });
   assert.equal(turned.result.type, 'done');
   assert.equal(host.device(PIXEL_ID)!.layout(), DEVICES[1].landscape);
+
+  // The toolbar's Rotate Left asks for upside down next; the demo stands the device upright
+  // instead, so repeated clicks never leave it stuck on its side.
+  const upright = client.request({ type: 'setOrientation', deviceId: PIXEL_ID, orientation: 'portraitUpsideDown' });
+  assert.equal(upright.result.type, 'done');
+  assert.equal(host.device(PIXEL_ID)!.orientation, 'portrait');
+  assert.equal(host.device(PIXEL_ID)!.layout(), DEVICES[1].portrait);
 });
 
 test('declines what the demo cannot do with a sentence, as a real host declines', () => {
