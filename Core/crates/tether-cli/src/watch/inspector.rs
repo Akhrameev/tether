@@ -19,8 +19,10 @@ mod apps;
 mod calls;
 mod controls;
 mod info;
+mod network;
 mod reports;
 mod settings;
+mod table;
 
 use std::time::Instant;
 
@@ -380,6 +382,7 @@ impl Inspector {
                 Box::new(info::Info::default()),
                 Box::new(apps::Apps::default()),
                 Box::new(reports::Reports::default()),
+                Box::new(network::Network::default()),
                 Box::new(actions::AppActions::default()),
                 Box::new(agent::Agent::default()),
             ],

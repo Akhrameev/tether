@@ -260,6 +260,35 @@ when shown and on Control-R, newest first. Return or a click on the selected rep
 how the process ended, then the crashed thread's frames. A report Tether cannot summarise shows
 its first lines as written. Esc goes back to the list.
 
+**Network** has the Mac Network tab's two sources: App Metrics, the URLSession metrics Debug
+apps log with `TetherNetworkMetrics`, on iOS simulators, where the tab opens; and Proxy, the HTTP
+and HTTPS traffic through Tether's capture proxy. Where there are both, `<` and `>`, the left and
+right arrows or a click on the row of sources change between them.
+
+In Proxy, `s` starts and stops capture (`network_start`, `network_stop`); what capturing does on
+this device, what is left to set up, and why it cannot be had are said in Tether's words. Requests
+are listed newest at the bottom, each with its status (✕ for one that failed, TLS for a connection
+passed through unread), method, host, path, size and duration, and ◷ when network conditions
+slowed or failed it. The list follows the newest until you move up it (End follows again), and
+Space pauses it. `/` filters by method, address and status, `e` keeps the errors only, `f` chooses
+a status class, and Esc clears the filters. Return or a click on the selected request opens it:
+status, address, duration, sizes, protocol and start time, then the request's or the response's
+headers and body (`<` and `>` change sides), with at most 8 KB of a body. `u` copies the URL and
+`y` the request as a cURL command, both through the terminal as Info's `c` does; the command holds
+the headers as sent, credentials included. `x` asks where to save the capture as a HAR file
+(Return for the Downloads folder), `c` clears it, `h` shows what to set on a phone whose proxy is
+set by hand, and `n` opens Network Conditions: the Mac's presets, and latency, download and upload
+limits, failure rate and hosts typed one at a time.
+
+The list is read with `network_requests` every 10 seconds while capture runs and the tab shows it
+unpaused, each time only what changed, and on Control-R; at most 500 requests are kept. A request
+is read with `network_request` when opened.
+
+In App Metrics, `s` starts and stops reading the metrics, `c` clears them, and each request shows
+its status, method, endpoint, duration and the bytes sent and received, newest first. The metrics
+come from the simulator's log (`read_logs`), read every 10 seconds from Start Capture, and the
+last 2,000 are kept.
+
 **App Actions** has the Mac tab's sections and labels, in its order, for what it acts on: Target
 App, Push Notification, Permissions, Status Bar and Keychain. An iOS or iPadOS simulator has all
 of them, Android has Permissions and the Status Bar, and a real iPhone and the other simulators
