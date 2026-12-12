@@ -4,12 +4,17 @@
     App/Scripts/import-demo-screens.py <shots folder> [out folder, default App/DemoScreens]
 
 The shots folder holds, for each kind of device, a PNG of Lakeside's listing screen taken on a
-simulator or emulator made for it, and beside it what Tether's `describe_ui` returned for that
-screen, as JSON:
+simulator or emulator made for it, and beside it the screen's accessibility elements as JSON:
 
     <device>-<appearance>-listing.png        e.g. iphone-dark-listing.png
     <device>-<appearance>-listing.json
-    <device>-<appearance>-listing-landscape.png   (optional, the device held sideways)
+    <device>-<appearance>-listing-landscape.png   (optional, the device held sideways;
+                                                   <device>-landscape-<appearance>-listing.png too)
+
+The JSON is either what Tether's `describe_ui` returned (`nodes` with a `rect` each, and the
+`viewport`) or a list of `elements` with a `frame` each, both in points with `index` and
+`parentIndex`. An Android view's class and resource ID become the role and identifier Tether
+reports for them, and the status bar's own elements (marked `systemBar`) are left out.
 
 <device> is one of iphone, ipad, duo-cover, duo-inner, pixel, watch, and <appearance> light or
 dark. For each one found this writes:
@@ -35,47 +40,90 @@ APPEARANCES = ["light", "dark"]
 PICTURE_SCALE = 2
 HEIC_QUALITY = 55
 HEADINGS = {"listing_title"}
+# The pixels per point screens have. A screenshot's width over its rounded width in points lands
+# beside one of them (1080 / 393 is 2.748 on a screen of 2.75).
+SCALES = [1, 1.5, 2, 2.625, 2.75, 3, 3.5, 4]
+# Tether's role for an Android view class (`AndroidAccessibility.role(forClass:)`), for the classes
+# Lakeside uses; any other is a group.
+ANDROID_ROLES = {
+    "Button": "Button", "ImageButton": "Button", "TextView": "StaticText", "ImageView": "Image",
+    "EditText": "TextField", "ScrollView": "ScrollArea", "WebView": "WebArea",
+}
 
 
 def describe(path):
+    """The screen's nodes, each with `type`, `rect` and its `parentIndex`, and its size in points."""
     data = json.loads(path.read_text())
-    return data.get("data", data)
+    data = data.get("data", data)
+    if "nodes" in data:
+        root = next(node for node in data["nodes"] if node.get("parentIndex") is None)
+        size = data.get("viewport") or root["rect"]
+        return data["nodes"], (size["width"], size["height"])
+    nodes = []
+    for element in data["elements"]:
+        if element.get("systemBar"):
+            continue
+        node = dict(element, rect=element["frame"])
+        if "." in node["type"]:
+            node["type"] = ANDROID_ROLES.get(node["type"].rsplit(".", 1)[-1], "Group")
+            # The window's own containers have IDs of the system's; they stand for their children.
+            if node.get("identifier", "").startswith("android:id/"):
+                del node["identifier"]
+        if element.get("heading"):
+            node["traits"] = ["header"]
+        nodes.append(node)
+    return nodes, tuple(data["points"])
 
 
-def layout(described, png_width):
-    nodes = described["nodes"]
-    root = next(node for node in nodes if node.get("parentIndex") is None)
-    size = described.get("viewport") or root["rect"]
-    width, height = size["width"], size["height"]
+def layout(described, png_size):
+    nodes, (width, height) = described
+    indices = {node["index"] for node in nodes}
     children = {}
     for node in nodes:
-        children.setdefault(node.get("parentIndex"), []).append(node)
+        parent = node.get("parentIndex")
+        children.setdefault(parent if parent in indices else None, []).append(node)
 
     def top_level(parent):
-        # An unlabelled container (a scroll view holding the details) stands for its children.
-        for node in children.get(parent["index"], []):
-            if not node.get("label") and not node.get("identifier") and children.get(node["index"]):
-                yield from top_level(node)
-            else:
+        # A container without an identifier (a scroll view holding the details, which may borrow
+        # a label from what it holds) stands for its children, and a picture with neither a label
+        # nor an identifier (an icon beside a text) is left out.
+        for node in children.get(parent, []):
+            if not node.get("identifier") and children.get(node["index"]):
+                yield from top_level(node["index"])
+            elif node.get("label") or node.get("identifier"):
                 yield node
 
+    roots = children.get(None, [])
+    # An app's node holds the screen's elements; a screen without one (Android's) starts with them.
+    start = roots[0]["index"] if len(roots) == 1 and roots[0]["type"] == "Application" else None
     elements = []
-    for node in top_level(root):
+    for node in top_level(start):
         rect = node["rect"]
         element = {"role": node["type"]}
         for key in ("label", "value", "identifier"):
             if node.get(key):
                 element[key] = node[key]
-        element["frame"] = [round(rect[k], 2) for k in ("x", "y", "width", "height")]
+        element["frame"] = [number(rect[k]) for k in ("x", "y", "width", "height")]
         traits = list(node.get("traits") or [])
-        if node.get("identifier") in HEADINGS and "header" not in traits:
+        if (node.get("identifier") or "").rsplit("/", 1)[-1] in HEADINGS and "header" not in traits:
             traits.append("header")
         if traits:
             element["traits"] = traits
         elements.append(element)
-    # The screen's own pixels per point, as the device has it (2.625 on a Pixel).
-    scale = round(png_width / width, 3)
-    return {"size": [round(width, 2), round(height, 2)], "scale": scale, "elements": elements}
+    # The screen's own pixels per point, as the device has it (2.625 or 2.75 on a Pixel), and its
+    # size in points from that, which the shot's JSON may give rounded.
+    scale = round(png_size[0] / width, 3)
+    nearest = min(SCALES, key=lambda known: abs(known - scale))
+    if abs(nearest - scale) < 0.01:
+        scale = nearest
+        width, height = png_size[0] / scale, png_size[1] / scale
+    return {"size": [number(width), number(height)], "scale": number(scale), "elements": elements}
+
+
+def number(value):
+    """Two decimals, and a whole number without any."""
+    rounded = round(value, 2)
+    return int(rounded) if rounded == int(rounded) else rounded
 
 
 def dumps(result):
@@ -88,9 +136,11 @@ def dumps(result):
     )
 
 
-def pixel_width(png):
-    output = subprocess.run(["sips", "-g", "pixelWidth", str(png)], capture_output=True, text=True, check=True)
-    return int(output.stdout.split()[-1])
+def pixel_size(png):
+    output = subprocess.run(
+        ["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(png)], capture_output=True, text=True, check=True)
+    values = dict(line.split(": ") for line in output.stdout.strip().splitlines()[1:])
+    return int(values["  pixelWidth"]), int(values["  pixelHeight"])
 
 
 def picture(png, heic, points_wide):
@@ -117,13 +167,15 @@ def main():
             print(f"{device}: no describe_ui JSON", file=sys.stderr)
             continue
         described = describe(source)
-        result = layout(described, pixel_width(shots / f"{device}-{found[0]}-listing.png"))
+        result = layout(described, pixel_size(shots / f"{device}-{found[0]}-listing.png"))
         (out / f"lakeside-{device}.json").write_text(dumps(result))
         width = result["size"][0]
         for appearance in found:
             picture(shots / f"{device}-{appearance}-listing.png", out / f"lakeside-{device}-{appearance}.heic", width)
-            landscape = shots / f"{device}-{appearance}-listing-landscape.png"
-            if landscape.exists():
+        for appearance in APPEARANCES:
+            names = [f"{device}-{appearance}-listing-landscape.png", f"{device}-landscape-{appearance}-listing.png"]
+            landscape = next((shots / name for name in names if (shots / name).exists()), None)
+            if landscape:
                 picture(landscape, out / f"lakeside-{device}-landscape-{appearance}.heic", result["size"][1])
         print(f"{device}: {', '.join(found)}, {len(result['elements'])} elements")
 
