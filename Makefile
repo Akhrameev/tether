@@ -103,7 +103,7 @@ core: ## Build the Rust core, tether-mcp, the tether command and their Swift bin
 remote-core: ## Build the remote protocol, Swift bindings and browser client
 	$(HEAVY) Scripts/build-remote-core.sh $(BINDINGS_FLAG)
 
-.PHONY: standalone standalone-cli standalone-web install-cli
+.PHONY: standalone standalone-cli standalone-web web-demo install-cli
 standalone: ## Build the standalone CLI and browser assets
 	JOBS=$(JOBS) $(HEAVY) Scripts/build-standalone.sh $(BINDINGS_FLAG)
 
@@ -112,6 +112,9 @@ standalone-cli: ## Build only the standalone daemon and command-line tools
 
 standalone-web: ## Build only the standalone browser assets
 	$(HEAVY) Scripts/build-standalone.sh --web-only
+
+web-demo: remote-core ## Build the browser page's demo (made-up devices) into build/web-demo
+	cd Packages/TetherRemote/Web && ../../../$(HEAVY) npm run build:demo
 
 install-cli: standalone-cli ## Install the CLI and MCP tools into PREFIX (default ~/.local)
 	$(HEAVY) Scripts/install-standalone.sh --prefix "$(PREFIX)"

@@ -1,0 +1,591 @@
+// The demo build's host: what Tether on a Mac does for the page, done inside the page for the
+// made-up devices of `screens.ts`. It answers the page's protocol messages (as plain objects,
+// through `client.ts`) the way TetherRemoteHost answers them, streams each device's screen as
+// JPEG frames, runs Lakeside on the devices, and has an agent at work on the iPhone.
+
+import type { Orientation } from '../types.ts';
+import { nativeToUpright, uprightSize } from './geometry.ts';
+import { AgentLoop, type Activity } from './agent.ts';
+import type { ClientMessage, DemoHostLike, HostSession } from './client.ts';
+import { HOST_ID, HOST_NAME, HOST_PUBLIC_KEY } from './identity.ts';
+import { LakesideApp } from './lakeside.ts';
+import { NetworkCapture } from './network.ts';
+import { preload, renderFrame, renderScreenshot, type View } from './renderer.ts';
+import { DEVICES, IPHONE_ID, type Appearance, type DeviceSpec, type Layout, type ScreenName } from './screens.ts';
+import { TOOLS, callTool, initialSettings, offers, type LogLevel, type LogLine, type ToolDevice } from './tools.ts';
+
+/** The protocol version the page and the real host speak now. */
+export const PROTOCOL_VERSION = 7;
+
+/** How long a visitor's input keeps the agent away. */
+export const AGENT_PAUSE_MS = 30_000;
+/** The spinner's frame rate while Lakeside is busy. */
+const BUSY_FPS = 15;
+
+export interface HostOptions {
+  /** Draws a frame; the default draws the screenshots with a canvas. */
+  render?: (view: View, orientation: Orientation, width: number, height: number) => Promise<Uint8Array>;
+  screenshot?: (view: View) => Promise<Uint8Array>;
+  /** The devices' appearance as the demo opens. */
+  appearance?: Appearance;
+  /** Whether the agent works on its own (not with reduced motion). */
+  agent?: boolean;
+  now?: () => number;
+}
+
+export interface ScreenChange {
+  device: DeviceSpec;
+  screen: ScreenName;
+}
+
+const nowUs = () => Math.round((performance.timeOrigin + performance.now()) * 1000);
+
+/** One made-up device and the copy of Lakeside it runs. */
+export class DemoDevice implements ToolDevice {
+  readonly spec: DeviceSpec;
+  readonly app: LakesideApp;
+  readonly network: NetworkCapture;
+  readonly logs: LogLine[] = [];
+  readonly settings: Record<string, unknown>;
+  location: { latitude: number; longitude: number } | null = null;
+  appearance: Appearance;
+  orientation: Orientation = 'portrait';
+  /** Goes up with every change to what the screen shows. */
+  version = 0;
+  #host: DemoHost;
+  #pid: number;
+
+  constructor(host: DemoHost, spec: DeviceSpec, appearance: Appearance, now: () => number) {
+    this.#host = host;
+    this.spec = spec;
+    this.appearance = appearance;
+    this.settings = initialSettings(spec);
+    this.#pid = spec.platform === 'ios' ? 4120 : 5123;
+    this.network = new NetworkCapture(spec.platform, now);
+    this.app = new LakesideApp({
+      changed: (screen) => this.#changed(screen),
+      log: (level, message) => this.log(level, message),
+      book: (attempt) => this.network.book(attempt),
+    });
+  }
+
+  layout(): Layout {
+    return this.orientation === 'landscapeLeft' || this.orientation === 'landscapeRight'
+      ? this.spec.landscape ?? this.spec.portrait
+      : this.spec.portrait;
+  }
+
+  /** The native display, in points: portrait. */
+  get nativeSize(): { width: number; height: number } {
+    return this.spec.portrait.size;
+  }
+
+  log(level: LogLevel, message: string): void {
+    this.logs.push({
+      time: Date.now(), level, process: this.spec.process, pid: this.#pid,
+      subsystem: this.spec.platform === 'ios' ? `${this.spec.bundleId}/app` : 'Lakeside', message,
+    });
+    if (this.logs.length > 500) this.logs.splice(0, this.logs.length - 500);
+  }
+
+  #changed(screen?: ScreenName): void {
+    this.version += 1;
+    this.#host.deviceChanged(this, screen);
+  }
+
+  setAppearance(appearance: Appearance): string | null {
+    if (appearance === this.appearance) return null;
+    if (!this.layout().pictures[appearance].listing) {
+      return `Lakeside’s landscape screens on the ${this.spec.name} are in light appearance only; turn it upright first.`;
+    }
+    this.appearance = appearance;
+    this.#changed();
+    preload(this.layout(), appearance);
+    return null;
+  }
+
+  /** Turns the device; returns why it cannot, or null. */
+  setOrientation(orientation: Orientation): string | null {
+    const landscape = orientation === 'landscapeLeft' || orientation === 'landscapeRight';
+    if (orientation === 'portraitUpsideDown') return `Lakeside does not turn upside down on the ${this.spec.name}.`;
+    if (landscape && !this.spec.landscape) return `Lakeside runs upright only on the demo’s ${this.spec.name}.`;
+    if (landscape && !this.spec.landscape?.pictures[this.appearance].listing) {
+      return `Lakeside’s landscape screens on the ${this.spec.name} are in light appearance only; switch it to light first.`;
+    }
+    if (orientation === this.orientation) return null;
+    this.orientation = orientation;
+    preload(this.layout(), this.appearance);
+    this.#changed();
+    this.#host.orientationChanged(this);
+    return null;
+  }
+
+  view(): View {
+    return {
+      layout: this.layout(),
+      appearance: this.appearance,
+      state: this.app.state,
+      busyMs: performance.now() - this.app.busySince,
+      platform: this.spec.platform,
+    };
+  }
+
+  /** Whether the screen animates now (a spinner). */
+  get animating(): boolean {
+    const screen = this.app.state.screen;
+    return screen === 'reserving' || screen === 'signing-in';
+  }
+
+  /** A tap at a point of the upright screen, in points; false when the point is off the screen. */
+  tapAt(x: number, y: number): boolean {
+    const { width, height } = this.layout().size;
+    if (!(x >= 0 && y >= 0 && x <= width && y <= height)) return false;
+    this.app.tap(this.layout(), x, y);
+    return true;
+  }
+
+  describe(): Record<string, unknown> {
+    return {
+      id: this.spec.id, name: this.spec.name, kind: this.spec.kind, platform: this.spec.platform,
+      osVersion: this.spec.osVersion, modelName: this.spec.modelName, state: 'booted', canBoot: false,
+    };
+  }
+}
+
+interface Stream {
+  id: number;
+  session: Session;
+  device: DemoDevice;
+  /** The frame size in pixels, native portrait. */
+  width: number;
+  height: number;
+  minIntervalMs: number;
+  sequence: number;
+  sentVersion: number;
+  drawing: boolean;
+  again: boolean;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  lastSentAt: number;
+}
+
+interface Touch { x: number; y: number }
+
+class Session implements HostSession {
+  #host: DemoHost;
+  #deliver: (event: object) => void;
+  #streams = new Map<number, Stream>();
+  #touches = new Map<string, Touch>();
+  closed = false;
+  agents = false;
+  devices = false;
+
+  constructor(host: DemoHost, deliver: (event: object) => void) {
+    this.#host = host;
+    this.#deliver = deliver;
+  }
+
+  send(event: object): void {
+    if (!this.closed) this.#deliver(event);
+  }
+
+  #reply(requestId: number, result: object): void {
+    this.send({ type: 'reply', requestId, result });
+  }
+
+  #fail(requestId: number, code: 'deviceNotFound' | 'notBooted' | 'unsupported' | 'failed' | 'busy', message: string): void {
+    this.#reply(requestId, { type: 'failed', code, message });
+  }
+
+  get streams(): Iterable<Stream> { return this.#streams.values(); }
+
+  handle(message: ClientMessage): void {
+    if (this.closed) return;
+    const host = this.#host;
+    const device = typeof message.deviceId === 'string' ? host.device(message.deviceId) : undefined;
+    const requestId = message.requestId as number;
+    switch (message.type) {
+      case 'subscribeDevices':
+        this.devices = true;
+        this.send({ type: 'devices', devices: host.devices.map((entry) => entry.describe()) });
+        return;
+      case 'subscribeAgents':
+        this.agents = true;
+        this.send(host.agentsEvent(true));
+        return;
+      case 'listTools':
+        this.#reply(requestId, { type: 'tools', tools: TOOLS });
+        return;
+      case 'startStream':
+        this.#startStream(message, device);
+        return;
+      case 'stopStream':
+        this.#stopStream(message.streamId as number);
+        return;
+      case 'requestKeyframe': {
+        const stream = this.#streams.get(message.streamId as number);
+        if (stream) {
+          stream.sentVersion = -1;
+          host.pump(stream);
+        }
+        return;
+      }
+      case 'touches':
+        if (device) this.#touch(device, message.touches as Array<{ finger: number; phase: string; x: number; y: number }>);
+        return;
+      case 'text':
+        if (device && typeof message.text === 'string') {
+          host.visitorInput();
+          device.app.type(message.text);
+        }
+        return;
+      case 'key':
+        if (device) {
+          host.visitorInput();
+          device.app.key(Number(message.usage), Number(message.modifiers ?? 0));
+        }
+        return;
+      case 'button':
+        // The demo's devices have no system around Lakeside to go back to.
+        return;
+      case 'setOrientation': {
+        if (!device) return this.#fail(requestId, 'deviceNotFound', 'There is no such device.');
+        const refusal = device.setOrientation(message.orientation as Orientation);
+        if (refusal) this.#fail(requestId, 'unsupported', refusal);
+        else this.#reply(requestId, { type: 'done' });
+        return;
+      }
+      case 'screenshot':
+        if (!device) return this.#fail(requestId, 'deviceNotFound', 'There is no such device.');
+        host.screenshot(device).then(
+          (png) => this.#reply(requestId, { type: 'screenshot', png, orientation: device.orientation }),
+          (error: unknown) => this.#fail(requestId, 'failed', error instanceof Error ? error.message : String(error)),
+        );
+        return;
+      case 'boot':
+        if (!device) return this.#fail(requestId, 'deviceNotFound', 'There is no such device.');
+        this.#reply(requestId, { type: 'done' });
+        return;
+      case 'shutdown':
+        if (!device) return this.#fail(requestId, 'deviceNotFound', 'There is no such device.');
+        this.#fail(requestId, 'unsupported', `The demo’s ${device.spec.name} stays on: it is drawn in this page.`);
+        return;
+      case 'setPosture':
+        this.#fail(requestId, 'unsupported', 'None of the demo’s devices fold.');
+        return;
+      case 'mediaUploadChunk':
+        this.#fail(requestId, 'unsupported', 'The demo’s devices cannot take files: they are drawn in this page.');
+        return;
+      case 'callTool':
+        this.#callTool(requestId, message, device);
+        return;
+      case 'goodbye':
+        this.close();
+        return;
+      default:
+        // feedback, pings, the 3D foldable model's messages: nothing to do for these devices.
+        return;
+    }
+  }
+
+  #startStream(message: ClientMessage, device: DemoDevice | undefined): void {
+    const requestId = message.requestId as number;
+    if (!device) return this.#fail(requestId, 'deviceNotFound', 'There is no such device.');
+    const codecs = Array.isArray(message.codecs) ? message.codecs : [];
+    if (!codecs.includes('mjpeg')) {
+      return this.#fail(requestId, 'unsupported',
+        'The demo sends the screen as JPEG pictures, and this browser asked for video only.');
+    }
+    const host = this.#host;
+    const native = device.nativeSize;
+    const longSide = Math.max(native.width, native.height) * device.spec.scale;
+    const asked = Number(message.maxLongSide) > 0 ? Number(message.maxLongSide) : longSide;
+    const factor = Math.min(1, asked / longSide) * device.spec.scale;
+    const fps = Number(message.maxFps) > 0 ? Number(message.maxFps) : 60;
+    const stream: Stream = {
+      id: host.nextStreamId(),
+      session: this,
+      device,
+      width: Math.max(1, Math.round(native.width * factor)),
+      height: Math.max(1, Math.round(native.height * factor)),
+      minIntervalMs: 1000 / Math.min(fps, BUSY_FPS),
+      sequence: 0,
+      sentVersion: -1,
+      drawing: false,
+      again: false,
+      timer: undefined,
+      lastSentAt: 0,
+    };
+    this.#streams.set(stream.id, stream);
+    this.#reply(requestId, { type: 'streamStarted', info: host.streamInfo(stream) });
+    host.pump(stream);
+  }
+
+  #stopStream(streamId: number): void {
+    const stream = this.#streams.get(streamId);
+    if (!stream) return;
+    clearTimeout(stream.timer);
+    this.#streams.delete(streamId);
+  }
+
+  /** Touches as the page sends them: a touch that ends near where it began is a tap. */
+  #touch(device: DemoDevice, touches: Array<{ finger: number; phase: string; x: number; y: number }>): void {
+    if (!Array.isArray(touches)) return;
+    this.#host.visitorInput();
+    for (const touch of touches) {
+      const key = `${device.spec.id}:${touch.finger}`;
+      const upright = nativeToUpright({ x: touch.x, y: touch.y }, device.orientation);
+      const { width, height } = device.layout().size;
+      const point = { x: upright.x * width, y: upright.y * height };
+      switch (touch.phase) {
+        case 'began':
+          this.#touches.set(key, point);
+          break;
+        case 'ended': {
+          const start = this.#touches.get(key);
+          this.#touches.delete(key);
+          if (start && Math.hypot(point.x - start.x, point.y - start.y) <= 12) device.tapAt(start.x, start.y);
+          break;
+        }
+        case 'cancelled':
+          this.#touches.delete(key);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  #callTool(requestId: number, message: ClientMessage, device: DemoDevice | undefined): void {
+    const tool = String(message.tool ?? '');
+    if (!offers(tool)) {
+      return this.#fail(requestId, 'failed', `"${tool}" is not one of the tools a browser may call.`);
+    }
+    if (!device) return this.#fail(requestId, 'deviceNotFound', 'There is no such device.');
+    let args: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = JSON.parse(String(message.argumentsJson ?? '{}'));
+      if (parsed && typeof parsed === 'object') args = parsed as Record<string, unknown>;
+    } catch {
+      args = {};
+    }
+    const output = callTool(device, tool, args);
+    this.#reply(requestId, {
+      type: 'tool', text: output.text, images: output.images ?? [], isError: output.isError ?? false, truncated: false,
+    });
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const stream of this.#streams.values()) clearTimeout(stream.timer);
+    this.#streams.clear();
+    this.#host.sessionClosed(this);
+  }
+}
+
+export class DemoHost implements DemoHostLike {
+  readonly hostId = HOST_ID;
+  readonly hostName = HOST_NAME;
+  readonly version = PROTOCOL_VERSION;
+  readonly hostPublicKey = HOST_PUBLIC_KEY;
+  readonly devices: DemoDevice[];
+  readonly agent: AgentLoop;
+  #sessions = new Set<Session>();
+  #nextStream = 1;
+  #running = true;
+  #render: NonNullable<HostOptions['render']>;
+  #screenshot: NonNullable<HostOptions['screenshot']>;
+  #screenListeners = new Set<(change: ScreenChange) => void>();
+  #activity: Activity[] = [];
+
+  constructor(options: HostOptions = {}) {
+    const now = options.now ?? Date.now;
+    const appearance = options.appearance ?? 'light';
+    this.#render = options.render ?? renderFrame;
+    this.#screenshot = options.screenshot ?? renderScreenshot;
+    this.devices = DEVICES.map((spec) => new DemoDevice(this, spec, appearance, now));
+    const started = Date.now();
+    for (const device of this.devices) {
+      device.log('notice', 'launch screen=start signedIn=yes scenario=success server=http://127.0.0.1:8787 remember=no language=en');
+      device.logs[0].time = started - 9_000;
+    }
+    this.agent = new AgentLoop(this, (activity) => this.#publishActivity(activity), options.agent ?? true);
+  }
+
+  device(id: string): DemoDevice | undefined {
+    return this.devices.find((device) => device.spec.id === id);
+  }
+
+  get iphone(): DemoDevice {
+    return this.device(IPHONE_ID) as DemoDevice;
+  }
+
+  connect(deliver: (event: object) => void): HostSession {
+    const session = new Session(this, deliver);
+    this.#sessions.add(session);
+    return session;
+  }
+
+  sessionClosed(session: Session): void {
+    this.#sessions.delete(session);
+  }
+
+  nextStreamId(): number {
+    return this.#nextStream++;
+  }
+
+  streamInfo(stream: Stream): Record<string, unknown> {
+    const native = stream.device.nativeSize;
+    return {
+      streamId: stream.id,
+      deviceId: stream.device.spec.id,
+      codec: 'mjpeg',
+      width: stream.width,
+      height: stream.height,
+      pointWidth: native.width,
+      pointHeight: native.height,
+      orientation: stream.device.orientation,
+      capabilities: {
+        touch: true, multiTouch: false, keyboard: true, buttons: false, rotation: Boolean(stream.device.spec.landscape),
+      },
+    };
+  }
+
+  /** Called when a device's screen changed; `screen` when Lakeside moved to another screen. */
+  deviceChanged(device: DemoDevice, screen?: ScreenName): void {
+    for (const stream of this.#streamsOf(device)) this.pump(stream);
+    if (screen) {
+      for (const listener of this.#screenListeners) listener({ device: device.spec, screen });
+      this.agent.screenChanged(device);
+    }
+  }
+
+  orientationChanged(device: DemoDevice): void {
+    for (const stream of this.#streamsOf(device)) {
+      stream.session.send({ type: 'orientationChanged', streamId: stream.id, orientation: device.orientation });
+    }
+  }
+
+  *#streamsOf(device: DemoDevice): Iterable<Stream> {
+    for (const session of this.#sessions) {
+      for (const stream of session.streams) if (stream.device === device) yield stream;
+    }
+  }
+
+  /** Sends a stream the screen as it is now, if it has not seen it, and keeps a spinner turning. */
+  pump(stream: Stream): void {
+    if (!this.#running || stream.session.closed) return;
+    if (stream.drawing) {
+      stream.again = true;
+      return;
+    }
+    const device = stream.device;
+    if (stream.sentVersion === device.version && !device.animating) return;
+    const wait = stream.lastSentAt + stream.minIntervalMs - performance.now();
+    if (wait > 0) {
+      clearTimeout(stream.timer);
+      stream.timer = setTimeout(() => this.pump(stream), wait);
+      return;
+    }
+    stream.drawing = true;
+    stream.again = false;
+    const version = device.version;
+    this.#render(device.view(), device.orientation, stream.width, stream.height).then((data) => {
+      stream.drawing = false;
+      if (stream.session.closed || !this.#running) return;
+      stream.sequence += 1;
+      stream.sentVersion = version;
+      stream.lastSentAt = performance.now();
+      stream.session.send({
+        type: 'videoFrame', streamId: stream.id, sequence: stream.sequence, captureTimeUs: nowUs(),
+        keyframe: true, parameterSets: [], data,
+      });
+      if (stream.again || device.version !== version || device.animating) {
+        clearTimeout(stream.timer);
+        stream.timer = setTimeout(() => this.pump(stream), stream.again ? 0 : stream.minIntervalMs);
+      }
+    }, (error: unknown) => {
+      stream.drawing = false;
+      console.warn(error);
+    });
+  }
+
+  screenshot(device: DemoDevice): Promise<Uint8Array> {
+    return this.#screenshot(device.view());
+  }
+
+  /** Stops or resumes the frames and the agent, as the landing page or the tab's visibility asks. */
+  setRunning(running: boolean): void {
+    if (running === this.#running) return;
+    this.#running = running;
+    this.agent.setRunning(running);
+    if (!running) return;
+    for (const session of this.#sessions) {
+      for (const stream of session.streams) {
+        stream.sentVersion = -1;
+        this.pump(stream);
+      }
+    }
+  }
+
+  get running(): boolean { return this.#running; }
+
+  /** The visitor touched or typed: the agent keeps away for a while. */
+  visitorInput(): void {
+    this.agent.pause(AGENT_PAUSE_MS);
+  }
+
+  /**
+   * A tap from another client, at a point of a device's upright screen in points. Unknown devices
+   * and points off the screen are ignored. Returns whether the tap reached the screen.
+   */
+  tapFromParent(deviceId: string, x: number, y: number): boolean {
+    const device = this.device(deviceId);
+    if (!device || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+    const { width, height } = device.layout().size;
+    if (x < 0 || y < 0 || x > width || y > height) return false;
+    this.visitorInput();
+    return device.tapAt(x, y);
+  }
+
+  onScreen(listener: (change: ScreenChange) => void): () => void {
+    this.#screenListeners.add(listener);
+    return () => this.#screenListeners.delete(listener);
+  }
+
+  agentsEvent(replaces: boolean, activity: Activity[] = this.#activity): Record<string, unknown> {
+    return {
+      type: 'agents',
+      server: { status: 'running', agents: this.agent.enabled ? 1 : 0 },
+      driving: this.agent.driving ? [IPHONE_ID] : [],
+      replaces,
+      activity,
+      setup: [],
+    };
+  }
+
+  #publishActivity(activity: Activity | null): void {
+    if (activity) {
+      const index = this.#activity.findIndex((entry) => entry.id === activity.id);
+      if (index >= 0) this.#activity[index] = activity;
+      else this.#activity.unshift(activity);
+      if (this.#activity.length > 100) this.#activity.length = 100;
+    }
+    const event = this.agentsEvent(false, activity ? [activity] : []);
+    for (const session of this.#sessions) if (session.agents) session.send(event);
+  }
+
+  /** The size of a device's upright screen now, in points. */
+  screenSize(device: DemoDevice): { width: number; height: number } {
+    const { width, height } = device.nativeSize;
+    return uprightSize(width, height, device.orientation);
+  }
+}
+
+let shared: DemoHost | null = null;
+
+/** The page's one demo host, made on first use. */
+export function demoHost(options?: HostOptions): DemoHost {
+  shared ??= new DemoHost(options);
+  return shared;
+}
