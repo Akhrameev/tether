@@ -187,6 +187,30 @@ it reads the device list and what comes with each frame; Control-R asks for the 
 copies the identifier through the terminal (an OSC 52 sequence): the terminal decides whether to
 allow it, and many ask first or refuse; this command never writes the Mac's clipboard itself.
 
+**Apps** lists the apps installed on the device as the Mac's Apps tab does: a green ● while one
+runs, its name and version, and its bundle identifier below. `g` goes through the Mac's groups
+(All, Developer, Removable and Apple; on Android All, Installed, Removable and System), `/`
+filters by name or identifier, and the arrows, `j` and `k`, the page keys, Home and End or the
+wheel move the selection. Return launches the selected app; Space, `m` or a click on the selected
+row opens its actions in the last row, those this Tether has a tool for:
+
+| Action | Key | Tool | Offered for |
+|---|---|---|---|
+| Launch | `l`, or Return | `launch_app` | every app |
+| Terminate | `t` | `terminate_app` | every app |
+| Download… | `w` | `download_app_data` | apps that are not the system's |
+| Uninstall… | `u` | `uninstall_app` | apps that are not the system's |
+| Install… | `i`, or a paste | `install_app` | the device |
+
+Tether asks before Download, Uninstall and Install, as it does for any caller, and the last row
+says what came of each and counts the seconds while one runs. Download saves the app's data in the
+Downloads folder of the Mac that runs Tether. Install asks for the path of an `.app` or `.ipa` (an
+`.apk` on Android) in the last row; a file dragged onto the terminal opens it with the path
+filled in, whether the terminal pastes it quoted, with its spaces escaped or as a `file://` URL.
+The path is on the Mac that runs Tether, and `~` is your home folder. The list is read with
+`list_apps` when the tab opens, after each action and on Control-R; a device that is shut down
+has no list to show.
+
 ### Tool calls and approvals
 
 Each of these is an ordinary tool call (`tap`, `long_press`, `swipe`, `drag`, `pinch`,

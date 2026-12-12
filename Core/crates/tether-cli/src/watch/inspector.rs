@@ -13,6 +13,7 @@
 //! again: what is waiting to be read for the old device is dropped and late answers for it are
 //! thrown away.
 
+mod apps;
 mod calls;
 mod info;
 
@@ -172,8 +173,9 @@ pub trait Tab {
         _effects: &mut Effects,
     ) {
     }
-    /// Its lines, each exactly `width` characters wide once its styles are left out.
-    fn draw(&mut self, width: usize, rows: usize, context: &Context) -> Vec<String>;
+    /// Its lines, each exactly `width` characters wide once its styles are left out; `focused`
+    /// says the inspector has the keys, to colour a selection as the keyboard's.
+    fn draw(&mut self, width: usize, rows: usize, focused: bool, context: &Context) -> Vec<String>;
     /// Its keys, for the status row.
     fn hint(&self, context: &Context) -> String;
     /// A field of its own is being typed into: it takes every key first.
@@ -361,7 +363,13 @@ pub struct Inspector {
 impl Inspector {
     /// The tabs this build has, in the Mac's order.
     pub fn new(calls: Box<dyn TabCalls>) -> Self {
-        Self::with_tabs(calls, vec![Box::new(info::Info::default())])
+        Self::with_tabs(
+            calls,
+            vec![
+                Box::new(info::Info::default()),
+                Box::new(apps::Apps::default()),
+            ],
+        )
     }
 
     pub fn with_tabs(calls: Box<dyn TabCalls>, tabs: Vec<Box<dyn Tab>>) -> Self {
@@ -585,7 +593,7 @@ impl Inspector {
         } else if let Some(why) = tab.unavailable(context) {
             vec![dim(&format!(" {why}"), width)]
         } else {
-            tab.draw(width, rows, context)
+            tab.draw(width, rows, focused, context)
         };
         out.extend(
             body.into_iter()
@@ -611,6 +619,123 @@ impl Inspector {
     pub fn forget(&mut self) {
         self.canvas.forget();
     }
+}
+
+/// A selection in a list and the first item shown, kept so that the selection stays in view.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Cursor {
+    pub selected: usize,
+    pub top: usize,
+}
+
+impl Cursor {
+    /// Moves the selection by `by` items among `count`.
+    pub fn move_by(&mut self, by: isize, count: usize) {
+        self.selected = self
+            .selected
+            .saturating_add_signed(by)
+            .min(count.saturating_sub(1));
+    }
+
+    /// The keys that move a selection: arrows, j and k, the page keys, Home and End, and G for
+    /// the end. `page` is how many items one screen holds. `false` when `key` is not one.
+    pub fn key(&mut self, key: Key, count: usize, page: usize) -> bool {
+        let page = page.max(1) as isize;
+        match key {
+            Key::Up | Key::Char('k') => self.move_by(-1, count),
+            Key::Down | Key::Char('j') => self.move_by(1, count),
+            Key::PageUp => self.move_by(-page, count),
+            Key::PageDown => self.move_by(page, count),
+            Key::Home => self.selected = 0,
+            Key::End | Key::Char('G') => self.selected = count.saturating_sub(1),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The items to show when `shown` fit, the selection among them.
+    pub fn window(&mut self, count: usize, shown: usize) -> std::ops::Range<usize> {
+        self.selected = self.selected.min(count.saturating_sub(1));
+        let shown = shown.max(1);
+        if self.selected < self.top {
+            self.top = self.selected;
+        } else if self.selected >= self.top + shown {
+            self.top = self.selected + 1 - shown;
+        }
+        self.top = self.top.min(count.saturating_sub(shown));
+        self.top..(self.top + shown).min(count)
+    }
+}
+
+/// A line of text typed into a tab, such as a filter: `/` starts it, Return keeps it, Esc clears
+/// it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Field {
+    pub text: String,
+    pub editing: bool,
+}
+
+impl Field {
+    /// A key while it is being typed into; `true` when the text changed.
+    pub fn key(&mut self, key: Key) -> bool {
+        match key {
+            Key::Char(character) => {
+                self.text.push(character);
+                true
+            }
+            Key::Backspace => self.text.pop().is_some(),
+            Key::Control('u') => {
+                let had = !self.text.is_empty();
+                self.text.clear();
+                had
+            }
+            Key::Enter => {
+                self.editing = false;
+                false
+            }
+            Key::Escape => {
+                self.editing = false;
+                let had = !self.text.is_empty();
+                self.text.clear();
+                had
+            }
+            _ => false,
+        }
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        self.text.extend(text.chars().filter(|c| !c.is_control()));
+    }
+
+    /// Whether `haystack` holds the text, case ignored.
+    pub fn matches(&self, haystack: &str) -> bool {
+        self.text.is_empty() || haystack.to_lowercase().contains(&self.text.to_lowercase())
+    }
+
+    /// Its line: the text with a caret while typed into, `label` before it.
+    pub fn line(&self, label: &str, width: usize) -> Option<String> {
+        if self.editing {
+            Some(format!(
+                "\x1b[4m{}\x1b[0m",
+                fit_text(&format!(" {label}: {}▏", self.text), width)
+            ))
+        } else if !self.text.is_empty() {
+            Some(dim(&format!(" {label}: {}", self.text), width))
+        } else {
+            None
+        }
+    }
+}
+
+/// The colours of a selected row: blue while the panel has the keys, grey otherwise, as the
+/// sidebar's.
+pub fn selected(text: &str, width: usize, focused: bool) -> String {
+    let style = if focused {
+        "48;5;25;38;5;231"
+    } else {
+        "48;5;238;38;5;252"
+    };
+    format!("\x1b[{style}m{}\x1b[0m", fit_text(text, width))
 }
 
 /// A dim line of `width`.
@@ -669,11 +794,11 @@ pub mod tests {
     use std::rc::Rc;
 
     /// What went through a [`FakeCalls`]: the calls as they were queued, and what the thread is
-    /// to say, one per `take`.
+    /// to say, one per `take`; a `None` ends a round of the view's loop.
     #[derive(Default)]
     pub struct Calls {
         pub sent: Vec<Ask>,
-        pub backs: VecDeque<Back>,
+        pub backs: VecDeque<Option<Back>>,
         pub drops: usize,
     }
 
@@ -687,11 +812,29 @@ pub mod tests {
             true
         }
         fn take(&mut self) -> Option<Back> {
-            self.0.borrow_mut().backs.pop_front()
+            self.0.borrow_mut().backs.pop_front().flatten()
         }
         fn drop_reads(&mut self) {
             self.0.borrow_mut().drops += 1;
         }
+    }
+
+    /// An answer for the tab at `tab` (from 0) to its call `tag`, for the first device followed:
+    /// a result, or with `Err("declined")` a declined call and other errors a failed one.
+    pub fn reply(tab: usize, tag: u32, read: bool, result: Result<Value, &str>) -> Back {
+        Back::Reply(Reply {
+            tab,
+            tag,
+            epoch: 1,
+            read,
+            tool: "test",
+            sent: Instant::now(),
+            answer: match result {
+                Ok(result) => Answer::Done(result),
+                Err("declined") => Answer::Declined,
+                Err(text) => Answer::Failed(text.into()),
+            },
+        })
     }
 
     pub fn context<'a>(
@@ -758,6 +901,53 @@ pub mod tests {
     }
 
     #[test]
+    fn a_cursor_keeps_its_selection_in_view_and_within_the_list() {
+        let mut cursor = Cursor::default();
+        assert_eq!(cursor.window(0, 5), 0..0);
+        assert!(cursor.key(Key::Down, 20, 5));
+        assert_eq!(cursor.window(20, 5), 0..5);
+        assert!(cursor.key(Key::PageDown, 20, 5));
+        assert_eq!(cursor.selected, 6);
+        assert_eq!(cursor.window(20, 5), 2..7);
+        assert!(cursor.key(Key::Char('G'), 20, 5));
+        assert_eq!(cursor.window(20, 5), 15..20);
+        cursor.move_by(-100, 20);
+        assert_eq!(cursor.window(20, 5), 0..5);
+        // The list shrinks under the selection.
+        cursor.selected = 19;
+        assert_eq!(cursor.window(3, 5), 0..3);
+        assert_eq!(cursor.selected, 2);
+        assert!(!cursor.key(Key::Char('x'), 3, 5));
+    }
+
+    #[test]
+    fn a_field_is_typed_kept_and_cleared() {
+        let mut field = Field {
+            editing: true,
+            ..Field::default()
+        };
+        for character in "Notes".chars() {
+            assert!(field.key(Key::Char(character)));
+        }
+        assert!(field.key(Key::Backspace));
+        assert!(field.matches("com.example.NOTEPAD"));
+        assert!(!field.matches("Safari"));
+        assert_eq!(
+            strip(&field.line("Filter", 20).unwrap()),
+            " Filter: Note▏      "
+        );
+        assert!(!field.key(Key::Enter));
+        assert!(!field.editing);
+        assert_eq!(
+            strip(&field.line("Filter", 20).unwrap()),
+            " Filter: Note       "
+        );
+        field.editing = true;
+        assert!(field.key(Key::Escape));
+        assert!(field.text.is_empty() && field.line("Filter", 20).is_none());
+    }
+
+    #[test]
     fn identifiers_are_cut_in_the_middle_and_copied_through_the_terminal() {
         assert_eq!(
             middle("00000000-0000-0000-0000-00000000A001", 15),
@@ -803,7 +993,7 @@ pub mod tests {
         fn key(&mut self, _: Key, _: &Context, _: &mut Effects) -> bool {
             false
         }
-        fn draw(&mut self, width: usize, _: usize, _: &Context) -> Vec<String> {
+        fn draw(&mut self, width: usize, _: usize, _: bool, _: &Context) -> Vec<String> {
             vec![fit_text(
                 self.loaded.as_deref().unwrap_or("Loading…"),
                 width,

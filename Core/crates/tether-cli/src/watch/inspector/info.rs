@@ -184,7 +184,7 @@ impl Tab for Info {
         self.scroll = self.scroll.saturating_add_signed(by);
     }
 
-    fn draw(&mut self, width: usize, rows: usize, context: &Context) -> Vec<String> {
+    fn draw(&mut self, width: usize, rows: usize, _: bool, context: &Context) -> Vec<String> {
         let all = Self::rows(context);
         self.scroll = self.scroll.min(all.len().saturating_sub(rows));
         all.into_iter()
@@ -266,7 +266,7 @@ mod tests {
         let tools = Vec::new();
         let context = context(Some(&row), &meta, &mirror, &tools);
         let mut info = Info::default();
-        let lines = plain(&info.draw(44, 30, &context));
+        let lines = plain(&info.draw(44, 30, false, &context));
         assert_eq!(
             lines,
             [
@@ -287,7 +287,7 @@ mod tests {
                 " c copies the identifier (OSC 52)",
             ]
         );
-        for line in info.draw(44, 30, &context) {
+        for line in info.draw(44, 30, false, &context) {
             assert_eq!(strip(&line).chars().count(), 44, "{line:?}");
         }
         // c hands the identifier to the terminal; ^R asks for the list.
@@ -308,8 +308,12 @@ mod tests {
         let mirror = Mirror::default();
         let tools = Vec::new();
         let emulator = row("android", "emulator", "shutdown");
-        let lines =
-            plain(&Info::default().draw(60, 30, &context(Some(&emulator), &meta, &mirror, &tools)));
+        let lines = plain(&Info::default().draw(
+            60,
+            30,
+            false,
+            &context(Some(&emulator), &meta, &mirror, &tools),
+        ));
         assert!(
             lines.contains(&" System     Android 26.1".to_owned()),
             "{lines:?}"
@@ -322,15 +326,19 @@ mod tests {
         assert!(lines.contains(&" Rate       stopped".to_owned()));
         let mut phone = row("android", "physical", "unavailable");
         phone.reason = Some("not authorized".into());
-        let lines =
-            plain(&Info::default().draw(60, 30, &context(Some(&phone), &meta, &mirror, &tools)));
+        let lines = plain(&Info::default().draw(
+            60,
+            30,
+            false,
+            &context(Some(&phone), &meta, &mirror, &tools),
+        ));
         assert!(lines.iter().any(|line| line.starts_with(" ADB Serial")));
         assert!(lines.contains(&" Connection Real device".to_owned()));
         assert!(lines.contains(&" State      Unavailable: not authorized".to_owned()));
         // Before the list comes: the name asked for, and nothing to copy.
         let mut bare = context(None, &meta, &mirror, &tools);
         bare.device = Some("Test iPhone");
-        let lines = plain(&Info::default().draw(60, 30, &bare));
+        let lines = plain(&Info::default().draw(60, 30, false, &bare));
         assert_eq!(&lines[..2], [" Device", " Name       Test iPhone"]);
         let mut effects = Effects::default();
         Info::default().key(Key::Char('c'), &bare, &mut effects);

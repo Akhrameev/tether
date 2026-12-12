@@ -1845,14 +1845,21 @@ mod tests {
 
     /// The middle of the screen as the view lays it out, in the pixels the mouse reports, from 1.
     fn screen_middle(screen: &FakeScreen) -> (u32, u32) {
+        screen_middle_beside(
+            screen,
+            Sides {
+                toolbar: true,
+                ..Sides::default()
+            },
+        )
+    }
+
+    /// The middle of the screen with `sides` open.
+    fn screen_middle_beside(screen: &FakeScreen, sides: Sides) -> (u32, u32) {
         let window = screen.window;
-        let toolbar = Sides {
-            toolbar: true,
-            ..Sides::default()
-        };
         let layout = frame::layout(
             window,
-            Panes::lay_out(window, toolbar).mirror,
+            Panes::lay_out(window, sides).mirror,
             (402, 874),
             None,
             &Device::default(),
@@ -2531,5 +2538,136 @@ mod tests {
         assert!(text.contains("Real device"), "{text:?}");
         let restored = [input::CONTROL_OFF, &restore()].concat();
         assert!(screen.written.ends_with(&restored), "{text:?}");
+    }
+
+    use inspector::Back;
+
+    const APP_TOOLS: [&str; 4] = ["list_apps", "launch_app", "terminate_app", "uninstall_app"];
+
+    fn app_list() -> Back {
+        let list = json!({"apps": [
+            {"name": "Notes", "bundleId": "com.example.notes", "version": "2.1", "system": false,
+             "developer": true, "removable": true, "running": true}
+        ]});
+        inspector::tests::reply(
+            1,
+            1,
+            true,
+            Ok(inspector::result_text(&list.to_string(), false)),
+        )
+    }
+
+    #[test]
+    fn a_tab_reads_only_while_shown_and_a_declined_uninstall_is_said() {
+        let question = Question::Approve {
+            client: "tether-cli".into(),
+            tool: "uninstall_app".into(),
+            title: "Uninstall Notes from Test iPhone?".into(),
+            detail: None,
+            erases_data: true,
+        };
+        let (answer, answered) = std::sync::mpsc::channel();
+        let calls = inspector::tests::FakeCalls::default();
+        calls.0.borrow_mut().backs = [
+            None,
+            None,
+            None,
+            // The list, once Apps asked for it.
+            Some(app_list()),
+            None,
+            None,
+            None,
+            // Tether asks about the uninstall.
+            Some(Back::Question(question, answer)),
+            None,
+            None,
+            Some(inspector::tests::reply(1, 4, false, Err("declined"))),
+            None,
+        ]
+        .into();
+        let mut screen = FakeScreen::new(&[
+            Event::Woke,
+            keys("I"),
+            keys("2"),
+            Event::Woke,
+            keys(" "),
+            keys("u"),
+            Event::Woke,
+            keys("n"),
+            Event::Woke,
+            Event::Woke,
+            keys("1"),
+            Event::Woke,
+        ]);
+        let mut frames = FakeFrames::new(stills(14));
+        let mut controls = FakeControls {
+            notices: [devices(), None].into(),
+            ..FakeControls::default()
+        };
+        inspecting(&mut screen, &mut frames, &mut controls, &calls, &APP_TOOLS);
+        let sent: Vec<&str> = calls.0.borrow().sent.iter().map(|ask| ask.tool).collect();
+        // Info asked nothing; Apps read its list when shown, the uninstall went, and the list
+        // was read again after it. Back on Info, nothing more.
+        assert_eq!(sent, ["list_apps", "uninstall_app", "list_apps"]);
+        assert_eq!(answered.try_recv(), Ok(Some(Reply::No)));
+        let text = screen.text();
+        assert!(text.contains(" Apps "), "{text:?}");
+        assert!(text.contains("com.example.notes"), "{text:?}");
+        assert!(
+            text.contains("Notes: l Launch · t Terminate · u Uninstall… · Esc cancels"),
+            "{text:?}"
+        );
+        assert!(
+            text.contains("Uninstall Notes from Test iPhone?"),
+            "{text:?}"
+        );
+        assert!(text.contains("Uninstalling Notes: declined."), "{text:?}");
+        // The tab calls never went over the controls' connection.
+        assert!(
+            controls
+                .sent
+                .iter()
+                .all(|call| matches!(call, Call::ListDevices)),
+            "{:?}",
+            controls.sent
+        );
+        assert_eq!(screen.images(), 1);
+        screen.assert_restored();
+    }
+
+    #[test]
+    fn a_slow_tab_call_does_not_hold_up_a_tap() {
+        let mut screen = FakeScreen::new(&[]);
+        let (x, y) = screen_middle_beside(
+            &screen,
+            Sides {
+                toolbar: true,
+                inspector: true,
+                ..Sides::default()
+            },
+        );
+        let click = format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").into_bytes();
+        screen.events = [
+            Event::Woke,
+            keys("I"),
+            keys("2"),
+            Event::Woke,
+            Event::Input(click),
+            Event::Woke,
+        ]
+        .into();
+        // The app list never comes.
+        let calls = inspector::tests::FakeCalls::default();
+        let mut frames = FakeFrames::new(stills(8));
+        let mut controls = FakeControls::default();
+        inspecting(&mut screen, &mut frames, &mut controls, &calls, &APP_TOOLS);
+        assert_eq!(calls.0.borrow().sent.len(), 1);
+        let taps: Vec<&Call> = controls
+            .sent
+            .iter()
+            .filter(|call| matches!(call, Call::Gesture(Gesture::Tap(_), _)))
+            .collect();
+        assert_eq!(taps.len(), 1, "{:?}", controls.sent);
+        assert!(screen.text().contains("Reading the apps…"));
     }
 }
