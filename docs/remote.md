@@ -9,6 +9,13 @@ the Mac first, and the person at the Mac decides who gets in.
 A companion iPhone and iPad app (in [`iOS/`](../iOS)) mirrors and controls the Mac's devices over
 the network. Pair with a code, a QR code or a link. It needs iOS or iPadOS 26.
 
+The app finds a Mac on the same local network through Bonjour. To reach one over Tailscale, turn
+on Settings ▸ Remote ▸ Allow over Tailscale on the Mac: its pairing QR code and link then also
+carry the Mac's MagicDNS name and tailnet addresses, which the app tries when Bonjour does not see
+the Mac. Macs ▸ Add a Mac by Address… pairs with a Mac at an address typed by hand, such as
+`<name>.<tailnet>.ts.net` (the port defaults to the release app's). The app keeps the addresses a
+Mac answered at, and tries them again whenever that Mac is not nearby.
+
 ## The browser page
 
 Settings ▸ Remote ▸ Open in Browser opens a page that mirrors and controls the devices, with

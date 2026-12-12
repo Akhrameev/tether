@@ -1,11 +1,34 @@
+import Network
 import SwiftUI
 import TetherRemoteClient
+
+/// A Mac to pair with by code: one Bonjour found, or one at an address a person typed.
+struct PairingTarget: Identifiable {
+    let id: String
+    let name: String
+    let endpoint: NWEndpoint
+
+    init(_ mac: DiscoveredMac) {
+        id = mac.id
+        name = mac.name
+        endpoint = mac.endpoint
+    }
+
+    init(_ address: MacAddress) {
+        id = address.text
+        name = address.host
+        endpoint = address.endpoint
+    }
+}
 
 /// Macs found on the network and Macs paired before. Shown while not connected.
 struct MacsView: View {
     @Environment(AppModel.self) private var model
-    @State private var pairing: DiscoveredMac?
+    @State private var pairing: PairingTarget?
     @State private var scanning = false
+    @State private var addingByAddress = false
+    /// The address typed, opened in the code sheet once the address sheet has closed.
+    @State private var typed: PairingTarget?
     /// A code the scanner read, handed to the model once the scanner's sheet has closed (one
     /// sheet at a time: the link's sheet opens over the app, not over the scanner).
     @State private var scanned: URL?
@@ -32,7 +55,7 @@ struct MacsView: View {
                 }
                 Section {
                     ForEach(model.unpairedMacs) { mac in
-                        NearbyMacRow(mac: mac) { pairing = mac }
+                        NearbyMacRow(mac: mac) { pairing = PairingTarget(mac) }
                     }
                     if model.unpairedMacs.isEmpty {
                         HStack(spacing: 10) {
@@ -41,6 +64,13 @@ struct MacsView: View {
                         }
                         .accessibilityElement(children: .combine)
                     }
+                    Button {
+                        addingByAddress = true
+                    } label: {
+                        Label("Add a Mac by Address…", systemImage: "network")
+                    }
+                    .accessibilityIdentifier("addByAddress")
+                    .accessibilityHint("Pairs with a Mac Bonjour does not find, such as one on your Tailscale tailnet.")
                 } header: {
                     Text("Macs Nearby")
                 } footer: {
@@ -87,8 +117,19 @@ struct MacsView: View {
                     ConnectingOverlay(name: name)
                 }
             }
-            .sheet(item: $pairing) { mac in
-                PairingSheet(mac: mac)
+            .sheet(item: $pairing) { target in
+                PairingSheet(target: target)
+            }
+            .sheet(isPresented: $addingByAddress, onDismiss: {
+                if let target = typed {
+                    typed = nil
+                    pairing = target
+                }
+            }) {
+                AddressSheet { address in
+                    typed = PairingTarget(address)
+                    addingByAddress = false
+                }
             }
             .sheet(isPresented: $scanning, onDismiss: {
                 if let url = scanned {
@@ -169,8 +210,10 @@ struct PairedMacRow: View {
             ProblemLine(text: problem)
         } else if case .lost(let message) = model.connection, model.currentMac?.id == mac.id {
             ProblemLine(text: "Disconnected. \(message)", systemImage: "wifi.exclamationmark")
-        } else if reachable {
+        } else if model.isNearby(mac) {
             Text("Available").foregroundStyle(Color.secondary)
+        } else if reachable, let address = mac.lastAddresses.first {
+            Text("Not nearby; tries \(address.text)").foregroundStyle(Color.secondary)
         } else {
             ProblemLine(text: "Not on this network", systemImage: "wifi.slash", color: .secondary)
         }
@@ -192,11 +235,68 @@ struct ConnectingOverlay: View {
     }
 }
 
+/// The address of a Mac Bonjour does not find: its name or IP address on the local network or a
+/// Tailscale tailnet, and a port when Tether on the Mac uses another than the usual one.
+struct AddressSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let choose: (MacAddress) -> Void
+    @State private var host = ""
+    @State private var port = ""
+    @FocusState private var focused: Bool
+
+    private var address: MacAddress? { MacAddress(typed: host, port: port) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Address", text: $host, prompt: Text(verbatim: "mac.example-tailnet.ts.net"))
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.next)
+                        .focused($focused)
+                        .onSubmit { if let address { choose(address) } }
+                        .accessibilityLabel("Mac’s address")
+                        .accessibilityIdentifier("macAddress")
+                    TextField("Port", text: $port, prompt: Text(verbatim: "Port \(MacAddress.defaultPort)"))
+                        .keyboardType(.numberPad)
+                        .accessibilityLabel("Port")
+                        .accessibilityIdentifier("macPort")
+                } footer: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !host.trimmingCharacters(in: .whitespaces).isEmpty, address == nil {
+                            ProblemLine(text: "That is not a Mac’s name or IP address.", systemImage: "exclamationmark.circle.fill", color: .red)
+                                .accessibilityIdentifier("addressError")
+                        }
+                        Text("The Mac’s name or IP address, such as its MagicDNS name on your Tailscale tailnet. On the Mac, turn on Remote Control in Tether › Settings › Remote, and Allow over Tailscale for a tailnet. Leave the port empty unless Tether on the Mac uses another one.")
+                    }
+                    .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Add a Mac by Address")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Next") { if let address { choose(address) } }
+                        .disabled(address == nil)
+                        .accessibilityIdentifier("addressNext")
+                }
+            }
+            .onAppear { focused = true }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 /// Enter the code the Mac shows.
 struct PairingSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let mac: DiscoveredMac
+    let target: PairingTarget
     @State private var code = ""
     @State private var working = false
     @FocusState private var focused: Bool
@@ -219,14 +319,14 @@ struct PairingSheet: View {
                         .accessibilityLabel("Pairing code")
                         .accessibilityIdentifier("pairingCode")
                 } header: {
-                    Text("Code from \(mac.name)")
+                    Text("Code from \(target.name)")
                 } footer: {
                     VStack(alignment: .leading, spacing: 8) {
                         if let error = model.pairingError {
                             ProblemLine(text: error, systemImage: "exclamationmark.circle.fill", color: .red)
                                 .accessibilityIdentifier("pairingError")
                         }
-                        Text("Enter the six-digit code \(mac.name) shows in Tether › Settings › Remote. The code never leaves your devices: both sides prove they know it without sending it.")
+                        Text("Enter the six-digit code \(target.name) shows in Tether › Settings › Remote. The code never leaves your devices: both sides prove they know it without sending it.")
                     }
                     .foregroundStyle(.secondary)
                 }
@@ -259,7 +359,7 @@ struct PairingSheet: View {
     private func pair() {
         working = true
         Task {
-            await model.pair(code: digits, at: mac.endpoint, name: mac.name)
+            await model.pair(code: digits, at: target.endpoint, name: target.name)
             working = false
             if model.connection == .connected { dismiss() }
         }

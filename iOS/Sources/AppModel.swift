@@ -95,7 +95,7 @@ final class AppModel {
         if let code = launch.pairCode {
             Task { await self.pairFromLaunchArguments(code: code) }
         } else if let host = launch.host, let mac = credentials.pairedMacs.first {
-            Task { await self.connect(to: mac, at: host) }
+            Task { await self.connect(to: mac, at: [host]) }
         }
     }
 
@@ -125,7 +125,18 @@ final class AppModel {
         return discovered.first { $0.id == mac.id }?.endpoint
     }
 
-    func isReachable(_ mac: PairedMac) -> Bool { endpoint(for: mac) != nil }
+    /// Where to try a paired Mac, in order: where Bonjour sees it, then the addresses it was
+    /// reached at before (such as its name on a Tailscale tailnet, where Bonjour does not reach).
+    func endpoints(for mac: PairedMac) -> [NWEndpoint] {
+        if let host = launch.host { return [host] }
+        return MacEndpoints.candidates(nearby: endpoint(for: mac), addresses: mac.lastAddresses)
+    }
+
+    /// Bonjour sees the Mac on this network now.
+    func isNearby(_ mac: PairedMac) -> Bool { endpoint(for: mac) != nil }
+
+    /// The Mac is nearby, or has an address to try.
+    func isReachable(_ mac: PairedMac) -> Bool { !endpoints(for: mac).isEmpty }
 
     /// Discovered Macs this device has not paired with.
     var unpairedMacs: [DiscoveredMac] {
@@ -136,27 +147,40 @@ final class AppModel {
         macProblems = macProblems.filter { id, _ in !discovered.contains { $0.id == id } }
         // Reconnect as soon as the Mac we lost shows up again.
         if case .lost = connection, let mac = currentMac, let endpoint = endpoint(for: mac) {
-            Task { await connect(to: mac, at: endpoint) }
+            Task { await connect(to: mac, at: [endpoint]) }
         }
     }
 
     // MARK: Pairing and connecting
 
     func pair(code: String, at endpoint: NWEndpoint, name: String) async {
-        guard let credentials else { return }
+        await pair(code: code, at: [endpoint], name: name)
+    }
+
+    /// Pairs at the first of `endpoints` that answers. A wrong code ends the tries. Returns the
+    /// error that ended them, also shown as `pairingError`.
+    @discardableResult
+    func pair(code: String, at endpoints: [NWEndpoint], name: String) async -> (any Error)? {
+        guard let credentials else { return nil }
         let normalized = remoteNormalizeCode(input: code)
         pairingError = nil
         macsNotice = nil
         connection = .connecting(name)
         flowLog.log("pairing started")
         do {
-            let session = try await RemoteSession.pair(code: normalized, at: endpoint, credentials: credentials)
+            let session = try await MacEndpoints.firstThatOpens(endpoints) { endpoint in
+                try await RemoteSession.pair(
+                    code: normalized, at: endpoint, credentials: credentials, timeout: Self.timeout(trying: endpoints)
+                )
+            }
             flowLog.log("paired")
             adopt(session)
+            return nil
         } catch {
             flowLog.log("pairing failed")
             connection = .disconnected
             pairingError = error.localizedDescription
+            return error
         }
     }
 
@@ -167,25 +191,36 @@ final class AppModel {
         pendingLink = PairingRequest(url: url).map(PairingLink.pair) ?? .notTether
     }
 
-    /// Finishes a pairing request once its Mac is on the network.
+    /// Finishes a pairing request: where Bonjour sees its Mac, else at the addresses the link
+    /// gave (the Mac's tailnet name and addresses when it allows Tailscale). The link's addresses
+    /// are kept for connecting again.
     func pair(_ request: PairingRequest) async {
-        let endpoint = launch.host ?? discovered.first { $0.id == request.hostID }?.endpoint
-        guard let endpoint else {
+        let nearby = launch.host ?? discovered.first { $0.id == request.hostID }?.endpoint
+        let endpoints = MacEndpoints.candidates(nearby: nearby, addresses: request.addresses)
+        guard !endpoints.isEmpty else {
             pairingError = "\(request.name) is not on this network. Make sure \(Self.thisDevice) and the Mac are on the same Wi-Fi, and that Remote Control is on in Tether on the Mac."
             return
         }
-        await pair(code: request.code, at: endpoint, name: request.name)
+        let error = await pair(code: request.code, at: endpoints, name: request.name)
+        if error == nil, let mac = currentMac, mac.id == request.hostID {
+            try? credentials?.addAddresses(request.addresses, for: mac.id)
+        } else if let error, nearby == nil, !(error is Rejection) {
+            // No address answered at all; a refusal (a wrong code) keeps its own message.
+            pairingError = "\(request.name) did not answer at \(request.addresses.map(\.text).formatted(.list(type: .or))). Make sure Remote Control is on in Tether on the Mac, and Allow over Tailscale when \(Self.thisDevice) reaches it over Tailscale."
+        }
     }
 
     func connect(to mac: PairedMac) async {
-        guard let endpoint = endpoint(for: mac) else {
+        let endpoints = endpoints(for: mac)
+        guard !endpoints.isEmpty else {
             macProblems[mac.id] = "Not found. Open Tether on the Mac and turn on Remote Control."
             return
         }
-        await connect(to: mac, at: endpoint)
+        await connect(to: mac, at: endpoints)
     }
 
-    private func connect(to mac: PairedMac, at endpoint: NWEndpoint) async {
+    /// Connects at the first of `endpoints` that answers.
+    private func connect(to mac: PairedMac, at endpoints: [NWEndpoint]) async {
         guard let credentials, session == nil else { return }
         if case .connecting = connection { return }
         currentMac = mac
@@ -193,7 +228,9 @@ final class AppModel {
         macsNotice = nil
         connection = .connecting(mac.name)
         do {
-            adopt(try await RemoteSession.connect(to: mac, at: endpoint, credentials: credentials))
+            adopt(try await MacEndpoints.firstThatOpens(endpoints) { endpoint in
+                try await RemoteSession.connect(to: mac, at: endpoint, credentials: credentials, timeout: Self.timeout(trying: endpoints))
+            })
         } catch let rejection as Rejection where rejection == .notPaired || rejection == .authenticationFailed {
             try? credentials.forget(mac.id)
             connection = .disconnected
@@ -264,7 +301,8 @@ final class AppModel {
                 try? await Task.sleep(for: .seconds(min(2 * (attempt + 1), 10)))
                 guard let self, !Task.isCancelled else { return }
                 guard case .lost = self.connection, let mac = self.currentMac else { return }
-                if let endpoint = self.endpoint(for: mac) { await self.connect(to: mac, at: endpoint) }
+                let endpoints = self.endpoints(for: mac)
+                if !endpoints.isEmpty { await self.connect(to: mac, at: endpoints) }
                 if self.connection == .connected { return }
             }
         }
@@ -326,6 +364,11 @@ final class AppModel {
         }
     }
 
+    /// How long to wait for each endpoint: less when there are others to try.
+    private static func timeout(trying endpoints: [NWEndpoint]) -> Duration {
+        endpoints.count > 1 ? .seconds(6) : .seconds(15)
+    }
+
     /// "this iPhone" or "this iPad", for sentences about the device the app runs on.
     static var thisDevice: String { "this \(UIDevice.current.model)" }
     /// "This iPhone" or "This iPad", to start a sentence.
@@ -364,6 +407,9 @@ struct PairingRequest: Identifiable, Equatable {
     let hostID: String
     let name: String
     let code: String
+    /// Where the Mac listens besides what Bonjour finds: its tailnet name and addresses while it
+    /// allows Tailscale, then its local addresses. Empty in links from older versions.
+    let addresses: [MacAddress]
     var id: String { hostID + code }
 
     /// Nil when the link is not a Tether pairing link.
@@ -372,6 +418,7 @@ struct PairingRequest: Identifiable, Equatable {
         hostID = link.hostId
         name = link.hostName
         code = link.code
+        addresses = link.addresses.map(MacAddress.init)
     }
 }
 

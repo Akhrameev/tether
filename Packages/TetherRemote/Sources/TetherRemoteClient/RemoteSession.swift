@@ -112,9 +112,14 @@ public final class RemoteSession: Sendable {
         }
         let core = SessionCore(link: ClientLink(channel: channel, connection: connection), credentials: credentials)
         let established = try await core.handshake(timeout: timeout)
-        guard let mac = credentials.pairedMac(id: established.hostID) else {
+        guard var mac = credentials.pairedMac(id: established.hostID) else {
             core.close(.connectionLost("The Mac is not paired."))
             throw Rejection.notPaired
+        }
+        // An address, not Bonjour's service: kept to try when Bonjour does not see the Mac.
+        if let address = MacAddress(endpoint) {
+            try? credentials.remember(address, for: mac.id)
+            mac = credentials.pairedMac(id: mac.id) ?? mac
         }
         core.startBackgroundWork()
         return RemoteSession(mac: mac, protocolVersion: established.version, core: core)

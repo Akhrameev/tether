@@ -9,12 +9,31 @@ public struct PairedMac: Identifiable, Hashable, Sendable, Codable {
     /// The Mac's long-term public key; a connection to any other key is refused.
     public let publicKey: Data
     public let pairedAt: Date
+    /// Where the Mac answered before, or its pairing link said it listens, the most recent
+    /// first: tried when Bonjour does not see the Mac, as on a Tailscale tailnet. Empty for a
+    /// Mac paired before this was kept.
+    public internal(set) var lastAddresses: [MacAddress]
 
-    public init(id: String, name: String, publicKey: Data, pairedAt: Date) {
+    public init(id: String, name: String, publicKey: Data, pairedAt: Date, lastAddresses: [MacAddress] = []) {
         self.id = id
         self.name = name
         self.publicKey = publicKey
         self.pairedAt = pairedAt
+        self.lastAddresses = lastAddresses
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, publicKey, pairedAt, lastAddresses
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        publicKey = try container.decode(Data.self, forKey: .publicKey)
+        pairedAt = try container.decode(Date.self, forKey: .pairedAt)
+        // Stored by an earlier version without addresses.
+        lastAddresses = try container.decodeIfPresent([MacAddress].self, forKey: .lastAddresses) ?? []
     }
 
     /// The same short rendering of the key the Mac shows.
@@ -78,10 +97,39 @@ public final class ClientCredentials: Sendable {
     public func pairedMac(id: String) -> PairedMac? { macs.withLock { $0.first { $0.id == id } } }
 
     func remember(_ host: PairedHost) throws {
-        let mac = PairedMac(id: host.hostId, name: host.hostName, publicKey: host.hostPublicKey, pairedAt: Date())
         try update { macs in
-            macs.removeAll { $0.id == mac.id }
-            macs.append(mac)
+            // Pairing again keeps the addresses the Mac answered at before.
+            let addresses = macs.first { $0.id == host.hostId }?.lastAddresses ?? []
+            macs.removeAll { $0.id == host.hostId }
+            macs.append(PairedMac(
+                id: host.hostId, name: host.hostName, publicKey: host.hostPublicKey, pairedAt: Date(),
+                lastAddresses: addresses
+            ))
+        }
+    }
+
+    /// Notes that a session with a Mac opened at `address`: it goes first in the Mac's list.
+    public func remember(_ address: MacAddress, for id: String) throws {
+        guard pairedMac(id: id)?.lastAddresses.first != address else { return }
+        try update { macs in
+            guard let index = macs.firstIndex(where: { $0.id == id }) else { return }
+            var addresses = macs[index].lastAddresses
+            addresses.removeAll { $0 == address }
+            macs[index].lastAddresses = Array(([address] + addresses).prefix(MacAddress.maxRemembered))
+        }
+    }
+
+    /// Adds addresses a pairing link gave after those the Mac already has, each once.
+    public func addAddresses(_ added: [MacAddress], for id: String) throws {
+        guard let known = pairedMac(id: id)?.lastAddresses else { return }
+        var addresses = known
+        for address in added where !addresses.contains(address) {
+            addresses.append(address)
+        }
+        addresses = Array(addresses.prefix(MacAddress.maxRemembered))
+        guard addresses != known else { return }
+        try update { macs in
+            if let index = macs.firstIndex(where: { $0.id == id }) { macs[index].lastAddresses = addresses }
         }
     }
 
