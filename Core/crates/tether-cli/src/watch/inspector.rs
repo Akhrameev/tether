@@ -15,8 +15,10 @@
 
 mod apps;
 mod calls;
+mod controls;
 mod info;
 mod reports;
+mod settings;
 
 use std::time::Instant;
 
@@ -369,14 +371,27 @@ pub struct Inspector {
 impl Inspector {
     /// The tabs this build has, in the Mac's order.
     pub fn new(calls: Box<dyn TabCalls>) -> Self {
-        Self::with_tabs(
+        let mut inspector = Self::with_tabs(
             calls,
             vec![
+                Box::new(settings::DeviceSettings::default()),
                 Box::new(info::Info::default()),
                 Box::new(apps::Apps::default()),
                 Box::new(reports::Reports::default()),
             ],
-        )
+        );
+        inspector.open_on("Info");
+        inspector
+    }
+
+    /// Shows the tab called `title` first, when there is one: the Mac's inspector opens on Info,
+    /// which is not its first tab.
+    fn open_on(&mut self, title: &str) {
+        self.selected = self
+            .tabs
+            .iter()
+            .position(|tab| tab.title() == title)
+            .unwrap_or(0);
     }
 
     pub fn with_tabs(calls: Box<dyn TabCalls>, tabs: Vec<Box<dyn Tab>>) -> Self {

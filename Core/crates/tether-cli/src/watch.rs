@@ -2548,7 +2548,7 @@ mod tests {
              "developer": true, "removable": true, "running": true}
         ]});
         inspector::tests::reply(
-            1,
+            2,
             1,
             true,
             Ok(inspector::result_text(&list.to_string(), false)),
@@ -2579,14 +2579,14 @@ mod tests {
             Some(Back::Question(question, answer)),
             None,
             None,
-            Some(inspector::tests::reply(1, 4, false, Err("declined"))),
+            Some(inspector::tests::reply(2, 4, false, Err("declined"))),
             None,
         ]
         .into();
         let mut screen = FakeScreen::new(&[
             Event::Woke,
             keys("I"),
-            keys("2"),
+            keys("3"),
             Event::Woke,
             keys(" "),
             keys("u"),
@@ -2594,7 +2594,7 @@ mod tests {
             keys("n"),
             Event::Woke,
             Event::Woke,
-            keys("1"),
+            keys("2"),
             Event::Woke,
         ]);
         let mut frames = FakeFrames::new(stills(14));
@@ -2638,7 +2638,7 @@ mod tests {
     #[test]
     fn the_reports_tab_follows_the_log_and_opens_a_crash_report() {
         let text_reply = |tag: u32, text: String| {
-            inspector::tests::reply(2, tag, true, Ok(inspector::result_text(&text, false)))
+            inspector::tests::reply(3, tag, true, Ok(inspector::result_text(&text, false)))
         };
         let log = "2026-12-03T02:14:50.000Z error NotesDemo[4242] (com.example.Notes/sync) \
                    Sync failed";
@@ -2665,7 +2665,7 @@ mod tests {
         let mut screen = FakeScreen::new(&[
             Event::Woke,
             keys("I"),
-            keys("3"),
+            keys("4"),
             Event::Woke,
             keys("<"),
             keys("<"),
@@ -2673,7 +2673,7 @@ mod tests {
             keys("\r"),
             Event::Woke,
             Event::Woke,
-            keys("1"),
+            keys("2"),
             Event::Woke,
         ]);
         let mut frames = FakeFrames::new(stills(14));
@@ -2734,7 +2734,7 @@ mod tests {
         screen.events = [
             Event::Woke,
             keys("I"),
-            keys("2"),
+            keys("3"),
             Event::Woke,
             Event::Input(click),
             Event::Woke,

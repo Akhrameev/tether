@@ -177,6 +177,28 @@ third connection, after the frames' and the taps', so a slow one (an app list fr
 long log read) never holds up a tap or a frame, and nothing a tab does sends the screen's picture
 again. A tab whose tools this Tether does not have says so in one line.
 
+**Device Settings** has the Mac tab's settings under its names and in its order: Appearance, Liquid
+Glass, Color Filter, Text Size, Reduce Motion, Increase Contrast, Show Borders, Reduce
+Transparency, VoiceOver and Slow Animations (on Android Theme, Color Correction, Font Size, Remove
+Animations, High Contrast Text and Slow Animations), then Location, Sound, and Language & Region.
+An Android emulator adds Battery, Emulated Network, Cellular, Calls and Messages, and Snapshots.
+The inspector still opens on Info, as the Mac's does; this tab is the one before it.
+
+The arrows, `j` and `k` or the wheel choose a control. Return, Space or a click works it: a toggle
+flips; a picker offers its values in the last row; a stepper (volume, battery level, signal,
+Liquid Glass) offers lower and higher there, and for the battery level a number to type. The left
+and right arrows step a picker or a stepper in place. Location offers None, the Mac's places and
+Custom…, which asks for a latitude and a longitude; route playback from a GPX file is
+`tether location route`. Language, Region, the number calls and messages come from and the message
+are typed in the last row. A snapshot's row offers Load… and Delete…, and Tether asks before
+either, as it does for any caller.
+
+The values are read with `get_device_settings` when the tab opens, after each change and on
+Control-R, and the changes go through `set_device_setting`, `set_location` and `clear_location`,
+`set_device_language`, `incoming_call`, `incoming_sms` and the emulator snapshot tools. A setting
+the device does not support is not listed, one that cannot be read shows —, and a device that is
+shut down has no settings to show.
+
 **Info** says what the Mac's Info tab says about the device: its name, model, system, screen size
 in points, connection (Simulator, Emulator or Real device), identifier (UDID, AVD Name or ADB
 Serial) and state, with the reason when it is unavailable. Below, it says how the view runs: the
