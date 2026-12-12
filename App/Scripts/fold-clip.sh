@@ -1,5 +1,5 @@
 #!/bin/bash
-# Records the demo's iPhone Duo unfolding and folding in the main window: launches the demo app in
+# Records the demo's iPhone Duo, showing Lakeside, unfolding and folding in the main window: launches the demo app in
 # the background with `-DemoDuo YES -DemoFoldClip`, which writes every frame of the window as a PNG
 # at 2x (sRGB, 30 frames a second of the fold) with timing.txt beside them, then quits. Never
 # touches the pointer or the keyboard, never activates the app, and quits only the instance it
@@ -20,7 +20,7 @@ rm -f "$out"/frame-*.png "$out/timing.txt" "$out/error.txt"
 token="foldclip-$$-$RANDOM"
 
 open -g -n "$app" --args --demo -DemoFoldClip "$out" -DemoSnapshotToken "$token" \
-    -DemoDuo YES -DemoSelect "Fake iPhone Duo" -DemoWindowSize 1200x760 -DemoAppearance dark \
+    -DemoDuo YES -DemoSelect "iPhone Duo" -DemoWindowSize 1200x760 -DemoAppearance dark \
     -DemoInspectorTab info -AppleShowScrollBars WhenScrolling "$@"
 
 pid=""

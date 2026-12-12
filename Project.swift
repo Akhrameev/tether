@@ -89,7 +89,7 @@ let project = Project(
                 "SUEnableAutomaticChecks": true,
             ]),
             sources: ["App/Sources/**"],
-            resources: ["App/Resources/**"],
+            resources: ["App/Resources/**", "App/DemoScreens/*.heic", "App/DemoScreens/*.json"],
             scripts: [
                 // The Rust core: the static library TetherAgent links and the `tether-mcp` helper.
                 // The script checks its own inputs (cargo and a stamp file) and is a no-op in about

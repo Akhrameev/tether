@@ -1,6 +1,7 @@
 #!/bin/bash
-# Retakes App/Screenshots from the demo (demo devices only), one background launch per shot,
-# through App/Scripts/snapshot.sh: nothing touches the pointer or the keyboard. The screen must
+# Retakes App/Screenshots from the demo, whose made-up devices all show Lakeside (the sample app in
+# Tools/LakesideDemo, pictured in App/DemoScreens), one background launch per shot, through
+# App/Scripts/snapshot.sh: nothing touches the pointer or the keyboard. The screen must
 # be unlocked, because the shots come from `screencapture -l`, which shows the window's
 # materials and title bar as they are on screen.
 #

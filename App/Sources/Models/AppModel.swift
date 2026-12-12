@@ -125,6 +125,12 @@ final class AppModel {
         let store: UserDefaults? = options.usesDemo ? nil : .standard
         // `-DemoRemote` turns the fake on; it never starts the real server.
         remote = RemoteModel(service: environment.remoteControl, store: store, enabled: options.usesDemo && options.layout.remoteDemo != nil)
+        // The demo's Agent tab opens on an agent's test of Lakeside a few minutes ago.
+        if options.usesDemo, DemoContent.showsLakeside(options: options) {
+            for call in LakesideContent.agentActivity() {
+                activity.apply(call, receivedAt: call.finishedAt ?? call.startedAt)
+            }
+        }
         menuBar = MenuBarSetting(store: store, shown: options.layout.showsMenuBar ?? false)
         deviceCanvas = DeviceCanvasModel(
             devices: devices, store: store,

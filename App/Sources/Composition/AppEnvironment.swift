@@ -177,33 +177,47 @@ final class AppEnvironment {
         Preferences.copiesScreenshotsToClipboard(allowed: allowsAutomaticClipboard)
     }
 
-    /// In-memory devices and a server that only reports what it is told.
+    /// In-memory devices and a server that only reports what it is told. Outside the unit-test
+    /// host every tab shows Lakeside, the app on the demo's devices (`LakesideContent`); the test
+    /// host keeps the fakes' own content.
     static func demo() -> AppEnvironment {
         if DemoContent.wantsDuo() { DemoContent.useXcodesFoldableModel() }
+        let lakeside = DemoContent.showsLakeside()
         return AppEnvironment(
             registry: DeviceRegistry(backends: [DemoContent.backend()]),
             agentServer: FakeAgentServer(),
             serverAddress: Tether.mcpSocketURL,
             approvals: ApprovalCenter(),
             recording: DemoRecordingService(),
-            buildService: FakeBuildService(),
-            buildSettings: InMemoryBuildSettingsStore(),
-            buildHistory: FakeBuildHistoryService.demo(),
-            appActions: InMemoryAppActionsStore.demo(),
-            accessibility: FakeAccessibilityService.demo(),
-            networkCapture: demoNetworkCapture(),
+            buildService: lakeside ? LakesideContent.buildService() : FakeBuildService(),
+            buildSettings: lakeside ? LakesideContent.buildSettings(for: Lakeside.devices()) : InMemoryBuildSettingsStore(),
+            buildHistory: lakeside ? LakesideContent.buildHistory() : FakeBuildHistoryService.demo(),
+            appActions: lakeside ? LakesideContent.appActions() : InMemoryAppActionsStore.demo(),
+            accessibility: lakeside ? LakesideContent.accessibility() : FakeAccessibilityService.demo(),
+            networkCapture: demoNetworkCapture(lakeside: lakeside),
             remoteControl: FakeRemoteControl.demo(),
             agentConnections: FakeAgentConnectionService.demo(),
             allowsAutomaticClipboard: false,
             // The unit-test host runs the demo too; its windows never show.
-            viewInspector: ViewInspectorUI(source: .demo, showsWindows: !LaunchOptions.current.isTestHost)
+            viewInspector: ViewInspectorUI(
+                source: lakeside
+                    ? Lakeside.viewSnapshotSource(appearance: DemoContent.deviceAppearance()).map { .fixed($0) } ?? .demo
+                    : .demo,
+                showsWindows: !LaunchOptions.current.isTestHost)
         )
     }
 
     /// A capture service that already holds sample traffic for the demo's running devices, and
-    /// is capturing with 3G network conditions.
-    private static func demoNetworkCapture() -> FakeNetworkCaptureService {
+    /// is capturing with 3G network conditions: Lakeside's bookings outside the test host.
+    private static func demoNetworkCapture(lakeside: Bool) -> FakeNetworkCaptureService {
         let service = FakeNetworkCaptureService()
+        if lakeside {
+            for device in Lakeside.devices() + [Lakeside.duo(), Lakeside.watch(), Lakeside.emulator()] {
+                LakesideContent.loadTraffic(
+                    into: service, for: device.id, platform: device.platform == .android ? "android" : "ios")
+            }
+            return service
+        }
         for device in FakeBackend.sampleDevices() where device.isBooted {
             service.loadSampleTraffic(for: device.id)
             service.loadSampleConditions(for: device.id)

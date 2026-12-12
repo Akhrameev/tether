@@ -62,14 +62,15 @@ final class DemoAgent {
     }
 
     func simulateApproval(on device: DeviceDescriptor) async {
+        let app = LaunchOptions.current.isTestHost ? "Notes Demo" : Lakeside.name
         var activity = AgentActivity(
-            client: client, tool: "uninstall_app", summary: "Remove Notes Demo", deviceID: device.id)
+            client: client, tool: "uninstall_app", summary: "Remove \(app)", deviceID: device.id)
         server.emit(activity)
         let decision = await approvals.decide(
             ApprovalRequest(
                 client: client,
                 tool: "uninstall_app",
-                title: "Remove Notes Demo from \(device.name)?",
+                title: "Remove \(app) from \(device.name)?",
                 detail: "The app and its data will be deleted from the device.",
                 deviceID: device.id
             )
