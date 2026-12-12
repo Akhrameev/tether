@@ -262,6 +262,51 @@ struct DriverInputTests {
     }
 }
 
+@Suite("Driver builds")
+struct DriverBuildTests {
+    @Test func aBuildFromOtherSourcesIsNotUsed() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "tether-driver-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = root.appending(path: "Driver/TetherDriver.xcodeproj", directoryHint: .isDirectory)
+        let runner = root.appending(path: "Driver/TetherDriverUITests", directoryHint: .isDirectory)
+        let wire = root.appending(path: "Sources/TetherPhysical/Driver/DriverWire.swift")
+        for folder in [project, runner, wire.deletingLastPathComponent()] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try Data("project".utf8).write(to: project.appending(path: "project.pbxproj"))
+        try Data("runner".utf8).write(to: runner.appending(path: "DriverTests.swift"))
+        try Data("wire".utf8).write(to: wire)
+
+        let derivedData = root.appending(path: "DerivedData", directoryHint: .isDirectory)
+        let products = derivedData.appending(path: "Build/Products", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: products, withIntermediateDirectories: true)
+        try Data().write(to: products.appending(path: "TetherDriver_TetherDriver_iphonesimulator27.2-arm64.xctestrun"))
+
+        let manager = DriverManager(
+            destination: DriverDestination(udid: "00000000-0000-0000-0000-00000000A001", isSimulator: true),
+            configuration: DriverConfiguration(projectURL: project, derivedDataURL: derivedData)
+        )
+        // A build with no stamp (an older Tether's) is not used.
+        #expect(await manager.builtTestRun() != nil)
+        #expect(await manager.currentTestRun() == nil)
+
+        let stamp = derivedData.appending(path: "TetherDriver-iphonesimulator.stamp")
+        try Data(DriverManager.sourceStamp(projectURL: project).utf8).write(to: stamp)
+        #expect(await manager.currentTestRun() != nil)
+        #expect(DriverManager.sourceStamp(projectURL: project).hasPrefix("wire \(DriverWire.version), 3 files"))
+
+        // A changed runner source makes the build stale.
+        try Data("runner, changed".utf8).write(to: runner.appending(path: "DriverTests.swift"))
+        #expect(await manager.currentTestRun() == nil)
+    }
+
+    @Test func theDerivedDataFolderCanBeChosen() {
+        let chosen = DriverConfiguration.fromEnvironment([DriverConfiguration.derivedDataVariable: "/Users/someone/Driver"])
+        #expect(chosen.derivedDataURL.path(percentEncoded: false).hasPrefix("/Users/someone/Driver"))
+        #expect(DriverConfiguration.fromEnvironment([:]).derivedDataURL == DriverConfiguration.defaultDerivedDataURL)
+    }
+}
+
 @Suite("Location and logs")
 struct SessionHelperTests {
     @Test func routeFile() throws {

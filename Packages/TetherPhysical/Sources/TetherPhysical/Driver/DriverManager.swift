@@ -37,6 +37,9 @@ public struct DriverConfiguration: Hashable, Sendable {
     public static let teamVariable = "TETHER_DEVELOPMENT_TEAM"
     public static let bundlePrefixVariable = "TETHER_BUNDLE_PREFIX"
     public static let projectVariable = "TETHER_DRIVER_PROJECT"
+    /// Overrides where the driver is built, so a test or a second checkout keeps its build apart
+    /// from the one the app uses.
+    public static let derivedDataVariable = "TETHER_DRIVER_DERIVED_DATA"
 
     public init(projectURL: URL, derivedDataURL: URL, developmentTeam: String? = nil, bundlePrefix: String? = nil) {
         self.projectURL = projectURL
@@ -52,12 +55,14 @@ public struct DriverConfiguration: Hashable, Sendable {
     static let runnerTargetName = "TetherDriverUITests"
 
     /// Reads the team and prefix from `TETHER_DEVELOPMENT_TEAM` and `TETHER_BUNDLE_PREFIX`, and
-    /// finds the project next to this source file unless `TETHER_DRIVER_PROJECT` says otherwise.
+    /// finds the project next to this source file unless `TETHER_DRIVER_PROJECT` says otherwise,
+    /// building into `TETHER_DRIVER_DERIVED_DATA` when it is set.
     public static func fromEnvironment(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> DriverConfiguration {
         let project = environment[projectVariable].flatMap { $0.isEmpty ? nil : URL(filePath: $0) } ?? defaultProjectURL
+        let derivedData = environment[derivedDataVariable].flatMap { $0.isEmpty ? nil : URL(filePath: $0, directoryHint: .isDirectory) }
         return DriverConfiguration(
             projectURL: project,
-            derivedDataURL: defaultDerivedDataURL,
+            derivedDataURL: derivedData ?? defaultDerivedDataURL,
             developmentTeam: nonEmpty(environment[teamVariable]),
             bundlePrefix: nonEmpty(environment[bundlePrefixVariable])
         )
@@ -189,6 +194,42 @@ public actor DriverManager {
         return Self.newestTestRun(in: products, sdk: destination.sdkSuffix)
     }
 
+    /// The last build, if it was made from the driver's sources as they are now. The build
+    /// folder outlives the app: after an update (a new `DriverWire.version`, or any change to
+    /// the runner) the old build would start a runner that does not speak this protocol.
+    func currentTestRun() -> URL? {
+        guard let testRun = builtTestRun(), let stamp = try? String(contentsOf: stampURL, encoding: .utf8),
+            stamp == Self.sourceStamp(projectURL: configuration.projectURL)
+        else { return nil }
+        return testRun
+    }
+
+    /// Written after each build for this kind of destination.
+    private var stampURL: URL {
+        configuration.derivedDataURL.appending(path: "TetherDriver-\(destination.sdkSuffix).stamp")
+    }
+
+    /// The protocol version, and the number, size and newest date of the runner's sources: the
+    /// project file, the runner's Swift files and the shared `DriverWire.swift`.
+    static func sourceStamp(projectURL: URL) -> String {
+        let driverFolder = projectURL.deletingLastPathComponent()
+        var files = [projectURL.appending(path: "project.pbxproj")]
+        let runner = driverFolder.appending(path: "TetherDriverUITests", directoryHint: .isDirectory)
+        files += ((try? FileManager.default.contentsOfDirectory(at: runner, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "swift" }
+        files.append(driverFolder.deletingLastPathComponent().appending(path: "Sources/TetherPhysical/Driver/DriverWire.swift"))
+        var count = 0
+        var bytes = 0
+        var newest = 0
+        for file in files {
+            guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) else { continue }
+            count += 1
+            bytes += values.fileSize ?? 0
+            newest = max(newest, Int(values.contentModificationDate?.timeIntervalSince1970 ?? 0))
+        }
+        return "wire \(DriverWire.version), \(count) files, \(bytes) bytes, \(newest)"
+    }
+
     static func newestTestRun(in directory: URL, sdk: String) -> URL? {
         let files = (try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: [.contentModificationDateKey]
@@ -228,6 +269,8 @@ public actor DriverManager {
             throw DeviceError.operationFailed("The driver project is missing at \(configuration.projectURL.path). Set \(DriverConfiguration.projectVariable) to its path.")
         }
         status = .building
+        let stamp = Self.sourceStamp(projectURL: configuration.projectURL)
+        try? FileManager.default.removeItem(at: stampURL)
         let output = try await Subprocess.run(Subprocess.xcrun, arguments: try buildArguments(), timeout: .seconds(900))
         guard output.succeeded, let testRun = builtTestRun() else {
             let text = output.standardErrorText + "\n" + output.standardOutputText
@@ -237,6 +280,7 @@ public actor DriverManager {
             }
             throw DeviceError.operationFailed("Building the input driver failed: \(Self.lastErrorLines(text))")
         }
+        try? Data(stamp.utf8).write(to: stampURL)
         status = .stopped
         return testRun
     }
@@ -358,12 +402,36 @@ public actor DriverManager {
     private func launch() async throws -> DriverClient {
         try throttleRestarts()
         await stopProcess()
-        let testRun: URL
-        if let built = builtTestRun() {
-            testRun = built
-        } else {
-            testRun = try await build()
+        do {
+            let testRun: URL
+            if let current = currentTestRun() {
+                testRun = current
+            } else {
+                testRun = try await build()
+            }
+            return try await launch(testRun: testRun)
+        } catch is VersionMismatch {
+            // A build the stamp did not catch (made by hand, or by an older Tether that wrote no
+            // stamp, from the same sources): build again once, which also installs the new
+            // runner on the device when it starts.
+            let testRun = try await build()
+            do {
+                return try await launch(testRun: testRun)
+            } catch let mismatch as VersionMismatch {
+                status = .failed("wrong version")
+                throw DeviceError.operationFailed(
+                    "The input driver on the device speaks version \(mismatch.found) of Tether's protocol, and this Tether needs version \(DriverWire.version), even after building it again. Check that \(configuration.projectURL.path) belongs to this version of Tether."
+                )
+            }
         }
+    }
+
+    /// The runner printed a protocol version other than `DriverWire.version`.
+    private struct VersionMismatch: Error {
+        var found: Int
+    }
+
+    private func launch(testRun: URL) async throws -> DriverClient {
         status = .starting
 
         let token = Self.makeToken()
@@ -396,6 +464,10 @@ public actor DriverManager {
         let deadline = ContinuousClock.now + startTimeout
         while ContinuousClock.now < deadline {
             if let line = ready.value {
+                guard line.version == DriverWire.version else {
+                    await stopProcess()
+                    throw VersionMismatch(found: line.version)
+                }
                 for host in DriverAddresses.candidates(from: line.addresses) {
                     let candidate = DriverClient(host: host, port: line.port, token: token)
                     if let info = try? await candidate.info(timeout: .seconds(5)), info.version == DriverWire.version {

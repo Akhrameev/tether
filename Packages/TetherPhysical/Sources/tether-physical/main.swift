@@ -42,7 +42,7 @@ let usage = """
     <device> is a devicectl identifier, a UDID or an exact device name. Simulators that
     devicectl sees are accepted too, for testing. Environment: TETHER_DEVELOPMENT_TEAM and
     TETHER_BUNDLE_PREFIX sign the driver for a device; TETHER_DRIVER_PROJECT overrides where
-    Driver/TetherDriver.xcodeproj is.
+    Driver/TetherDriver.xcodeproj is, and TETHER_DRIVER_DERIVED_DATA where it is built.
     """
 
 struct UsageError: Error, CustomStringConvertible {
