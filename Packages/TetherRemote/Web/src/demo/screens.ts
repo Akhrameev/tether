@@ -1,8 +1,9 @@
 // The demo's devices and the screens of Lakeside, the sample app they run, as data.
 //
 // Every picture is a screenshot of Lakeside (Tools/LakesideDemo) on a simulator or an emulator,
-// one pixel per point, kept as WebP beside this file in `screens/`. Lakeside's photos come from
-// Unsplash and are credited in Tools/LakesideDemo/README.md.
+// kept as WebP beside this file in `screens/` at `PICTURE_SCALE` pixels per point and made from a
+// capture by `npm run screens` (scripts/screens.ts). Lakeside's photos come from Unsplash and are
+// credited in Tools/LakesideDemo/README.md.
 //
 // A device has one layout per way it is held (`portrait`, and `landscape` if it turns). A layout
 // gives, in points of the upright screen:
@@ -10,9 +11,11 @@
 //   - `places`: where each control is, which is where a tap reaches it and where the demo draws
 //     what changes on it (a busy button, typed text, the heart);
 //   - `texts`: where the screen's main texts are, for the accessibility and view tools.
-// The flow, which screen shows which picture and where each control leads, is `FLOW` below and
-// is the same on every device. Replacing a screenshot needs only a new file of the same name and
-// size; moving a control needs only its rectangle here.
+// The rectangles are the frames Lakeside's own elements report on the capture (for the round back
+// and heart buttons, their touch targets). The flow, which screen shows which picture and where
+// each control leads, is `FLOW` below and is the same on every device. Replacing a screenshot
+// needs only a new capture of the same name and shape; moving a control needs only its rectangle
+// here.
 
 /** `[x, y, width, height]` in points of the upright screen. */
 export type Box = readonly [number, number, number, number];
@@ -41,7 +44,8 @@ export type PictureName =
 /** The controls Lakeside's screens have. */
 export type PlaceName =
   | 'back' | 'heart' | 'reserve' | 'viewTrip' | 'done' | 'tryAgain' | 'stay' | 'signOut'
-  | 'email' | 'password' | 'signIn' | 'errorLine' | 'staysHeart';
+  | 'email' | 'password' | 'signIn' | 'errorLine' | 'staysHeart'
+  | 'checkIn' | 'houseRules' | 'remindMe' | 'showDistance';
 
 /** What a tap on a control does. */
 export type Action =
@@ -55,7 +59,11 @@ export interface Control {
   /** Lakeside's accessibility identifier. */
   identifier: string;
   role: 'Button' | 'TextField' | 'SecureTextField';
-  action: Action;
+  /**
+   * What a tap does. A control without one is listed by the tools, as the picture shows it, but a
+   * tap on it does nothing (the screen it opens is not in the demo yet).
+   */
+  action?: Action;
 }
 
 export interface ScreenFlow {
@@ -77,7 +85,7 @@ export type TextName =
 export const TEXTS: Record<TextName, { label: string; identifier?: string; heading?: boolean }> = {
   listingTitle: { label: 'Lakeside Cabin', identifier: 'listing_title', heading: true },
   location: { label: 'Dolomites, Italy', identifier: 'location' },
-  rating: { label: 'Rated 4.9', identifier: 'rating' },
+  rating: { label: 'Rated 4.9 out of 5', identifier: 'rating' },
   dates: { label: 'Dates, Jun 12 – 15', identifier: 'dates' },
   guests: { label: 'Guests, 2 adults', identifier: 'guests' },
   total: { label: 'Total, $384', identifier: 'total' },
@@ -94,7 +102,7 @@ export const TEXTS: Record<TextName, { label: string; identifier?: string; headi
 
 const back: Control = { place: 'back', label: 'Back', identifier: 'back', role: 'Button', action: { go: 'stays' } };
 const heart: Control = {
-  place: 'heart', label: 'Save', identifier: 'save_favorite', role: 'Button', action: { do: 'favorite' },
+  place: 'heart', label: 'Save to favorites', identifier: 'save_favorite', role: 'Button', action: { do: 'favorite' },
 };
 const signInForm: readonly Control[] = [
   { place: 'email', label: 'Email', identifier: 'email', role: 'TextField', action: { do: 'focusEmail' } },
@@ -112,7 +120,10 @@ export const FLOW: Record<ScreenName, ScreenFlow> = {
     picture: 'stays',
     controls: [
       { place: 'signOut', label: 'Sign out', identifier: 'sign_out', role: 'Button', action: { do: 'signOut' } },
-      { place: 'stay', label: 'Lakeside Cabin, Dolomites, Italy, rated 4.9, $128 night, $384 total', identifier: 'stay_lakeside_cabin', role: 'Button', action: { go: 'listing' } },
+      { place: 'stay', label: 'Lakeside Cabin, Dolomites, Italy · ★ 4.9, $128 night · $384 total', identifier: 'stay_lakeside_cabin', role: 'Button', action: { go: 'listing' } },
+      // Check in is on Apple devices only: a layout without its place leaves it out.
+      { place: 'checkIn', label: 'Check in', identifier: 'check_in', role: 'Button' },
+      { place: 'houseRules', label: 'House rules', identifier: 'house_rules', role: 'Button' },
     ],
     texts: ['staysTitle'],
     heart: false,
@@ -132,7 +143,13 @@ export const FLOW: Record<ScreenName, ScreenFlow> = {
   },
   trip: {
     picture: 'trip',
-    controls: [back, heart, { place: 'done', label: 'Done', identifier: 'trip_done', role: 'Button', action: { go: 'listing' } }],
+    controls: [
+      back,
+      heart,
+      { place: 'remindMe', label: 'Remind me', identifier: 'trip_reminder', role: 'Button' },
+      { place: 'showDistance', label: 'Show distance', identifier: 'trip_distance', role: 'Button' },
+      { place: 'done', label: 'Done', identifier: 'trip_done', role: 'Button', action: { go: 'listing' } },
+    ],
     texts: ['tripStatus', 'tripTitle', 'tripCode', 'tripDates', 'tripTotal'],
     heart: true,
   },
@@ -162,6 +179,8 @@ export interface Styles {
   sheet: Record<Appearance, string>;
   /** The colour of a saved heart. */
   heartColor: Record<Appearance, string>;
+  /** How wide the heart in the heart button is, in points. */
+  heartSize: number;
 }
 
 export interface Layout {
@@ -172,6 +191,13 @@ export interface Layout {
   /** Where the fields are on the sign-in form with its error line, when they move for it. */
   errorPlaces?: { email: Box; password: Box };
   texts: Partial<Record<TextName, Box>>;
+  /** Where texts are on the sign-in form with its error line, when they move for it. */
+  errorTexts?: Partial<Record<TextName, Box>>;
+  /**
+   * The heart button's round disc, centred in `places.heart`: its radius in points. A saved or an
+   * empty heart is put in the disc alone, so it suits any photo behind the button.
+   */
+  heartRadius: number;
   /** Pictures that show the heart saved; the others show it empty. */
   savedHeartIn: readonly PictureName[];
   /**
@@ -192,7 +218,7 @@ export interface DeviceSpec {
   kind: 'simulator' | 'emulator';
   platform: 'ios' | 'android';
   osVersion: string;
-  /** Pixels per point of the stream. The pictures are one pixel per point. */
+  /** Pixels per point of the stream at its sharpest, which is the pictures' `PICTURE_SCALE`. */
   scale: number;
   portrait: Layout;
   /** The landscape layout, for a device that turns; it has pictures in light appearance only. */
@@ -210,6 +236,9 @@ export interface DeviceSpec {
   platformName: 'ios' | 'android';
 }
 
+/** Pixels per point of the pictures in `screens/`, made by `npm run screens`. */
+export const PICTURE_SCALE = 2;
+
 const picture = (file: string) => new URL(`./screens/${file}.webp`, import.meta.url);
 
 const appleStyles: Styles = {
@@ -224,7 +253,8 @@ const appleStyles: Styles = {
   error: { light: '#e0382b', dark: '#ff6452' },
   errorFont: 15,
   sheet: { light: '#ffffff', dark: '#16171c' },
-  heartColor: { light: '#ff3356', dark: '#ff3c5f' },
+  heartColor: { light: '#ff3c5c', dark: '#ff3c5c' },
+  heartSize: 16,
 };
 
 const androidStyles: Styles = {
@@ -236,6 +266,7 @@ const androidStyles: Styles = {
   buttonFont: 16,
   errorFont: 13,
   sheet: { light: '#ffffff', dark: '#16171c' },
+  heartSize: 16.5,
 };
 
 /** The iPhone Duo's error line is narrower than the iPhone's, between the password and the button. */
@@ -262,7 +293,7 @@ export const DEVICES: readonly DeviceSpec[] = [
     kind: 'simulator',
     platform: 'ios',
     osVersion: '26.3',
-    scale: 1,
+    scale: PICTURE_SCALE,
     bundleId: 'com.example.LakesideDemo',
     process: 'LakesideDemo',
     platformName: 'ios',
@@ -289,38 +320,46 @@ export const DEVICES: readonly DeviceSpec[] = [
         },
       },
       places: {
-        back: [12, 66, 46, 46],
-        heart: [350, 71, 35, 35],
-        reserve: [21, 742, 360, 51],
-        viewTrip: [21, 776, 360, 51],
-        done: [21, 776, 360, 51],
-        tryAgain: [21, 776, 360, 51],
-        stay: [16, 168, 370, 107],
-        signOut: [290, 62, 96, 44],
-        staysHeart: [326, 213, 18, 17],
-        email: [21, 647, 360, 48],
-        password: [21, 711, 360, 48],
-        signIn: [21, 776, 360, 51],
-        errorLine: [20, 740, 362, 24],
+        back: [12, 66, 44, 44],
+        heart: [346, 66, 44, 44],
+        reserve: [20, 742, 362, 52],
+        viewTrip: [20, 776, 362, 52],
+        done: [20, 776, 362, 52],
+        tryAgain: [20, 776, 362, 52],
+        stay: [16, 168, 370, 106],
+        signOut: [295, 66, 87, 36],
+        staysHeart: [328, 214, 16, 15],
+        checkIn: [16, 326, 370, 54],
+        houseRules: [16, 380, 370, 54],
+        remindMe: [20, 655, 362, 52],
+        showDistance: [20, 708, 362, 52],
+        email: [20, 646, 362, 50],
+        password: [20, 710, 362, 50],
+        signIn: [20, 776, 362, 52],
+        // The line the capture shows is shorter than some of the demo's: the whole width is free.
+        errorLine: [20, 742, 362, 18],
       },
-      errorPlaces: { email: [21, 615, 360, 48], password: [21, 679, 360, 48] },
+      errorPlaces: { email: [20, 614, 362, 50], password: [20, 678, 362, 50] },
       texts: {
-        listingTitle: [20, 530, 190, 34],
-        location: [20, 572, 122, 20],
-        rating: [338, 572, 44, 20],
-        dates: [20, 625, 170, 46],
-        guests: [218, 625, 164, 46],
+        listingTitle: [20, 528, 186, 38],
+        location: [35, 572, 106, 20],
+        rating: [341, 572, 41, 20],
+        dates: [20, 625, 88, 44],
+        guests: [218, 625, 63, 44],
         total: [20, 700, 362, 26],
-        outcomeTitle: [128, 622, 146, 28],
+        outcomeTitle: [130, 622, 142, 28],
         outcomeMessage: [104, 656, 194, 20],
-        tripStatus: [20, 527, 104, 22],
-        tripTitle: [20, 558, 102, 32],
-        tripCode: [20, 650, 170, 46],
-        tripDates: [218, 650, 164, 46],
-        tripTotal: [20, 724, 362, 26],
-        staysTitle: [16, 122, 92, 38],
-        signInTitle: [20, 592, 182, 34],
+        tripStatus: [21, 417, 102, 20],
+        tripTitle: [20, 443, 101, 38],
+        tripCode: [20, 538, 79, 44],
+        tripDates: [218, 538, 88, 44],
+        tripTotal: [20, 613, 362, 26],
+        staysTitle: [16, 120, 90, 43],
+        signInTitle: [20, 590, 180, 38],
       },
+      errorTexts: { signInTitle: [20, 559, 180, 37] },
+      heartRadius: 18,
+      // Booked and Trip were captured with the listing saved, the other screens with it not.
       savedHeartIn: ['booked', 'trip'],
       heartFrom: { saved: 'booked', empty: 'listing' },
       staysHeartIn: ['dark'],
@@ -335,7 +374,7 @@ export const DEVICES: readonly DeviceSpec[] = [
     platform: 'ios',
     // The first iOS with an iPhone Duo simulator.
     osVersion: '27.1',
-    scale: 1,
+    scale: PICTURE_SCALE,
     bundleId: 'com.example.LakesideDemo',
     process: 'LakesideDemo',
     platformName: 'ios',
@@ -344,76 +383,93 @@ export const DEVICES: readonly DeviceSpec[] = [
       size: { width: 466, height: 678 },
       pictures: duoPictures('cover'),
       places: {
-        back: [17, 9, 35, 35],
-        heart: [330, 9, 35, 35],
-        reserve: [21, 546, 340, 51],
-        viewTrip: [21, 580, 340, 51],
-        done: [21, 580, 340, 51],
-        tryAgain: [21, 580, 340, 51],
-        stay: [20, 82, 362, 107],
-        signOut: [288, 28, 93, 40],
-        email: [21, 451, 340, 48],
-        password: [21, 515, 340, 48],
-        signIn: [21, 580, 340, 51],
-        errorLine: [21, 564, 340, 15],
+        back: [12, 4, 44, 44],
+        heart: [326, 4, 44, 44],
+        reserve: [20, 546, 342, 52],
+        viewTrip: [20, 580, 342, 52],
+        done: [20, 580, 342, 52],
+        tryAgain: [20, 580, 342, 52],
+        stay: [20, 82, 362, 106],
+        signOut: [291, 30, 87, 36],
+        // Where the iPhone shows a saved listing's heart on its row: left of the chevron.
+        staysHeart: [320, 128, 16, 15],
+        checkIn: [20, 240, 362, 54],
+        houseRules: [20, 294, 362, 54],
+        remindMe: [20, 459, 342, 52],
+        showDistance: [20, 512, 342, 52],
+        email: [20, 450, 342, 50],
+        password: [20, 514, 342, 50],
+        signIn: [20, 580, 342, 52],
+        // There is no capture of a wrong password: the demo writes the line between the
+        // password and the button.
+        errorLine: [20, 564, 342, 16],
       },
       texts: {
-        listingTitle: [20, 334, 190, 32],
-        location: [20, 376, 122, 20],
-        rating: [318, 376, 44, 20],
-        dates: [20, 430, 165, 44],
-        guests: [207, 430, 155, 44],
-        total: [20, 504, 341, 26],
+        listingTitle: [20, 332, 186, 38],
+        location: [35, 376, 106, 20],
+        rating: [321, 376, 41, 20],
+        dates: [20, 429, 88, 44],
+        guests: [208, 429, 63, 44],
+        total: [20, 504, 342, 26],
         outcomeTitle: [120, 426, 142, 28],
-        outcomeMessage: [95, 459, 192, 20],
-        tripStatus: [20, 331, 104, 22],
-        tripTitle: [20, 361, 100, 32],
-        tripCode: [20, 452, 165, 44],
-        tripDates: [205, 452, 156, 44],
-        tripTotal: [20, 528, 341, 26],
-        staysTitle: [20, 30, 74, 36],
-        signInTitle: [20, 397, 182, 32],
+        outcomeMessage: [94, 460, 194, 20],
+        tripStatus: [21, 221, 102, 20],
+        tripTitle: [20, 247, 101, 38],
+        tripCode: [20, 342, 79, 44],
+        tripDates: [208, 342, 88, 44],
+        tripTotal: [20, 417, 342, 26],
+        staysTitle: [20, 29, 74, 38],
+        signInTitle: [20, 394, 180, 38],
       },
+      heartRadius: 18,
       savedHeartIn: [],
       heartFrom: { empty: 'listing' },
+      staysHeartIn: [],
       styles: duoStyles,
     },
     inner: {
       size: { width: 951, height: 669 },
       pictures: duoPictures('inner'),
       places: {
-        back: [17, 9, 35, 35],
-        heart: [424, 9, 35, 35],
-        reserve: [508, 382, 326, 51],
-        viewTrip: [508, 559, 326, 51],
-        done: [508, 559, 326, 51],
-        tryAgain: [508, 559, 326, 51],
-        stay: [2, 134, 845, 107],
-        signOut: [752, 25, 94, 47],
-        email: [509, 256, 325, 47],
-        password: [509, 319, 325, 48],
-        signIn: [508, 385, 326, 51],
-        errorLine: [509, 368, 325, 15],
+        back: [12, 12, 44, 44],
+        heart: [420, 12, 44, 44],
+        reserve: [508, 381, 327, 52],
+        viewTrip: [508, 416, 327, 52],
+        done: [508, 471, 327, 52],
+        tryAgain: [508, 416, 327, 52],
+        stay: [20, 82, 847, 106],
+        signOut: [776, 30, 87, 36],
+        staysHeart: [805, 128, 16, 15],
+        checkIn: [20, 240, 847, 54],
+        houseRules: [20, 294, 847, 54],
+        remindMe: [508, 350, 327, 52],
+        showDistance: [508, 403, 327, 52],
+        email: [508, 254, 327, 50],
+        password: [508, 318, 327, 50],
+        signIn: [508, 384, 327, 52],
+        errorLine: [508, 368, 327, 16],
       },
       texts: {
-        listingTitle: [508, 170, 190, 32],
-        location: [508, 212, 120, 20],
-        rating: [792, 212, 44, 20],
-        dates: [508, 266, 160, 44],
-        guests: [690, 266, 146, 44],
-        total: [508, 340, 326, 26],
-        outcomeTitle: [606, 120, 142, 28],
-        outcomeMessage: [578, 152, 196, 20],
-        tripStatus: [508, 22, 104, 22],
-        tripTitle: [508, 54, 100, 32],
-        tripCode: [508, 146, 160, 44],
-        tripDates: [690, 146, 146, 44],
-        tripTotal: [508, 220, 326, 26],
-        staysTitle: [4, 90, 90, 38],
-        signInTitle: [508, 202, 182, 32],
+        listingTitle: [508, 168, 186, 37],
+        location: [523, 211, 106, 20],
+        rating: [794, 211, 41, 20],
+        dates: [508, 264, 88, 44],
+        guests: [688, 264, 64, 44],
+        total: [508, 339, 327, 26],
+        outcomeTitle: [600, 262, 142, 28],
+        outcomeMessage: [575, 296, 193, 20],
+        tripStatus: [509, 112, 102, 20],
+        tripTitle: [508, 138, 101, 38],
+        tripCode: [508, 233, 78, 44],
+        tripDates: [688, 233, 88, 44],
+        tripTotal: [508, 308, 327, 26],
+        staysTitle: [20, 29, 74, 38],
+        signInTitle: [508, 199, 180, 37],
       },
+      heartRadius: 18,
       savedHeartIn: [],
       heartFrom: { empty: 'listing' },
+      staysHeartIn: [],
       styles: duoStyles,
     },
   },
@@ -424,7 +480,7 @@ export const DEVICES: readonly DeviceSpec[] = [
     kind: 'emulator',
     platform: 'android',
     osVersion: '16',
-    scale: 1,
+    scale: PICTURE_SCALE,
     bundleId: 'com.example.lakeside',
     process: 'com.example.lakeside',
     platformName: 'android',
@@ -450,25 +506,39 @@ export const DEVICES: readonly DeviceSpec[] = [
       },
       places: {
         back: [10, 54, 48, 48],
-        heart: [346, 66, 25, 24],
-        reserve: [21, 724, 351, 51],
-        viewTrip: [21, 759, 351, 51],
-        done: [21, 759, 351, 51],
-        tryAgain: [21, 759, 351, 51],
-        stay: [20, 125, 353, 89],
-        signOut: [292, 64, 82, 42],
-        email: [22, 631, 349, 48],
-        password: [22, 696, 349, 47],
-        signIn: [21, 759, 351, 51],
-        errorLine: [22, 744, 349, 15],
+        heart: [334, 54, 48, 48],
+        reserve: [20, 723, 353, 52],
+        viewTrip: [20, 759, 353, 52],
+        done: [20, 759, 353, 52],
+        tryAgain: [20, 759, 353, 52],
+        stay: [20, 126, 353, 88],
+        signOut: [290, 62, 83, 48],
+        houseRules: [20, 267, 353, 56],
+        remindMe: [20, 651, 353, 48],
+        showDistance: [20, 699, 353, 48],
+        email: [20, 630, 353, 50],
+        password: [20, 694, 353, 51],
+        signIn: [20, 759, 353, 52],
+        errorLine: [20, 745, 353, 14],
       },
       texts: {
-        listingTitle: [14, 618, 220, 34],
-        outcomeTitle: [118, 609, 158, 28],
-        tripTitle: [21, 541, 120, 32],
-        staysTitle: [20, 66, 90, 40],
-        signInTitle: [20, 577, 182, 34],
+        listingTitle: [20, 511, 353, 37],
+        location: [39, 554, 298, 19],
+        rating: [337, 554, 36, 19],
+        dates: [20, 606, 176, 43],
+        guests: [197, 606, 176, 43],
+        total: [20, 680, 353, 27],
+        outcomeTitle: [20, 605, 353, 30],
+        outcomeMessage: [20, 641, 353, 19],
+        tripStatus: [20, 422, 85, 18],
+        tripTitle: [20, 446, 353, 38],
+        tripCode: [20, 540, 176, 43],
+        tripDates: [197, 540, 176, 43],
+        tripTotal: [20, 614, 353, 27],
+        staysTitle: [20, 64, 270, 42],
+        signInTitle: [20, 574, 353, 38],
       },
+      heartRadius: 12,
       savedHeartIn: [],
       heartFrom: { empty: 'listing' },
       styles: androidStyles,
@@ -488,25 +558,40 @@ export const DEVICES: readonly DeviceSpec[] = [
       },
       places: {
         back: [10, 28, 48, 48],
-        heart: [379, 40, 24, 24],
-        reserve: [458, 261, 360, 51],
-        viewTrip: [458, 297, 360, 50],
-        done: [458, 297, 360, 50],
-        tryAgain: [458, 297, 360, 51],
-        stay: [20, 100, 811, 89],
-        signOut: [745, 40, 90, 42],
-        email: [459, 135, 358, 48],
-        password: [459, 200, 358, 47],
-        signIn: [458, 263, 360, 51],
-        errorLine: [459, 248, 358, 14],
+        heart: [367, 28, 48, 48],
+        reserve: [458, 260, 361, 52],
+        viewTrip: [458, 296, 361, 52],
+        // Done is below the fold in this capture: only its top 7 points show.
+        done: [458, 386, 361, 7],
+        tryAgain: [458, 296, 361, 52],
+        stay: [20, 100, 811, 88],
+        signOut: [748, 36, 83, 48],
+        houseRules: [20, 242, 811, 56],
+        remindMe: [458, 278, 361, 48],
+        showDistance: [458, 326, 361, 48],
+        email: [458, 134, 361, 50],
+        password: [458, 198, 361, 50],
+        signIn: [458, 262, 361, 52],
+        errorLine: [458, 248, 361, 14],
       },
       texts: {
-        listingTitle: [456, 50, 220, 36],
-        outcomeTitle: [555, 148, 162, 28],
-        tripTitle: [456, 84, 120, 34],
-        staysTitle: [20, 38, 90, 40],
-        signInTitle: [456, 96, 190, 34],
+        listingTitle: [458, 48, 361, 38],
+        location: [476, 92, 307, 18],
+        rating: [783, 92, 36, 18],
+        dates: [458, 144, 180, 42],
+        guests: [638, 144, 181, 42],
+        total: [458, 218, 361, 26],
+        outcomeTitle: [458, 142, 361, 30],
+        outcomeMessage: [458, 178, 361, 19],
+        tripStatus: [458, 48, 85, 19],
+        tripTitle: [458, 73, 361, 38],
+        tripCode: [458, 166, 180, 43],
+        tripDates: [638, 166, 181, 43],
+        tripTotal: [458, 240, 361, 27],
+        staysTitle: [20, 38, 728, 43],
+        signInTitle: [458, 78, 361, 38],
       },
+      heartRadius: 12,
       savedHeartIn: [],
       heartFrom: { empty: 'listing' },
       styles: androidStyles,

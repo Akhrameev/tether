@@ -210,8 +210,10 @@ export function uiTree(device: ToolDevice): { screen: { width: number; height: n
   const state = device.app.state;
   const flow = FLOW[state.screen];
   const children: Element[] = [];
+  const ios = device.spec.platform === 'ios';
   for (const name of flow.texts) {
-    const box = layout.texts[name];
+    // The sign-in form's title moves up for its error line.
+    const box = (state.error ? layout.errorTexts?.[name] : undefined) ?? layout.texts[name];
     if (!box) continue;
     const text = TEXTS[name];
     children.push({
@@ -226,9 +228,12 @@ export function uiTree(device: ToolDevice): { screen: { width: number; height: n
     let value: string | undefined;
     const traits: string[] = control.role === 'Button' ? ['button'] : [];
     if (control.place === 'heart') {
-      label = state.favorite ? 'Saved' : 'Save';
+      // Lakeside says whether the listing is saved as the button's value on iOS; TalkBack has
+      // only the selected state.
+      if (ios) value = state.favorite ? 'Saved' : 'Not saved';
       if (state.favorite) traits.push('selected');
     }
+    if (control.place === 'stay' && ios && state.favorite) label += ', Saved';
     if (control.place === 'email') value = state.email || undefined;
     if (control.place === 'password') value = state.password ? '•'.repeat(state.password.length) : undefined;
     children.push({

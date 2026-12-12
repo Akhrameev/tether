@@ -168,6 +168,8 @@ export class LakesideApp {
 
   perform(control: Control): void {
     const action = control.action;
+    // A row whose screen the demo does not have yet: the tap reaches it and nothing happens.
+    if (!action) return;
     if ('go' in action) {
       if (action.go === 'stays' && this.state.screen === 'reserving') return;
       this.#go(action.go);

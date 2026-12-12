@@ -17,7 +17,7 @@ import { DemoClient, percentile } from '../../Web/src/demo/client.ts';
 import type { View } from '../../Web/src/demo/renderer.ts';
 import { FIRST_CALL_MS } from '../../Web/src/demo/agent.ts';
 import { RESERVE_MS, TEST_EMAIL, TEST_PASSWORD } from '../../Web/src/demo/lakeside.ts';
-import { DEVICES, DUO_ID, FLOW, IPHONE_ID, PIXEL_ID, SCREEN_NAMES, type Box, type ScreenName } from '../../Web/src/demo/screens.ts';
+import { DEVICES, DUO_ID, FLOW, IPHONE_ID, PICTURE_SCALE, PIXEL_ID, SCREEN_NAMES, type Box, type ScreenName } from '../../Web/src/demo/screens.ts';
 import { applyLandingMessage, frameMessage } from '../../Web/src/demo/start.ts';
 import { requestedAppearance, requestedTab, requestedTheme, seededStorage } from '../../Web/src/demo/storage.ts';
 import type { Orientation } from '../../Web/src/types.ts';
@@ -63,16 +63,6 @@ function connect(host: DemoHost) {
       for (const started = Date.now(); Date.now() - started < timeout; await new Promise((resolve) => setTimeout(resolve, 2))) {
         const reply = events.find((event) => event.type === 'reply' && event.requestId === requestId);
         if (reply) return reply;
-      }
-      return undefined;
-    },
-    async requestAsync(message: Record<string, unknown>): Promise<Event> {
-      const requestId = nextRequest++;
-      session.handle({ ...message, requestId } as { type: string });
-      for (let i = 0; i < 50; i++) {
-        const reply = events.find((event) => event.type === 'reply' && event.requestId === requestId);
-        if (reply) return reply;
-        await new Promise((resolve) => setTimeout(resolve, 5));
       }
       return undefined;
     },
@@ -530,7 +520,7 @@ test('the iPhone Duo folds between its inner and cover displays, running the sam
   // It opens flat, on its inner display: portrait natively, streamed a quarter turn round.
   const started = client.request({ type: 'startStream', deviceId: DUO_ID, maxFps: 60, maxLongSide: 4000, codecs: ['mjpeg'] });
   const info = started.result.info;
-  assert.deepEqual([info.pointWidth, info.pointHeight, info.width, info.height, info.orientation], [669, 951, 669, 951, 'landscapeRight']);
+  assert.deepEqual([info.pointWidth, info.pointHeight, info.width, info.height, info.orientation], [669, 951, 669 * PICTURE_SCALE, 951 * PICTURE_SCALE, 'landscapeRight']);
   assert.equal(info.capabilities.rotation, false);
   assert.equal(client.events.some((event) => event.type === 'postureChanged'), false, 'the posture follows the first frame');
   await wait(20);
@@ -563,7 +553,7 @@ test('the iPhone Duo folds between its inner and cover displays, running the sam
   const nextFrame = after.findIndex((event) => event.type === 'videoFrame');
   assert.ok(format >= 0 && format < closedPosture && closedPosture < nextFrame, after.map((event) => event.type).join(','));
   const coverInfo = after[format].info;
-  assert.deepEqual([coverInfo.pointWidth, coverInfo.pointHeight, coverInfo.width, coverInfo.height, coverInfo.orientation], [466, 678, 466, 678, 'portrait']);
+  assert.deepEqual([coverInfo.pointWidth, coverInfo.pointHeight, coverInfo.width, coverInfo.height, coverInfo.orientation], [466, 678, 466 * PICTURE_SCALE, 678 * PICTURE_SCALE, 'portrait']);
   assert.equal(after[closedPosture].posture, 'closed');
   assert.equal(after[closedPosture].hingeAngle, 0);
   assert.equal(after[closedPosture].displayRevision, 1);
@@ -653,7 +643,7 @@ test('the embedding page can copy one device’s screen: at once, on every chang
   assert.equal(posted.length, 1, 'one picture at once');
   assert.deepEqual(posted[0], {
     source: 'tether-demo', device: IPHONE_ID, points: { width: 402, height: 874 },
-    frame: { screen: 'listing', width: 402, height: 874, fading: false },
+    frame: { screen: 'listing', width: 804, height: 1748, fading: false },
   });
   await wait(100);
   assert.equal(posted.length, 1, 'nothing while the screen is still');
@@ -702,7 +692,8 @@ test('a copy of a screen sends nothing while the demo is stopped, and the pictur
   assert.equal(posted.length, 1);
   // The Duo's inner display, upright as it is held, no wider than a copy needs.
   assert.deepEqual(posted[0].points, { width: 951, height: 669 });
-  assert.deepEqual(posted[0].frame, { screen: 'listing', width: MIRROR_MAX_WIDTH, height: 436, fading: false });
+  assert.equal(MIRROR_MAX_WIDTH, 1240);
+  assert.deepEqual(posted[0].frame, { screen: 'listing', width: MIRROR_MAX_WIDTH, height: 872, fading: false });
   // Without a way to make pictures (no createImageBitmap), nothing is copied.
   assert.equal(applyLandingMessage(host, { source: 'tether-landing', mirror: IPHONE_ID }, () => {}), null);
   assert.equal(host.mirrored?.spec.id, DUO_ID);
@@ -718,7 +709,7 @@ test('a copy of a screen fades with the streams, at most 30 pictures a second', 
   await wait(TRANSITION_MS + 120);
   const fading = drawn.filter((picture) => picture.fading).length;
   assert.ok(fading >= 3 && fading <= Math.ceil(TRANSITION_MS / (1000 / 30)) + 1, `${fading} pictures of the fade`);
-  assert.deepEqual(drawn.at(-1), { screen: 'stays', width: 402, height: 874, fading: false });
+  assert.deepEqual(drawn.at(-1), { screen: 'stays', width: 804, height: 1748, fading: false });
   host.mirror(null);
   for (const device of host.devices) device.app.dispose();
 });
@@ -728,11 +719,123 @@ test('every place a screen’s controls use is in each layout', () => {
     for (const layout of [device.portrait, device.landscape, device.inner].filter(Boolean)) {
       for (const [screen, flow] of Object.entries(FLOW)) {
         for (const control of flow.controls) {
-          assert.ok(layout!.places[control.place], `${device.name} ${screen} ${control.place}`);
+          // Lakeside has Check in on Apple devices only.
+          const expected = control.place !== 'checkIn' || device.platform === 'ios';
+          assert.equal(Boolean(layout!.places[control.place]), expected, `${device.name} ${screen} ${control.place}`);
         }
       }
     }
   }
+});
+
+/** The size in pixels a WebP file's header gives. */
+function webpSize(file: string): { width: number; height: number } {
+  const data = readFileSync(file);
+  assert.equal(data.toString('ascii', 0, 4), 'RIFF');
+  assert.equal(data.toString('ascii', 8, 12), 'WEBP');
+  const chunk = data.toString('ascii', 12, 16);
+  if (chunk === 'VP8 ') return { width: data.readUInt16LE(26) & 0x3fff, height: data.readUInt16LE(28) & 0x3fff };
+  if (chunk === 'VP8L') {
+    const bits = data.readUInt32LE(21);
+    return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+  }
+  assert.equal(chunk, 'VP8X');
+  return { width: data.readUIntLE(24, 3) + 1, height: data.readUIntLE(27, 3) + 1 };
+}
+
+test('every screen’s picture is in the build, at the pictures’ pixels per point', () => {
+  let count = 0;
+  for (const device of DEVICES) {
+    for (const layout of [device.portrait, device.landscape, device.inner].filter(Boolean)) {
+      for (const pictures of Object.values(layout!.pictures)) {
+        for (const url of Object.values(pictures)) {
+          if (!url) continue;
+          count += 1;
+          assert.equal(url.protocol, 'file:', 'under Node the pictures are files beside the module');
+          assert.deepEqual(webpSize(fileURLToPath(url)), {
+            width: layout!.size.width * PICTURE_SCALE, height: layout!.size.height * PICTURE_SCALE,
+          }, url.pathname);
+        }
+      }
+    }
+  }
+  assert.equal(count, 56);
+});
+
+/** The elements `describe_ui` lists on a device's current screen, by identifier or label. */
+function elements(client: ReturnType<typeof connect>, deviceId: string): Map<string, Event> {
+  const reply = client.request({ type: 'callTool', deviceId, tool: 'describe_ui', argumentsJson: '{}' });
+  assert.equal(reply.result.isError, false, reply.result.text);
+  const tree = JSON.parse(reply.result.text);
+  const found = new Map<string, Event>();
+  const visit = (element: Event) => {
+    found.set(element.identifier ?? element.label, element);
+    for (const child of element.children ?? []) visit(child);
+  };
+  visit(tree.root ?? tree);
+  return found;
+}
+
+test('the rows Lakeside shows on Stays and the trip are listed where they are, and a tap on them does nothing yet', async () => {
+  const host = makeHost();
+  const client = connect(host);
+  const iphone = host.iphone;
+  const layout = DEVICES[0].portrait;
+
+  tap(client, IPHONE_ID, iphonePlace('back'));
+  assert.equal(iphone.app.state.screen, 'stays');
+  let found = elements(client, IPHONE_ID);
+  assert.deepEqual(found.get('check_in')?.frame, { x: 16, y: 326, width: 370, height: 54 });
+  assert.equal(found.get('check_in')?.label, 'Check in');
+  assert.equal(found.get('house_rules')?.label, 'House rules');
+  const version = iphone.version;
+  tap(client, IPHONE_ID, centre(layout.places.checkIn!));
+  tap(client, IPHONE_ID, centre(layout.places.houseRules!));
+  assert.equal(iphone.app.state.screen, 'stays');
+  assert.equal(iphone.version, version);
+
+  tap(client, IPHONE_ID, iphonePlace('stay'));
+  tap(client, IPHONE_ID, iphonePlace('reserve'));
+  await wait(RESERVE_MS + 150);
+  tap(client, IPHONE_ID, iphonePlace('viewTrip'));
+  assert.equal(iphone.app.state.screen, 'trip');
+  found = elements(client, IPHONE_ID);
+  assert.equal(found.get('trip_reminder')?.label, 'Remind me');
+  assert.equal(found.get('trip_distance')?.label, 'Show distance');
+  tap(client, IPHONE_ID, centre(layout.places.remindMe!));
+  tap(client, IPHONE_ID, centre(layout.places.showDistance!));
+  assert.equal(iphone.app.state.screen, 'trip');
+
+  // The Pixel has House rules and no Check in.
+  tap(client, PIXEL_ID, centre(PIXEL_SPEC.portrait.places.back!));
+  assert.equal(host.device(PIXEL_ID)!.app.state.screen, 'stays');
+  found = elements(client, PIXEL_ID);
+  assert.ok(found.has('house_rules'));
+  assert.equal(found.has('check_in'), false);
+  for (const device of host.devices) device.app.dispose();
+});
+
+test('the heart says whether the listing is saved, and the sign-in title moves up for its error', () => {
+  const host = makeHost();
+  const client = connect(host);
+  let heart = elements(client, IPHONE_ID).get('save_favorite');
+  assert.deepEqual([heart.label, heart.value, heart.traits], ['Save to favorites', 'Not saved', ['button']]);
+  tap(client, IPHONE_ID, iphonePlace('heart'));
+  heart = elements(client, IPHONE_ID).get('save_favorite');
+  assert.deepEqual([heart.value, heart.traits], ['Saved', ['button', 'selected']]);
+  // TalkBack has the selected state only.
+  const pixelHeart = elements(client, PIXEL_ID).get('save_favorite');
+  assert.equal(pixelHeart.value, undefined);
+
+  tap(client, IPHONE_ID, iphonePlace('back'));
+  assert.match(elements(client, IPHONE_ID).get('stay_lakeside_cabin').label, /, Saved$/);
+  tap(client, IPHONE_ID, iphonePlace('signOut'));
+  const title = () => elements(client, IPHONE_ID).get('sign_in_title');
+  assert.deepEqual(title()?.frame, { x: 20, y: 590, width: 180, height: 38 });
+  tap(client, IPHONE_ID, iphonePlace('signIn'));
+  assert.equal(host.iphone.app.state.error, 'empty');
+  assert.deepEqual(title()?.frame, { x: 20, y: 559, width: 180, height: 37 });
+  for (const device of host.devices) device.app.dispose();
 });
 
 // MARK: The page's own connection over the demo modules

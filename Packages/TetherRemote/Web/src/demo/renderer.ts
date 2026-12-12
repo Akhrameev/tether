@@ -6,7 +6,13 @@
 import type { Orientation } from '../types.ts';
 import { uprightToNative } from './geometry.ts';
 import { SIGN_IN_ERRORS, placeOf, type AppState } from './lakeside.ts';
-import { FLOW, type Appearance, type Box, type Layout, type PictureName } from './screens.ts';
+import { FLOW, PICTURE_SCALE, type Appearance, type Box, type Layout, type PictureName, type ScreenName } from './screens.ts';
+
+/**
+ * Pixels per point of what the renderer draws: the pictures' own, so nothing is drawn coarser than
+ * the screenshots are. Everything below is placed in points.
+ */
+const DENSITY = PICTURE_SCALE;
 
 export interface View {
   layout: Layout;
@@ -76,19 +82,47 @@ function pictureFor(layout: Layout, appearance: Appearance, state: AppState): { 
   return { name, url };
 }
 
-/** Starts loading what a layout's screens need, so a tap does not wait for the network. */
-export function preload(layout: Layout, appearance: Appearance): void {
-  for (const url of Object.values(layout.pictures[appearance])) {
-    if (url) void loadPicture(url).catch(() => undefined);
+/** The screens a tap on a control can lead to next, Lakeside's own steps included. */
+function nextScreens(state: AppState): ScreenName[] {
+  const next: ScreenName[] = [];
+  for (const { action } of FLOW[state.screen].controls) {
+    if (!action) continue;
+    if ('go' in action) next.push(action.go);
+    else if (action.do === 'reserve') next.push('reserving', 'booked');
+    else if (action.do === 'signIn') next.push('signing-in', 'stays');
+    else if (action.do === 'signOut') next.push('signin');
   }
+  return next;
 }
 
+/**
+ * Starts loading the few pictures a tap on a screen being drawn can lead to next (the heart
+ * button's other look among them), so a tap does not wait for the network, while a device that is
+ * not shown loads nothing.
+ */
+function preloadNext(view: View, shown: URL): void {
+  const { layout, appearance, state } = view;
+  const next = new Set<URL>();
+  for (const screen of nextScreens(state)) {
+    const url = pictureURL(layout, appearance, FLOW[screen].picture);
+    if (url) next.add(url);
+  }
+  if (FLOW[state.screen].heart) {
+    const other = state.favorite ? layout.heartFrom.empty : layout.heartFrom.saved;
+    const url = other ? pictureURL(layout, appearance, other) : undefined;
+    if (url) next.add(url);
+  }
+  next.delete(shown);
+  for (const url of next) void loadPicture(url).catch(() => undefined);
+}
+
+/** The colour at (`x`, `y`) in points. */
 function sample(ctx: Context, x: number, y: number): string {
-  const [r, g, b] = ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data;
+  const [r, g, b] = ctx.getImageData(Math.round(x * DENSITY), Math.round(y * DENSITY), 1, 1).data;
   return `rgb(${r}, ${g}, ${b})`;
 }
 
-/** A heart, filled, centred on (`x`, `y`), `size` points wide. */
+/** A heart, filled, centred on (`x`, `y`), `size` points wide and about as tall. */
 function heart(ctx: Context, x: number, y: number, size: number, color: string): void {
   const s = size / 2;
   ctx.save();
@@ -157,52 +191,89 @@ function field(ctx: Context, view: View, box: Box, value: string, placeholder: s
   ctx.font = `${styles.fieldFont}px ${styles.font}`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  const text = secure ? '•'.repeat(value.length) : value;
   const left = x + styles.fieldInset;
-  if (text) {
+  const room = w - styles.fieldInset * 2;
+  // iOS hides a password as round dots 7 points wide, 10.25 points apart, as its capture shows;
+  // Android as bullets of the text's size.
+  const dots = secure && view.platform === 'ios';
+  const text = secure && !dots ? '•'.repeat(value.length) : value;
+  let width = 0;
+  if (dots && value) {
+    const count = Math.min(value.length, Math.floor(room / 10.25));
     ctx.fillStyle = styles.fieldText[view.appearance];
-    ctx.fillText(text, left, y + h / 2 + 1, w - styles.fieldInset * 2);
+    for (let index = 0; index < count; index += 1) {
+      ctx.beginPath();
+      ctx.arc(left + 5.25 + index * 10.25, y + h / 2, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    width = count * 10.25 + 1;
+  } else if (text) {
+    ctx.fillStyle = styles.fieldText[view.appearance];
+    ctx.fillText(text, left, y + h / 2 + 1, room);
+    width = ctx.measureText(text).width + 1;
   } else {
     ctx.fillStyle = styles.placeholder[view.appearance];
     ctx.fillText(placeholder, left, y + h / 2 + 1);
   }
   if (focused) {
-    const end = left + Math.min(text ? ctx.measureText(text).width + 1 : 0, w - styles.fieldInset * 2);
+    const end = left + Math.min(width, room);
     ctx.fillStyle = '#105bff';
     ctx.fillRect(end, y + h / 2 - styles.fieldFont * 0.62, 2, styles.fieldFont * 1.24);
   }
 }
 
-/** The screen as the app draws it, upright, one pixel per point. */
+/**
+ * Puts the heart button's heart the way `saved` says, on a picture that shows it the other way:
+ * the inside of its disc is copied from a picture that shows it that way, which suits any photo
+ * behind the button, or painted over and drawn when no picture does.
+ */
+async function heartButton(ctx: Context, layout: Layout, appearance: Appearance, box: Box, saved: boolean): Promise<void> {
+  const [x, y, w, h] = box;
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  // Inside the disc's edge, which each picture keeps its own of.
+  const radius = layout.heartRadius - 1;
+  const sourceName = saved ? layout.heartFrom.saved : layout.heartFrom.empty;
+  const source = sourceName ? pictureURL(layout, appearance, sourceName) : undefined;
+  if (source) {
+    const from = await loadPicture(source);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(from, 0, 0, layout.size.width, layout.size.height);
+    ctx.restore();
+    return;
+  }
+  // Only a saved heart is ever drawn: every layout has a picture of an empty one.
+  if (!saved) return;
+  // Below and left of the centre, where an empty heart, narrowing to its point, leaves the disc bare.
+  const clear = (radius - 2) * Math.SQRT1_2;
+  ctx.fillStyle = sample(ctx, cx - clear, cy + clear);
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fill();
+  const size = layout.styles.heartSize;
+  heart(ctx, cx, cy + 0.3, size, layout.styles.heartColor[appearance]);
+}
+
+/** The screen as the app draws it, upright, `PICTURE_SCALE` pixels per point. */
 export async function drawUpright(view: View): Promise<Canvas> {
   const { layout, appearance, state } = view;
   const { width, height } = layout.size;
   const shown = pictureFor(layout, appearance, state);
   const base = await loadPicture(shown.url);
-  const canvas = makeCanvas(width, height);
+  preloadNext(view, shown.url);
+  const canvas = makeCanvas(width * DENSITY, height * DENSITY);
   const ctx = context(canvas);
+  ctx.setTransform(DENSITY, 0, 0, DENSITY, 0, 0);
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(base, 0, 0, width, height);
   const flow = FLOW[state.screen];
 
-  // The heart: copied from a picture that shows it the other way, or drawn when none does.
   const heartBox = layout.places.heart;
-  if (flow.heart && heartBox) {
-    const pictureSaved = layout.savedHeartIn.includes(shown.name);
-    if (pictureSaved !== state.favorite) {
-      const sourceName = state.favorite ? layout.heartFrom.saved : layout.heartFrom.empty;
-      const source = sourceName ? pictureURL(layout, appearance, sourceName) : undefined;
-      const [x, y, w, h] = heartBox;
-      if (source) {
-        const from = await loadPicture(source);
-        ctx.drawImage(from, x, y, w, h, x, y, w, h);
-      } else if (state.favorite) {
-        ctx.fillStyle = sample(ctx, x + 3, y + h / 2);
-        ctx.beginPath();
-        ctx.arc(x + w / 2, y + h / 2, Math.min(w, h) / 2 - 2.5, 0, Math.PI * 2);
-        ctx.fill();
-        heart(ctx, x + w / 2, y + h / 2 + 0.5, Math.min(w, h) * 0.62, layout.styles.heartColor[appearance]);
-      }
-    }
+  if (flow.heart && heartBox && layout.savedHeartIn.includes(shown.name) !== state.favorite) {
+    await heartButton(ctx, layout, appearance, heartBox, state.favorite);
   }
 
   // Stays marks a saved listing on its row.
@@ -214,7 +285,7 @@ export async function drawUpright(view: View): Promise<Canvas> {
       ctx.fillStyle = sample(ctx, x - 3, y + h / 2);
       ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
     } else if (!pictured && state.favorite) {
-      heart(ctx, x + w / 2, y + h / 2, Math.min(w, h), layout.styles.heartColor[appearance]);
+      heart(ctx, x + w / 2, y + h / 2, w, layout.styles.heartColor[appearance]);
     }
   }
 
@@ -271,8 +342,7 @@ async function drawShown(view: View): Promise<Canvas> {
   const transition = view.transition;
   if (!transition || transition.from.layout !== view.layout) return drawUpright(view);
   const [from, to] = await Promise.all([drawUprightOnce(transition.from), drawUprightOnce(view)]);
-  const { width, height } = view.layout.size;
-  const canvas = makeCanvas(width, height);
+  const canvas = makeCanvas(to.width, to.height);
   const ctx = context(canvas);
   ctx.drawImage(from, 0, 0);
   ctx.globalAlpha = transition.progress;
@@ -317,12 +387,11 @@ export async function renderFrame(view: View, orientation: Orientation, width: n
  */
 export async function renderPicture(view: View, width: number, height: number): Promise<ImageBitmap> {
   const upright = await drawShown(view);
-  const { width: uw, height: uh } = view.layout.size;
-  if (width === uw && height === uh) return createImageBitmap(upright);
+  if (width === upright.width && height === upright.height) return createImageBitmap(upright);
   return createImageBitmap(upright, { resizeWidth: width, resizeHeight: height, resizeQuality: 'high' });
 }
 
-/** A screenshot: PNG, upright, one pixel per point, as a simulator's screenshot is. */
+/** A screenshot: PNG, upright, at the pictures' pixels per point, as a simulator's screenshot is. */
 export async function renderScreenshot(view: View): Promise<Uint8Array> {
   return encode(await drawUpright(view), 'image/png');
 }

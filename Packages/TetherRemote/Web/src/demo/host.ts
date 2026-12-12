@@ -10,8 +10,8 @@ import type { ClientMessage, DemoHostLike, HostSession } from './client.ts';
 import { HOST_ID, HOST_NAME, HOST_PUBLIC_KEY } from './identity.ts';
 import { LakesideApp } from './lakeside.ts';
 import { NetworkCapture } from './network.ts';
-import { preload, renderFrame, renderPicture, renderScreenshot, type View } from './renderer.ts';
-import { DEVICES, IPHONE_ID, type Appearance, type DeviceSpec, type Layout, type ScreenName } from './screens.ts';
+import { renderFrame, renderPicture, renderScreenshot, type View } from './renderer.ts';
+import { DEVICES, IPHONE_ID, PICTURE_SCALE, type Appearance, type DeviceSpec, type Layout, type ScreenName } from './screens.ts';
 import { TOOLS, callTool, initialSettings, offers, type LogLevel, type LogLine, type ToolDevice } from './tools.ts';
 
 /** The protocol version the page and the real host speak now. */
@@ -25,9 +25,12 @@ const BUSY_FPS = 15;
 const DISPLAY_FPS = 60;
 /** How long a change of screen takes: a cross-fade about as long as Lakeside's own transitions. */
 export const TRANSITION_MS = 220;
-/** The most pictures a second a copy of a screen gets, and its widest picture, in pixels. */
+/**
+ * The most pictures a second a copy of a screen gets, and its widest picture, in pixels: an
+ * iPhone's screen at its pictures' two pixels per point, with room for a wider device.
+ */
 export const MIRROR_FPS = 30;
-export const MIRROR_MAX_WIDTH = 620;
+export const MIRROR_MAX_WIDTH = 1240;
 /** How long a foldable takes to go from closed to flat open, as a hand opens it. */
 export const FOLD_MS = 700;
 /** The rate of the hinge's reports while a foldable folds. */
@@ -213,7 +216,6 @@ export class DemoDevice implements ToolDevice {
     if (switched) {
       this.#inner = inner;
       this.displayRevision += 1;
-      preload(this.layout(), this.appearance);
       // The other display shows the same screen of Lakeside at once, with no fade across.
       this.#transition = null;
       this.#look = this.#settledView();
@@ -279,7 +281,6 @@ export class DemoDevice implements ToolDevice {
       return `Lakeside’s landscape screens on the ${this.spec.name} are in light appearance only; turn it upright first.`;
     }
     this.appearance = appearance;
-    preload(this.layout(), appearance);
     this.#changed(undefined, true);
     return null;
   }
@@ -297,7 +298,6 @@ export class DemoDevice implements ToolDevice {
     }
     if (orientation === this.#orientation) return null;
     this.#orientation = orientation;
-    preload(this.layout(), this.appearance);
     this.#changed();
     this.#host.orientationChanged(this);
     return null;
@@ -850,7 +850,7 @@ export class DemoHost implements DemoHostLike {
     const version = device.version;
     const view = device.view();
     const points = { ...view.layout.size };
-    const width = Math.min(feed.width, points.width);
+    const width = Math.min(feed.width, points.width * PICTURE_SCALE);
     const height = Math.max(1, Math.round(points.height * width / points.width));
     this.#picture(view, width, height).then((picture) => {
       feed.drawing = false;

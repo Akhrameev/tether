@@ -171,7 +171,7 @@ Messages from the parent, accepted only from `window.parent` on the same origin:
 | `{ source: 'tether-landing', running: false }` | Stops the agent and the frames. |
 | `{ source: 'tether-landing', running: true }` | Starts them again. |
 | `{ source: 'tether-landing', device, tap: { x, y } }` | A tap on that device's screen, in points from its top left corner as it is held. It counts as the visitor's input. Unknown devices and points off the screen are ignored. |
-| `{ source: 'tether-landing', mirror: device, width }` | Copies that device's screen to the parent (below), one device at a time: a second `mirror` replaces the first. `width`, optional, is the widest picture wanted in pixels, at most 620 (the default). An unknown device is ignored and leaves the copy as it was. |
+| `{ source: 'tether-landing', mirror: device, width }` | Copies that device's screen to the parent (below), one device at a time: a second `mirror` replaces the first. `width`, optional, is the widest picture wanted in pixels, at most 1240 (the default). An unknown device is ignored and leaves the copy as it was. |
 | `{ source: 'tether-landing', mirror: null }` | Stops copying. |
 
 Messages to the parent, posted to `location.origin` once per device as the demo starts and
@@ -184,12 +184,12 @@ whenever a device's screen changes:
 `screen` is one of `signin`, `signing-in`, `stays`, `listing`, `reserving`, `booked`, `trip` and
 `offline`. The iPhone is `00000000-0000-0000-0000-00000000A001`, the iPhone Duo
 `00000000-0000-0000-0000-00000000A002` and the Pixel `00000000-0000-0000-0000-00000000A003`.
-On the iPhone (402 × 874 points), Reserve is at (201, 767), View trip, Done and Try again at
-(201, 801), Back at (35, 89) and the heart at (367, 88). On the Duo's inner display (951 × 669
-points as it is held, open), Reserve is at (671, 407), View trip, Done and Try again at
-(671, 584), Back at (34, 26) and the heart at (441, 26); on its cover display (466 × 678),
-Reserve is at (191, 571), View trip, Done and Try again at (191, 605), Back at (34, 26) and the
-heart at (347, 26). A tap from the parent reaches the Duo's display in use.
+On the iPhone (402 × 874 points), Reserve is at (201, 768), View trip, Done and Try again at
+(201, 802), Back at (34, 88) and the heart at (368, 88). On the Duo's inner display (951 × 669
+points as it is held, open), Reserve is at (671, 407), View trip and Try again at (671, 442),
+Done at (671, 497), Back at (34, 34) and the heart at (442, 34); on its cover display
+(466 × 678), Reserve is at (191, 572), View trip, Done and Try again at (191, 606), Back at
+(34, 26) and the heart at (348, 26). A tap from the parent reaches the Duo's display in use.
 `src/demo/screens.ts` has every control of every device.
 
 While a screen is copied, the parent gets a picture of it at once and then one whenever it
@@ -201,15 +201,19 @@ stands still):
 ```
 
 `frame` is an `ImageBitmap`, transferred with the message, so the parent owns it and should
-`close()` it once drawn. It is the device's screen as it is held, one pixel per point up to
-`width`, scaled down to `width` beyond it. With the default that is 402 × 874 for the iPhone,
-393 × 851 for the Pixel upright and 620 × 286 in landscape (851 × 393 points), and 620 × 436 for
-the Duo's inner display (951 × 669 points) or 466 × 678 for its cover. `points` is the screen's size in points, the space a `tap` is given in, so a tap at
+`close()` it once drawn. It is the device's screen as it is held, two pixels per point (the
+screenshots' own) up to `width`, scaled down to `width` beyond it. With the default that is
+804 × 1748 for the iPhone, 786 × 1702 for the Pixel upright and 1240 × 573 in landscape
+(851 × 393 points), and 1240 × 872 for the Duo's inner display (951 × 669 points) or 932 × 1356
+for its cover. A parent that shows the iPhone 402 points wide on a display of two pixels per
+point asks for `width: 804`, and for less on a smaller frame or display. `points` is the
+screen's size in points, the space a `tap` is given in, so a tap at
 `(x × points.width / frame.width, y × points.height / frame.height)` lands where the parent drew
 the click. A picture costs the demo one drawing of the screen and one `createImageBitmap` (a
-1.4 MB bitmap at 402 × 874, under a millisecond in Chrome on a recent Mac). Nothing is copied
-while the demo is stopped, by `running: false` or a hidden document, and the current picture is
-sent again when it starts. A browser without `createImageBitmap` is never sent a picture, and
+5.6 MB bitmap at 804 × 1748; in Chrome on a recent Mac a picture reaches the parent about a
+millisecond after it is asked for, and up to about 15 ms when the screen has to be drawn
+first). Nothing is copied while the demo is stopped, by `running: false` or a hidden document,
+and the current picture is sent again when it starts. A browser without `createImageBitmap` is never sent a picture, and
 `mirror` does nothing there; the parent can test for the function itself before asking.
 
 ### Replacing the screens
@@ -217,11 +221,29 @@ sent again when it starts. A browser without `createImageBitmap` is never sent a
 `src/demo/screens.ts` holds the devices and Lakeside's screens as data: for each device, way it
 is held and display, the screenshot of each screen in light and dark appearance, the rectangle of
 each control, which is where a tap reaches it and where the demo draws what changes on it (a busy
-button, typed text, the heart), and where the screen's texts are. The screenshots are WebP files
-in `src/demo/screens/`, one pixel per point. A new screenshot of the same name and size replaces
-one with no other change; a control that moved needs only its rectangle changed. The flow itself
-is `src/demo/lakeside.ts`. Lakeside's photos come from Unsplash and are credited in
-`Tools/LakesideDemo/README.md`.
+button, typed text, the heart), and where the screen's texts are. The rectangles are the frames
+Lakeside's own elements report on the screenshot, in points; for the round back and heart
+buttons, their touch targets. The flow itself is `src/demo/lakeside.ts`. Lakeside's photos come
+from Unsplash and are credited in `Tools/LakesideDemo/README.md`.
+
+The screenshots are WebP files in `src/demo/screens/`, two pixels per point (`PICTURE_SCALE`):
+804 × 1748 for the iPhone, 932 × 1356 for the Duo's cover and 1902 × 1338 for its inner display,
+786 × 1702 for the Pixel and 1702 × 786 for the Pixel in landscape. They are made from PNG
+captures of Lakeside, at any resolution of the same shape, named as the WebP files are and kept
+in the `shots` folder of a library outside the repository (`<library>/shots/iphone-dark-trip.png`
+for `iphone-dark-trip.webp`):
+
+```sh
+npm run screens -- <library>                                # every screenshot
+npm run screens -- <library> pixel-landscape-light-trip     # only those named
+```
+
+It writes each screenshot with `cwebp` (Homebrew's `webp`, or the path in `CWEBP`) at quality 82,
+which keeps text sharp and the photos free of blocks, and stops at a capture whose shape differs
+from the screen's or that is smaller than the screenshot. The demo loads only the screenshots of
+the screens shown, and those a tap there leads to next, so their number weighs on the folder and
+not on the first load. A new capture replaces a screenshot with no other change; a control that
+moved needs only its rectangle changed.
 
 ## Working on the page
 
