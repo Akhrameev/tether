@@ -16,6 +16,8 @@ export interface View {
   busyMs: number;
   /** The platform, for the spinner's look. */
   platform: 'ios' | 'android';
+  /** A change of screen under way: the screen it comes from, and how far it has faded in (0–1). */
+  transition?: { from: View; progress: number };
 }
 
 type Canvas = OffscreenCanvas | HTMLCanvasElement;
@@ -246,12 +248,44 @@ export async function drawUpright(view: View): Promise<Canvas> {
   return canvas;
 }
 
+/** Screens already drawn that do not change while shown, so a fade draws each of them once. */
+const still = new WeakMap<AppState, { appearance: Appearance; layout: Layout; canvas: Promise<Canvas> }>();
+
+function isBusy(state: AppState): boolean {
+  return state.screen === 'reserving' || state.screen === 'signing-in';
+}
+
+/** `drawUpright`, kept for a screen that has no spinner turning. */
+function drawUprightOnce(view: View): Promise<Canvas> {
+  if (isBusy(view.state)) return drawUpright(view);
+  const kept = still.get(view.state);
+  if (kept && kept.appearance === view.appearance && kept.layout === view.layout) return kept.canvas;
+  const canvas = drawUpright(view);
+  still.set(view.state, { appearance: view.appearance, layout: view.layout, canvas });
+  canvas.catch(() => still.delete(view.state));
+  return canvas;
+}
+
+/** The screen as it shows now: during a change of screen, the new one fading in over the old. */
+async function drawShown(view: View): Promise<Canvas> {
+  const transition = view.transition;
+  if (!transition || transition.from.layout !== view.layout) return drawUpright(view);
+  const [from, to] = await Promise.all([drawUprightOnce(transition.from), drawUprightOnce(view)]);
+  const { width, height } = view.layout.size;
+  const canvas = makeCanvas(width, height);
+  const ctx = context(canvas);
+  ctx.drawImage(from, 0, 0);
+  ctx.globalAlpha = transition.progress;
+  ctx.drawImage(to, 0, 0);
+  return canvas;
+}
+
 /**
  * The screen as the device's display holds it: native portrait, `width` × `height` pixels, with
  * the upright picture turned by `orientation`.
  */
 export async function drawNative(view: View, orientation: Orientation, width: number, height: number): Promise<Canvas> {
-  const upright = await drawUpright(view);
+  const upright = await drawShown(view);
   const { width: uw, height: uh } = view.layout.size;
   const canvas = makeCanvas(width, height);
   const ctx = context(canvas);

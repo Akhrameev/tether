@@ -12,7 +12,9 @@ import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as geometry from '../../Web/src/demo/geometry.ts';
-import { DemoHost, AGENT_PAUSE_MS } from '../../Web/src/demo/host.ts';
+import { DemoHost, AGENT_PAUSE_MS, TRANSITION_MS } from '../../Web/src/demo/host.ts';
+import { DemoClient, percentile } from '../../Web/src/demo/client.ts';
+import type { View } from '../../Web/src/demo/renderer.ts';
 import { FIRST_CALL_MS } from '../../Web/src/demo/agent.ts';
 import { RESERVE_MS, TEST_EMAIL, TEST_PASSWORD } from '../../Web/src/demo/lakeside.ts';
 import { DEVICES, FLOW, IPHONE_ID, PIXEL_ID, SCREEN_NAMES, type Box, type ScreenName } from '../../Web/src/demo/screens.ts';
@@ -416,6 +418,83 @@ test('stops sending frames while not running, and sends the screen again when it
   await wait(100);
   assert.equal(frames(), 2);
   assert.ok(stream.result.info.height <= 1000);
+});
+
+test('a change of screen fades in at the display’s rate, while the new screen takes taps at once', async () => {
+  const drawn: Array<{ screen: ScreenName; from?: ScreenName; progress?: number }> = [];
+  const host = new DemoHost({
+    render: async (view: View) => {
+      drawn.push({ screen: view.state.screen, from: view.transition?.from.state.screen, progress: view.transition?.progress });
+      return fakeRender();
+    },
+    screenshot: fakeRender,
+    agent: false,
+    transitions: true,
+  });
+  const screens: ScreenName[] = [];
+  host.onScreen(({ device, screen }) => { if (device.id === IPHONE_ID) screens.push(screen); });
+  const client = connect(host);
+  client.request({ type: 'startStream', deviceId: IPHONE_ID, maxFps: 60, maxLongSide: 1000, codecs: ['mjpeg'] });
+  await wait(30);
+  drawn.length = 0;
+
+  tap(client, IPHONE_ID, iphonePlace('back'));
+  // The page hears of the new screen at once, and its controls work before the fade is done.
+  assert.deepEqual(screens, ['stays']);
+  await wait(40);
+  assert.ok(drawn.some((frame) => frame.screen === 'stays' && frame.from === 'listing'), JSON.stringify(drawn));
+  await wait(TRANSITION_MS + 120);
+  const fade = drawn.filter((frame) => frame.from === 'listing');
+  // About one frame every 16 ms for the fade, its progress rising, and a last frame without it.
+  assert.ok(fade.length >= 6, `${fade.length} frames in the fade`);
+  for (let index = 1; index < fade.length; index++) assert.ok(fade[index].progress! > fade[index - 1].progress!);
+  assert.deepEqual(drawn.at(-1), { screen: 'stays', from: undefined, progress: undefined });
+
+  tap(client, IPHONE_ID, centre(DEVICES[0].portrait.places.stay!));
+  tap(client, IPHONE_ID, iphonePlace('back'));
+  assert.deepEqual(screens, ['stays', 'listing', 'stays'], 'taps during a fade reach the new screen');
+  await wait(TRANSITION_MS + 120);
+  host.agent.dispose();
+});
+
+test('without fades (reduced motion) a change of screen is a single frame', async () => {
+  const drawn: Array<View['transition']> = [];
+  const host = new DemoHost({
+    render: async (view: View) => { drawn.push(view.transition); return fakeRender(); },
+    screenshot: fakeRender,
+    agent: false,
+    transitions: false,
+  });
+  const client = connect(host);
+  client.request({ type: 'startStream', deviceId: IPHONE_ID, maxFps: 60, maxLongSide: 1000, codecs: ['mjpeg'] });
+  await wait(30);
+  tap(client, IPHONE_ID, iphonePlace('back'));
+  await wait(TRANSITION_MS + 60);
+  assert.deepEqual(drawn, [undefined, undefined]);
+});
+
+test('the demo client reports frames, and the latency from capture to screen, over the last second', () => {
+  const host = makeHost();
+  const client = new DemoClient(host);
+  assert.equal(client.statistics(1, 0), undefined);
+  const second = 1_000_000;
+  // Ten frames shown 4 to 13 ms after their capture.
+  for (let index = 0; index < 10; index++) {
+    const shown = 10 * second + index * 16_000;
+    client.frameDisplayed(1, shown - (4 + index) * 1000, 1000, shown);
+  }
+  const live = client.statistics(1, 10 * second + 200_000)!;
+  assert.equal(live.fps, 10);
+  assert.equal(live.bitrateBps, 80_000);
+  assert.equal(live.latencyMedianMs, 8);
+  assert.equal(live.latencyP95Ms, 13);
+  // A still screen: no frames in the last second, and the last latency measured stays on show.
+  const still = client.statistics(1, 20 * second)!;
+  assert.equal(still.fps, 0);
+  assert.equal(still.latencyMedianMs, 8);
+  assert.equal(still.latencyP95Ms, 13);
+  assert.equal(percentile([1, 2, 3, 4], 0.5), 2);
+  host.agent.dispose();
 });
 
 test('every place a screen’s controls use is in each layout', () => {

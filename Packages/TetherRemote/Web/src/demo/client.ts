@@ -27,6 +27,12 @@ export interface DemoHostLike {
   connect(deliver: (event: object) => void): HostSession;
 }
 
+/** The value below which `fraction` of the sorted `values` fall (nearest rank). */
+export function percentile(sorted: readonly number[], fraction: number): number {
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(fraction * sorted.length) - 1));
+  return sorted[index];
+}
+
 /** The client `Client.connect` made last, which the next `openSocket` belongs to. */
 let pendingClient: DemoClient | null = null;
 
@@ -37,7 +43,10 @@ export class DemoClient implements WasmClient {
   #socket: DemoSocket | null = null;
   #deliveryScheduled = false;
   #closed = false;
-  #frames = new Map<number, { times: number[]; bytes: number[] }>();
+  #frames = new Map<number, {
+    shown: Array<{ at: number; bytes: number; latencyMs: number }>;
+    latency?: { median: number; p95: number };
+  }>();
   #pairing: boolean;
 
   /** `pairing` for a client made by `Client.pair`: the demo host accepts any code. */
@@ -105,31 +114,49 @@ export class DemoClient implements WasmClient {
   ping(_nowUs: number): void {}
   sendFeedback(): void {}
 
-  frameDisplayed(streamId: number, _captureTimeUs: number, sizeBytes: number, nowUs: number): void {
+  /**
+   * A frame reached the screen. As the WebAssembly client does, the client keeps the last
+   * second's frames: when each was shown, its size and how long it took from capture (when the
+   * host began drawing it) to the screen. Host and page share one clock here.
+   */
+  frameDisplayed(streamId: number, captureTimeUs: number, sizeBytes: number, nowUs: number): void {
     let entry = this.#frames.get(streamId);
     if (!entry) {
-      entry = { times: [], bytes: [] };
+      entry = { shown: [] };
       this.#frames.set(streamId, entry);
     }
-    entry.times.push(nowUs);
-    entry.bytes.push(sizeBytes);
-    while (entry.times.length && entry.times[0] < nowUs - 1_000_000) {
-      entry.times.shift();
-      entry.bytes.shift();
-    }
+    entry.shown.push({ at: nowUs, bytes: sizeBytes, latencyMs: Math.max(0, nowUs - captureTimeUs) / 1000 });
+    const since = nowUs - 1_000_000;
+    while (entry.shown.length && entry.shown[0].at < since) entry.shown.shift();
   }
 
   frameDropped(_streamId: number, _sizeBytes: number): boolean { return false; }
   framesDiscarded(_streamId: number, _count: number, _sizeBytes: number): void {}
   frameSkipped(_streamId: number, _sizeBytes: number): void {}
 
-  /** Frames and bytes shown over the last second; the in-page host has no latency to measure. */
+  /**
+   * Frames, bytes and latency over the last second, as the real client's `statistics` gives
+   * them: the median and 95th percentile of capture to screen. While the screen is still and no
+   * frame came in the last second, the latency last measured stays, so the pill keeps showing it.
+   */
   statistics(streamId: number, nowUs: number): StreamStatistics | undefined {
     const entry = this.#frames.get(streamId);
     if (!entry) return undefined;
-    const recent = entry.times.filter((time) => time >= nowUs - 1_000_000).length;
-    const bytes = entry.bytes.slice(entry.bytes.length - recent).reduce((sum, size) => sum + size, 0);
-    return { fps: recent, bitrateBps: bytes * 8 };
+    const recent = entry.shown.filter((frame) => frame.at >= nowUs - 1_000_000);
+    const bytes = recent.reduce((sum, frame) => sum + frame.bytes, 0);
+    if (recent.length) {
+      const latencies = recent.map((frame) => frame.latencyMs).sort((a, b) => a - b);
+      entry.latency = {
+        median: percentile(latencies, 0.5),
+        p95: percentile(latencies, 0.95),
+      };
+    }
+    return {
+      fps: recent.length,
+      bitrateBps: bytes * 8,
+      latencyMedianMs: entry.latency?.median,
+      latencyP95Ms: entry.latency?.p95,
+    };
   }
 
   roundTripMs(): number | undefined { return undefined; }

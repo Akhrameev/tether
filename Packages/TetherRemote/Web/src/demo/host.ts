@@ -21,6 +21,10 @@ export const PROTOCOL_VERSION = 7;
 export const AGENT_PAUSE_MS = 30_000;
 /** The spinner's frame rate while Lakeside is busy. */
 const BUSY_FPS = 15;
+/** The frame rate of a change of screen, as a display refreshes. */
+const DISPLAY_FPS = 60;
+/** How long a change of screen takes: a cross-fade about as long as Lakeside's own transitions. */
+export const TRANSITION_MS = 220;
 
 export interface HostOptions {
   /** Draws a frame; the default draws the screenshots with a canvas. */
@@ -30,6 +34,8 @@ export interface HostOptions {
   appearance?: Appearance;
   /** Whether the agent works on its own (not with reduced motion). */
   agent?: boolean;
+  /** Whether a change of screen fades from one to the next (not with reduced motion). */
+  transitions?: boolean;
   now?: () => number;
 }
 
@@ -54,6 +60,10 @@ export class DemoDevice implements ToolDevice {
   version = 0;
   #host: DemoHost;
   #pid: number;
+  /** What the screen showed after the last change, for the fade from it to the next screen. */
+  #look: View | null = null;
+  /** The fade under way: the screen it comes from (drawn as it was) and when it began. */
+  #transition: { from: View; start: number } | null = null;
 
   constructor(host: DemoHost, spec: DeviceSpec, appearance: Appearance, now: () => number) {
     this.#host = host;
@@ -67,6 +77,7 @@ export class DemoDevice implements ToolDevice {
       log: (level, message) => this.log(level, message),
       book: (attempt) => this.network.book(attempt),
     });
+    this.#look = this.#settledView();
   }
 
   layout(): Layout {
@@ -88,9 +99,44 @@ export class DemoDevice implements ToolDevice {
     if (this.logs.length > 500) this.logs.splice(0, this.logs.length - 500);
   }
 
-  #changed(screen?: ScreenName): void {
+  /**
+   * The screen changed. A new screen of Lakeside, or a new appearance, fades in from what was
+   * shown; the change itself (the screen's controls, the message to the page) takes effect at
+   * once, only the picture takes `TRANSITION_MS` to follow.
+   */
+  #changed(screen?: ScreenName, fade = screen !== undefined): void {
+    const before = this.#look;
+    const now = this.#settledView();
+    this.#look = now;
+    if (fade && before && this.#host.transitions && before.layout === now.layout) {
+      this.#transition = { from: before, start: performance.now() };
+    }
     this.version += 1;
     this.#host.deviceChanged(this, screen);
+  }
+
+  /** The view as it stands, with a busy screen's spinner where it is now. */
+  #settledView(): View {
+    return {
+      layout: this.layout(),
+      appearance: this.appearance,
+      state: this.app.state,
+      busyMs: performance.now() - this.app.busySince,
+      platform: this.spec.platform,
+    };
+  }
+
+  /** How far the fade under way has come, from 0 to 1, or null when there is none. */
+  #fadeProgress(): number | null {
+    const transition = this.#transition;
+    if (!transition) return null;
+    const elapsed = (performance.now() - transition.start) / TRANSITION_MS;
+    if (elapsed >= 1) {
+      this.#transition = null;
+      return null;
+    }
+    // Ease out: quick to start, soft to land, as a system transition.
+    return 1 - (1 - Math.max(0, elapsed)) ** 3;
   }
 
   setAppearance(appearance: Appearance): string | null {
@@ -99,8 +145,8 @@ export class DemoDevice implements ToolDevice {
       return `Lakeside’s landscape screens on the ${this.spec.name} are in light appearance only; turn it upright first.`;
     }
     this.appearance = appearance;
-    this.#changed();
     preload(this.layout(), appearance);
+    this.#changed(undefined, true);
     return null;
   }
 
@@ -124,19 +170,21 @@ export class DemoDevice implements ToolDevice {
   }
 
   view(): View {
-    return {
-      layout: this.layout(),
-      appearance: this.appearance,
-      state: this.app.state,
-      busyMs: performance.now() - this.app.busySince,
-      platform: this.spec.platform,
-    };
+    const view = this.#settledView();
+    const progress = this.#fadeProgress();
+    if (progress !== null && this.#transition) view.transition = { from: this.#transition.from, progress };
+    return view;
   }
 
-  /** Whether the screen animates now (a spinner). */
+  /** Whether the screen animates now: a spinner turns, or one screen fades into the next. */
   get animating(): boolean {
     const screen = this.app.state.screen;
-    return screen === 'reserving' || screen === 'signing-in';
+    return screen === 'reserving' || screen === 'signing-in' || this.fading;
+  }
+
+  /** Whether a change of screen is still fading in. */
+  get fading(): boolean {
+    return this.#fadeProgress() !== null;
   }
 
   /** A tap at a point of the upright screen, in points; false when the point is off the screen. */
@@ -162,9 +210,12 @@ interface Stream {
   /** The frame size in pixels, native portrait. */
   width: number;
   height: number;
-  minIntervalMs: number;
+  /** The frame rate the page asked for. */
+  maxFps: number;
   sequence: number;
   sentVersion: number;
+  /** Whether the last frame sent was part of a fade, so the fade's end is still to be sent. */
+  sentFading: boolean;
   drawing: boolean;
   again: boolean;
   timer: ReturnType<typeof setTimeout> | undefined;
@@ -310,9 +361,10 @@ class Session implements HostSession {
       device,
       width: Math.max(1, Math.round(native.width * factor)),
       height: Math.max(1, Math.round(native.height * factor)),
-      minIntervalMs: 1000 / Math.min(fps, BUSY_FPS),
+      maxFps: fps,
       sequence: 0,
       sentVersion: -1,
+      sentFading: false,
       drawing: false,
       again: false,
       timer: undefined,
@@ -397,6 +449,8 @@ export class DemoHost implements DemoHostLike {
   #nextStream = 1;
   #running = true;
   #render: NonNullable<HostOptions['render']>;
+  /** Whether a change of screen fades in; off with reduced motion. */
+  readonly transitions: boolean;
   #screenshot: NonNullable<HostOptions['screenshot']>;
   #screenListeners = new Set<(change: ScreenChange) => void>();
   #activity: Activity[] = [];
@@ -405,6 +459,7 @@ export class DemoHost implements DemoHostLike {
     const now = options.now ?? Date.now;
     const appearance = options.appearance ?? 'light';
     this.#render = options.render ?? renderFrame;
+    this.transitions = options.transitions ?? false;
     this.#screenshot = options.screenshot ?? renderScreenshot;
     this.devices = DEVICES.map((spec) => new DemoDevice(this, spec, appearance, now));
     const started = Date.now();
@@ -475,7 +530,12 @@ export class DemoHost implements DemoHostLike {
     }
   }
 
-  /** Sends a stream the screen as it is now, if it has not seen it, and keeps a spinner turning. */
+  /** The time between two frames of a stream now: the display's rate for a fade. */
+  #interval(stream: Stream): number {
+    return 1000 / Math.min(stream.maxFps, stream.device.fading ? DISPLAY_FPS : BUSY_FPS);
+  }
+
+  /** Sends a stream the screen as it is now, if it has not seen it, and keeps animations going. */
   pump(stream: Stream): void {
     if (!this.#running || stream.session.closed) return;
     if (stream.drawing) {
@@ -483,8 +543,8 @@ export class DemoHost implements DemoHostLike {
       return;
     }
     const device = stream.device;
-    if (stream.sentVersion === device.version && !device.animating) return;
-    const wait = stream.lastSentAt + stream.minIntervalMs - performance.now();
+    if (stream.sentVersion === device.version && !device.animating && !stream.sentFading) return;
+    const wait = stream.lastSentAt + this.#interval(stream) - performance.now();
     if (wait > 0) {
       clearTimeout(stream.timer);
       stream.timer = setTimeout(() => this.pump(stream), wait);
@@ -493,19 +553,24 @@ export class DemoHost implements DemoHostLike {
     stream.drawing = true;
     stream.again = false;
     const version = device.version;
-    this.#render(device.view(), device.orientation, stream.width, stream.height).then((data) => {
+    // The frame's capture time is when the host begins to draw it, as a real host takes it when
+    // the display hands over a picture, before encoding: the page measures its latency from it.
+    const captureTimeUs = nowUs();
+    const view = device.view();
+    this.#render(view, device.orientation, stream.width, stream.height).then((data) => {
       stream.drawing = false;
       if (stream.session.closed || !this.#running) return;
       stream.sequence += 1;
       stream.sentVersion = version;
+      stream.sentFading = Boolean(view.transition);
       stream.lastSentAt = performance.now();
       stream.session.send({
-        type: 'videoFrame', streamId: stream.id, sequence: stream.sequence, captureTimeUs: nowUs(),
+        type: 'videoFrame', streamId: stream.id, sequence: stream.sequence, captureTimeUs,
         keyframe: true, parameterSets: [], data,
       });
-      if (stream.again || device.version !== version || device.animating) {
+      if (stream.again || device.version !== version || device.animating || stream.sentFading) {
         clearTimeout(stream.timer);
-        stream.timer = setTimeout(() => this.pump(stream), stream.again ? 0 : stream.minIntervalMs);
+        stream.timer = setTimeout(() => this.pump(stream), stream.again ? 0 : this.#interval(stream));
       }
     }, (error: unknown) => {
       stream.drawing = false;

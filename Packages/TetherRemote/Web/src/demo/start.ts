@@ -66,6 +66,7 @@ export function startHost(): DemoHost {
   const host = demoHost({
     appearance: theme ?? (prefers('(prefers-color-scheme: dark)') ? 'dark' : 'light'),
     agent: !prefers('(prefers-reduced-motion: reduce)'),
+    transitions: !prefers('(prefers-reduced-motion: reduce)'),
   });
   setKeyWanter(() => host.devices.some((device) => device.app.editing));
 
