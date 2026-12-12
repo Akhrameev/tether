@@ -416,26 +416,24 @@ impl Drawn {
         let window = screen.window();
         let size = self.size.map(|(width, height)| format!("{width}×{height}"));
         let rate = rate.map(|rate| format!("{rate:.1} fps"));
-        let (parts, style) = match &tail {
-            Tail::Text(tail) => (
-                vec![
+        let width = usize::from(window.columns.saturating_sub(1));
+        let (line, style) = match &tail {
+            Tail::Text(tail) => {
+                let parts = [
                     device,
                     size.as_deref(),
                     rate.as_deref(),
                     Some(tail.as_str()),
-                ],
-                "2",
-            ),
-            Tail::Question(question) => (vec![Some(question.as_str())], "7"),
+                ];
+                let line = parts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                (line, "2")
+            }
+            Tail::Question(asked, answer) => (question_line(asked, answer, width), "7"),
         };
-        let line: String = parts
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ")
+        let line: String = line
             .chars()
             .filter(|c| !c.is_control())
-            .take(usize::from(window.columns.saturating_sub(1)))
+            .take(width)
             .collect();
         let line = format!("\x1b[{};1H\x1b[2K\x1b[{style}m{line}\x1b[0m", window.rows);
         if line == self.status {
@@ -1203,8 +1201,43 @@ pub fn run(request: &Request, mut options: Options, device: Option<&str>) -> i32
     }
 }
 
+/// A question and how to answer it in `width` cells: what is asked is cut short before the
+/// answer is, so a long question still says which keys answer it.
+fn question_line(asked: &str, answer: &str, width: usize) -> String {
+    let asked: Vec<char> = asked.chars().filter(|c| !c.is_control()).collect();
+    if answer.is_empty() {
+        return asked.into_iter().collect();
+    }
+    let room = width.saturating_sub(answer.chars().count() + 1);
+    let mut line: String = if asked.len() > room {
+        let mut cut: String = asked[..room.saturating_sub(1)].iter().collect();
+        if room > 0 {
+            cut.push('…');
+        }
+        cut
+    } else {
+        asked.into_iter().collect()
+    };
+    line.push(' ');
+    line.push_str(answer);
+    line
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_long_question_keeps_how_to_answer_it() {
+        let asked = "Reset the keychain on Test iPhone? Every app loses what it saved.";
+        let line = question_line(asked, "Allow it this once? y/N", 40);
+        assert_eq!(line.chars().count(), 40);
+        assert_eq!(line, "Reset the keych… Allow it this once? y/N");
+        assert_eq!(
+            question_line("Tap?", "Allow it this once? y/N", 40),
+            "Tap? Allow it this once? y/N"
+        );
+        assert_eq!(question_line("New name: a▏", "", 5), "New name: a▏");
+    }
+
     use super::kitty::tests::png;
     use super::*;
     use std::collections::VecDeque;

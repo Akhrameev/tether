@@ -97,7 +97,9 @@ impl Picture<'_> {
 pub enum Tail {
     Text(String),
     /// A question, which takes the whole row.
-    Question(String),
+    /// What is asked, then how to answer it: the answer is kept when the row is too narrow
+    /// for both.
+    Question(String, String),
 }
 
 /// What happens when the viewer's own question is answered yes.
@@ -572,10 +574,11 @@ impl<'a> Interaction<'a> {
     /// The end of the status row.
     pub fn tail(&mut self, now: Instant) -> Tail {
         if let Some((_, question, _)) = &self.asking {
-            return Tail::Question(prompt(question));
+            let (asked, answer) = prompt(question);
+            return Tail::Question(asked, answer);
         }
         if let Some(local) = &self.local {
-            return Tail::Question(local_prompt(local));
+            return Tail::Question(local_prompt(local), String::new());
         }
         if self
             .message
@@ -1405,8 +1408,8 @@ impl<'a> Interaction<'a> {
     }
 }
 
-/// A question in one line, with how to answer it.
-fn prompt(question: &Question) -> String {
+/// A question in one line, and how to answer it.
+fn prompt(question: &Question) -> (String, String) {
     match question {
         Question::Approve {
             title,
@@ -1421,8 +1424,7 @@ fn prompt(question: &Question) -> String {
             if *erases_data {
                 line.push_str(" This cannot be undone.");
             }
-            line.push_str(" Allow it this once? y/N");
-            line
+            (line, "Allow it this once? y/N".into())
         }
         Question::HandOver {
             client,
@@ -1433,7 +1435,10 @@ fn prompt(question: &Question) -> String {
                 .as_deref()
                 .map(|name| format!(" on {name}"))
                 .unwrap_or_default();
-            format!("{client} needs you{target}: {message} Return when done, n if you will not.")
+            (
+                format!("{client} needs you{target}: {message}"),
+                "Return when done, n if you will not.".into(),
+            )
         }
     }
 }
