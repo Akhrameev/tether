@@ -92,6 +92,26 @@ enum DriverInput {
         return settled
     }
 
+    // MARK: Spacing between gestures
+
+    /// How long after a gesture's last lift the driver answers that it has played (measured on
+    /// the iOS 27 simulator: 0.21 to 0.23 s).
+    static let answerDelay = 0.22
+    /// The longest pause between two gestures that is kept. iOS takes two taps as a double tap
+    /// when the second lands within about 0.35 s of the first lifting; a pause kept up to here
+    /// stays outside that, and a longer one adds no more lag than this.
+    static let longestKeptPause = 0.4
+
+    /// How long to wait before sending a recorded gesture, so that it does not land sooner after
+    /// the one before it than the person made it. `gap` is the time between the earlier
+    /// gesture's lift and this one's touch down as they were made, nil when there was none;
+    /// `sinceAnswer` is how long ago the driver answered for the earlier gesture, nil when it has
+    /// not. A gesture sent to an idle device waits for nothing: the pause has passed already.
+    static func pauseBeforePlaying(gap: Double?, sinceAnswer: Double?) -> Double {
+        guard let gap, let sinceAnswer else { return 0 }
+        return max(0, min(max(0, gap), longestKeptPause) - answerDelay - max(0, sinceAnswer))
+    }
+
     // MARK: Gestures made here
 
     /// A finger down at `point` and up `shortestTouch` later.

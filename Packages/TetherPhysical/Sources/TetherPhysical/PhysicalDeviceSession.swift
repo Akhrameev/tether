@@ -41,6 +41,8 @@ public final class PhysicalDeviceSession: DeviceSession {
         /// Why the last gesture made with `sendLiveTouches` did not play, until the next live
         /// touch reports it.
         var livePlaybackFailure: (any Error)?
+        /// When the last recorded gesture's last finger lifted here.
+        var lastLift: ContinuousClock.Instant?
         var orientationSubscribers = 0
         var orientationPoll: Task<Void, Never>?
         var simulatedLocation: GeoLocation?
@@ -65,6 +67,8 @@ public final class PhysicalDeviceSession: DeviceSession {
     private let state = Mutex(State())
     /// Gestures play on the device one at a time, in the order they were made.
     private let gestures = GestureQueue()
+    /// When the driver last answered that a recorded gesture had played.
+    private let lastAnswer = Mutex<ContinuousClock.Instant?>(nil)
     private static let logger = Logger(subsystem: "dev.tether.physical", category: "Touch")
     private let mirror: Mutex<Mirror>
 
@@ -409,8 +413,20 @@ public final class PhysicalDeviceSession: DeviceSession {
             guard !state.touches.isEmpty, state.touches.values.allSatisfy({ $0.ended || $0.cancelled }) else { return nil }
             defer { state.touches.removeAll() }
             guard let touch = DriverInput.touch(for: state.touches) else { return nil }
+            // How long after the last gesture's lift this one began, as the person made them.
+            let began = state.touches.values.compactMap(\.times.first).min() ?? now
+            let gap = state.lastLift.map { DriverInput.seconds(of: began - $0) }
+            state.lastLift = now
             // Queued while the lock is held, so gestures queue in the order they ended.
-            return gestures.enqueue { try await Self.play(touch, with: driver) }
+            return gestures.enqueue { [weak self] in
+                // A gesture that waited behind another would otherwise start the moment that one
+                // answers, and two taps made a second apart would arrive as a double tap.
+                let sinceAnswer = self?.lastAnswer.withLock { $0 }.map { DriverInput.seconds(of: ContinuousClock.now - $0) }
+                let pause = DriverInput.pauseBeforePlaying(gap: gap, sinceAnswer: sinceAnswer)
+                if pause > 0 { try await Task.sleep(for: .seconds(pause)) }
+                defer { self?.lastAnswer.withLock { $0 = .now } }
+                try await Self.play(touch, with: driver)
+            }
         }
     }
 

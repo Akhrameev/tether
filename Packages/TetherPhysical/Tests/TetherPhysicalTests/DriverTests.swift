@@ -415,6 +415,29 @@ struct RecordedTouchTests {
     }
 }
 
+@Suite("Gesture spacing")
+struct GestureSpacingTests {
+    @Test func aGestureSentToAnIdleDeviceDoesNotWait() {
+        #expect(DriverInput.pauseBeforePlaying(gap: nil, sinceAnswer: nil) == 0)
+        #expect(DriverInput.pauseBeforePlaying(gap: 1, sinceAnswer: nil) == 0)
+        #expect(DriverInput.pauseBeforePlaying(gap: 1, sinceAnswer: 2) == 0)
+    }
+
+    @Test func aDoubleTapIsNotSlowed() {
+        #expect(DriverInput.pauseBeforePlaying(gap: 0.1, sinceAnswer: 0) == 0)
+        #expect(DriverInput.pauseBeforePlaying(gap: 0.2, sinceAnswer: 0) == 0)
+    }
+
+    @Test func tapsMadeApartStayApartWhenTheSecondWaited() {
+        // The earlier gesture answered just now, about 0.22 s after it lifted on the device.
+        let pause = DriverInput.pauseBeforePlaying(gap: 1, sinceAnswer: 0)
+        #expect(abs(pause - 0.18) < 0.001)
+        #expect(pause + DriverInput.answerDelay > 0.36)
+        // Part of the pause has passed already.
+        #expect(abs(DriverInput.pauseBeforePlaying(gap: 1, sinceAnswer: 0.1) - 0.08) < 0.001)
+    }
+}
+
 @Suite("Gesture order")
 struct GestureQueueTests {
     final class Log: Sendable {
