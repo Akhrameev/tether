@@ -260,11 +260,7 @@ export class InputController {
   // MARK: Pointer
 
   #viewPoint(event: MouseEvent): Point {
-    const bounds = this.#stage.getBoundingClientRect();
-    return {
-      x: event.clientX - bounds.left + this.#stage.scrollLeft,
-      y: event.clientY - bounds.top + this.#stage.scrollTop,
-    };
+    return stagePoint(this.#stage, event);
   }
 
   #normalised(view: Point, clamped: boolean): Point | undefined {
@@ -287,11 +283,8 @@ export class InputController {
     if (this.#held) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     if (this.#mirror.isModel3D && capabilities?.buttons && this.#mirror.deviceId) {
-      const bounds = this.#stage.getBoundingClientRect();
-      const hitButton = this.#mirror.model3DHitButton(
-        event.clientX - bounds.left + this.#stage.scrollLeft,
-        event.clientY - bounds.top + this.#stage.scrollTop,
-      );
+      const view = this.#viewPoint(event);
+      const hitButton = this.#mirror.model3DHitButton(view.x, view.y);
       if (hitButton) {
         this.#finishWheel('cancelled');
         this.#finishPinch('ended');
@@ -354,11 +347,7 @@ export class InputController {
         this.#resetHomeWheel();
       }
       if (this.#mirror.isModel3D && this.#mirror.capabilities?.buttons) {
-        const bounds = this.#stage.getBoundingClientRect();
-        const hit = this.#mirror.model3DHitButton(
-          event.clientX - bounds.left + this.#stage.scrollLeft,
-          event.clientY - bounds.top + this.#stage.scrollTop,
-        );
+        const hit = this.#mirror.model3DHitButton(view.x, view.y);
         this.#stage.dataset.overButton = hit ? 'true' : 'false';
       } else if (this.#stage.dataset.overButton === 'true') {
         this.#stage.dataset.overButton = 'false';
@@ -490,8 +479,10 @@ export class InputController {
     }
     // Read deltaMode first, since browsers can report different units to callers that skip it.
     const mode = event.deltaMode;
-    const dx = event.deltaX * (mode === 1 ? WHEEL_LINE_PX : mode === 2 ? this.#stage.clientWidth : 1);
-    const dy = event.deltaY * (mode === 1 ? WHEEL_LINE_PX : mode === 2 ? this.#stage.clientHeight : 1);
+    // Pixel deltas are the page's; the stage may be drawn larger or smaller than its layout.
+    const zoom = mode === 0 ? stageScale(this.#stage) : 1;
+    const dx = event.deltaX * (mode === 1 ? WHEEL_LINE_PX : mode === 2 ? this.#stage.clientWidth : 1) / zoom;
+    const dy = event.deltaY * (mode === 1 ? WHEEL_LINE_PX : mode === 2 ? this.#stage.clientHeight : 1) / zoom;
     if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return;
     this.syncDisplay();
     if (this.#homeWheel?.triggered) {
@@ -561,9 +552,9 @@ export class InputController {
     this.#finishWheel('cancelled');
     this.#resetHomeWheel();
     // Only the vertical part turns the crown, as on the Mac.
-    const scale = this.#mirror.orientation === 'landscapeLeft' || this.#mirror.orientation === 'landscapeRight'
+    const scale = (this.#mirror.orientation === 'landscapeLeft' || this.#mirror.orientation === 'landscapeRight'
       ? screen.width / points
-      : screen.height / points;
+      : screen.height / points) * stageScale(this.#stage);
     const crown = crownTurnForWheel(event.deltaY, event.deltaMode, scale, this.#stage.clientHeight);
     if (crown) turn(crown);
     return true;
@@ -772,6 +763,28 @@ export class InputController {
     const typed = this.#prepareText ? this.#prepareText(text) : text;
     if (typed !== null) this.#send({ type: 'text', deviceId, text: typed });
   }
+}
+
+/**
+ * How much larger than its layout the stage is drawn: 1 in the single view, the canvas's zoom
+ * there, where the stage is inside a scaled surface.
+ */
+export function stageScale(stage: HTMLElement): number {
+  const width = stage.offsetWidth;
+  if (!width) return 1;
+  const scale = stage.getBoundingClientRect().width / width;
+  return scale > 0 && Number.isFinite(scale) ? scale : 1;
+}
+
+/** Where a pointer is on the stage, in the stage's own (layout) pixels, scrolled or scaled. */
+export function stagePoint(stage: HTMLElement, event: Pick<MouseEvent, 'clientX' | 'clientY'>): Point {
+  const bounds = stage.getBoundingClientRect();
+  const scale = stage.offsetWidth ? bounds.width / stage.offsetWidth : 1;
+  const factor = scale > 0 && Number.isFinite(scale) ? scale : 1;
+  return {
+    x: (event.clientX - bounds.left) / factor + stage.scrollLeft,
+    y: (event.clientY - bounds.top) / factor + stage.scrollTop,
+  };
 }
 
 function sameTarget(a: TouchTarget, b: TouchTarget | null): boolean {

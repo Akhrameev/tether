@@ -108,6 +108,16 @@ export interface MirrorOptions {
   modelOverlay?: SVGSVGElement | null;
   frame?: MirrorFrameParts;
   preview?: { maxLongSide: number; maxFps: number };
+  /**
+   * The most frames a second to ask for (60 when left out): the canvas asks less of the devices
+   * it does not have selected. A preview's own rate takes its place.
+   */
+  maxFps?: number;
+  /**
+   * How much larger than its layout the stage is drawn: the canvas's zoom, which is a transform the
+   * stage's own size does not show. The stream is asked for at the size the screen is drawn.
+   */
+  displayScale?: number;
   codecPreference?: StreamCodecPreference;
   onChange: () => void;
 }
@@ -199,6 +209,10 @@ export class Mirror {
   #currentScale = 0;
   #fitScale = 0;
   #zoomAnimTimer: ReturnType<typeof setTimeout> | undefined = undefined;
+  #maxFps: number;
+  #displayScale: number;
+  /** The frame rate the running stream was asked for. */
+  #streamFps = 0;
 
   deviceId: string | null = null;
   info: StreamInfo | null = null;
@@ -243,8 +257,10 @@ export class Mirror {
 
   constructor({
     protocol, connection, stage, canvas, modelCanvas = null, modelOverlay = null, frame = {}, preview,
-    codecPreference = 'auto', onChange,
+    maxFps = 60, displayScale = 1, codecPreference = 'auto', onChange,
   }: MirrorOptions) {
+    this.#maxFps = preview?.maxFps ?? maxFps;
+    this.#displayScale = displayScale > 0 ? displayScale : 1;
     this.#protocol = protocol;
     this.#parts = frame;
     this.#foldPanels = frame.foldPanels;
@@ -573,6 +589,21 @@ export class Mirror {
     return this.status === 'live' || this.status === 'starting' ? this.info?.capabilities : undefined;
   }
 
+  /**
+   * Changes the frame rate and the drawn scale the stream is asked for. Neither restarts the
+   * stream at once: as after a resize, the mirror waits for the change to settle and then replaces
+   * the stream only if the picture would differ, keeping the old one on screen until the new one
+   * arrives. A preview keeps the limits it was made with.
+   */
+  setStreamLimits({ maxFps = this.#maxFps, displayScale = this.#displayScale }: { maxFps?: number; displayScale?: number }): void {
+    if (this.#preview) return;
+    const scale = displayScale > 0 && Number.isFinite(displayScale) ? displayScale : 1;
+    if (maxFps === this.#maxFps && scale === this.#displayScale) return;
+    this.#maxFps = maxFps;
+    this.#displayScale = scale;
+    this.#scheduleResize();
+  }
+
   setCodecPreference(preference: StreamCodecPreference): void {
     if (preference === this.#codecPreference) return;
     this.#codecPreference = preference;
@@ -596,12 +627,14 @@ export class Mirror {
     }
     const length = this.#lastScreenLength
       || Math.max(this.#stage.clientWidth, this.#stage.clientHeight);
-    const maxLongSide = this.#preview?.maxLongSide ?? wantedLongSide(length, globalThis.devicePixelRatio);
+    const maxLongSide = this.#preview?.maxLongSide
+      ?? wantedLongSide(length * this.#displayScale, globalThis.devicePixelRatio);
     const start = this.#pendingStart = new AbortController();
     this.#requestedLongSide = maxLongSide;
+    this.#streamFps = this.#maxFps;
     try {
       await this.#connection.startStream(
-        { deviceId, maxFps: this.#preview?.maxFps ?? 60, maxLongSide, codecs },
+        { deviceId, maxFps: this.#maxFps, maxLongSide, codecs },
         start.signal, (info) => this.#started(info),
       );
     } catch (error) {
@@ -737,17 +770,19 @@ export class Mirror {
   #checkSize(): void {
     const screen = this.#screenRect;
     if (this.status !== 'live' || !this.info || !screen || this.#pendingResize !== null) return;
-    let wanted = wantedLongSide(Math.max(screen.width, screen.height), globalThis.devicePixelRatio);
+    let wanted = wantedLongSide(Math.max(screen.width, screen.height) * this.#displayScale, globalThis.devicePixelRatio);
     if (this.posture) {
       const display = foldableDisplayKind(this.info.pointWidth, this.info.pointHeight);
       this.#foldableLongSides[display] = wanted;
       wanted = Math.max(wanted, this.#foldableLongSides[display === 'cover' ? 'inner' : 'cover'] ?? 0);
     }
-    const next = resizedLongSide({
+    const resized = resizedLongSide({
       wanted,
       requested: this.#requestedLongSide,
       encoded: Math.max(this.info.width, this.info.height),
     });
+    // A new frame rate keeps the size asked for before.
+    const next = resized ?? (this.#streamFps !== this.#maxFps ? this.#requestedLongSide : null);
     if (next === null || !this.deviceId) return;
     const preference = this.info.codec === 'mjpeg' ? 'mjpeg' : this.#codecPreference;
     void this.#replaceStream(next, streamCodecs(preference, this.#connection.protocolVersion));
@@ -759,8 +794,9 @@ export class Mirror {
     this.#pendingResize?.abort();
     const resize = this.#pendingResize = new AbortController();
     this.#requestedLongSide = maxLongSide;
+    this.#streamFps = this.#maxFps;
     try {
-      await this.#connection.startStream({ deviceId, maxFps: this.#preview?.maxFps ?? 60, maxLongSide, codecs },
+      await this.#connection.startStream({ deviceId, maxFps: this.#maxFps, maxLongSide, codecs },
         resize.signal, (info) => this.#resized(info));
     } catch (error) {
       if (!resize.signal.aborted && this.#switchingToMjpeg) {

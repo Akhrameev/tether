@@ -13,6 +13,8 @@ import { MagnifierCard } from './Magnifier.tsx';
 
 interface DesignToolsPopoverProps {
   disabled: boolean;
+  /** The trigger's tooltip, which says why when the tools are off. */
+  help?: string;
   state: DesignToolsState;
   onChange: (patch: Partial<DesignToolsState>) => void;
   onPickComparison: (file: File) => void;
@@ -44,6 +46,7 @@ const GRID_SWATCHES = [
 
 export function DesignToolsPopover({
   disabled,
+  help = 'Design Tools',
   state,
   onChange,
   onPickComparison,
@@ -63,7 +66,7 @@ export function DesignToolsPopover({
         disabled={disabled}
         aria-label="Design Tools"
         aria-pressed={isActive}
-        title="Design Tools"
+        title={help}
         className={`capsule-button ${isActive ? 'bg-accent text-on-accent hover:bg-accent-hover' : ''}`}
       >
         <Icon name="ruler" className="icon w-4 h-4" />

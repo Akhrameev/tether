@@ -5,14 +5,13 @@
 
 import { AlertTriangle, Loader2, Power, Smartphone } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { DragEvent, PointerEvent, Ref } from 'react';
+import type { PointerEvent, Ref } from 'react';
 import type { Connection } from '../lib/connection.ts';
 import type { TouchStore } from '../lib/liveStore.ts';
-import { classifyDrop, MAX_MEDIA_BYTES, MEDIA_ACCEPT, uploadMedia } from '../lib/mediaUpload.ts';
 import { DevicePlaceholder } from './DevicePlaceholder.tsx';
 import { MagnifierLayer } from './Magnifier.tsx';
 import { ConnectDevice } from './ConnectDevice.tsx';
-import { errorMessage } from '../types.ts';
+import { MediaInput, MediaNotice, useMediaImport } from './MediaImport.tsx';
 import type {
   AccessibilitySeverity,
   DesignToolsState,
@@ -173,7 +172,7 @@ function RulersOverlay({ screenRect, points }: { screenRect: Rect; points: Size 
 }
 
 /** The Show Touches rings. They follow every pointer move, so only this renders when one does. */
-function TouchRings({ store }: { store: TouchStore }) {
+export function TouchRings({ store }: { store: TouchStore }) {
   const touches = useSyncExternalStore(store.subscribe, store.getSnapshot);
   return touches.map((touch) => (
     <div
@@ -249,79 +248,7 @@ export function Stage({
   const [measureBox, setMeasureBox] = useState<MeasureBox | null>(null);
   const draggingMeasureRef = useRef(false);
 
-  const upload = useRef<AbortController | null>(null);
-  const [dropNotice, setDropNotice] = useState<{ text: string; error?: boolean; done?: boolean } | null>(null);
-
-  // A finished import is news for a moment; a problem stays until it is dismissed.
-  useEffect(() => {
-    if (!dropNotice?.done) return;
-    const timer = setTimeout(() => setDropNotice(null), 6000);
-    return () => clearTimeout(timer);
-  }, [dropNotice]);
-
-  useEffect(() => {
-    setDropNotice(null);
-    return () => {
-      upload.current?.abort();
-      upload.current = null;
-    };
-  }, [connection, mediaDeviceId]);
-
-  function dropMedia(event: DragEvent<HTMLDivElement>) {
-    if (!event.dataTransfer.types.includes('Files')) return;
-    event.preventDefault();
-    const files = Array.from(event.dataTransfer.files);
-    // Some browsers expose an app bundle only as a directory in the item list.
-    void importMedia(files, Array.from(event.dataTransfer.items).map((item) => item.webkitGetAsEntry?.()));
-  }
-
-  /** Sends dropped or chosen files to the device, or says why they cannot be. */
-  async function importMedia(files: File[], entries: (FileSystemEntry | null | undefined)[] = []) {
-    if (files.some((file) => classifyDrop(file.name).kind === 'app')
-        || entries.some((entry) => entry && classifyDrop(entry.name).kind === 'app')) {
-      setDropNotice({ text: 'App installation requires approval on the Mac or via tether install.', error: true });
-      return;
-    }
-    if (upload.current) return;
-    if (!connection || !mediaDeviceId || connection.protocolVersion < 5) {
-      setDropNotice({ text: 'Open a live iPhone or iPad simulator or Android emulator mirror to import media.', error: true });
-      return;
-    }
-    const media = files.flatMap((file) => {
-      const classification = classifyDrop(file.name);
-      return classification.kind === 'media' ? [{ file, fileExtension: classification.fileExtension }] : [];
-    });
-    if (!media.length || media.length !== files.length || entries.some((entry) => entry?.isDirectory)) {
-      setDropNotice({ text: 'Only image and video files can be imported, such as PNG, JPEG, MOV or MP4.', error: true });
-      return;
-    }
-    if (files.some((file) => file.size === 0 || file.size > MAX_MEDIA_BYTES)) {
-      setDropNotice({ text: 'Each file must be between 1 byte and 25 MiB.', error: true });
-      return;
-    }
-
-    const controller = new AbortController();
-    upload.current = controller;
-    let imported = 0;
-    try {
-      for (const { file, fileExtension } of media) {
-        const label = `Uploading ${file.name} (${imported + 1} of ${media.length})`;
-        setDropNotice({ text: `${label} · 0%` });
-        await uploadMedia(connection, mediaDeviceId, file, fileExtension, (percent) => {
-          setDropNotice({ text: `${label} · ${percent}%` });
-        }, controller.signal);
-        imported += 1;
-      }
-      setDropNotice({ text: `Imported ${imported} ${imported === 1 ? 'file' : 'files'}.`, done: true });
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        const prefix = imported ? `Imported ${imported} of ${media.length} files. ` : '';
-        setDropNotice({ text: prefix + errorMessage(error), error: true });
-      }
-    } finally {
-      if (upload.current === controller) upload.current = null;
-    }
-  }
+  const media = useMediaImport(connection, mediaDeviceId);
 
   // Clear measure rectangle when measure mode turns off or Esc is pressed.
   useEffect(() => {
@@ -411,39 +338,14 @@ export function Stage({
       role="application"
       aria-label="Device screen"
       aria-describedby="stage-hint"
-      onDragOver={(event) => {
-        if (event.dataTransfer.types.includes('Files')) {
-          event.preventDefault();
-          event.dataTransfer.dropEffect = 'copy';
-        }
-      }}
-      onDrop={dropMedia}
+      onDragOver={media.onDragOver}
+      onDrop={media.onDrop}
       data-live={String(mirrorStatus === 'live')}
       data-inspecting={String(mode !== null)}
     >
-      {/* Opened by More Actions ▸ Import Media… */}
-      <input
-        ref={mediaInputRef}
-        id="media-input"
-        type="file"
-        className="visually-hidden"
-        tabIndex={-1}
-        aria-hidden="true"
-        multiple
-        accept={MEDIA_ACCEPT}
-        onChange={(event) => {
-          const files = Array.from(event.target.files ?? []);
-          event.target.value = '';
-          if (files.length) void importMedia(files);
-        }}
-      />
-      {dropNotice && (
-        <div className="absolute bottom-3 left-1/2 z-30 flex max-w-[90%] -translate-x-1/2 items-center gap-2 rounded-lg border border-separator bg-elevated px-3 py-2 shadow-lg">
-          <p className={`break-words text-[12px] ${dropNotice.error ? 'text-error' : 'text-primary'}`}
-            role={dropNotice.error ? 'alert' : 'status'}>{dropNotice.text}</p>
-          <button type="button" className="push-button small" onClick={() => setDropNotice(null)}>Dismiss</button>
-        </div>
-      )}
+      {/* Opened by More Actions ▸ Import Media…; the canvas has its own while it shows. */}
+      {!hidden && <MediaInput inputRef={mediaInputRef} media={media} />}
+      <MediaNotice media={media} />
       <div ref={bodyRef} id="device-body" className="device-body" aria-hidden="true" hidden>
         <div ref={homeButtonRef} id="device-home-button" className="device-home-button" hidden />
       </div>
