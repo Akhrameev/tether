@@ -7,6 +7,10 @@
 //! in a short queue, where text typed in a row and turns of the wheel are merged into one call
 //! instead of piling up.
 //!
+//! The same connection lists the devices for the sidebar and starts, shuts down, renames and
+//! deletes them. Switching to another device is a call in the queue too, so calls made before
+//! the switch still go to the device they were made on.
+//!
 //! When Tether has nobody else to ask about a call, it asks this connection
 //! ([`tether_core::terminal`]). The question goes to the view, which shows it in its status row
 //! and takes the answer from the keyboard; the call waits for it.
@@ -41,6 +45,31 @@ pub struct Screen {
     pub landscape: bool,
 }
 
+/// What the sidebar's device menu does to a device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Manage {
+    /// Start it; `cold` starts an Android emulator without its saved state.
+    Boot {
+        cold: bool,
+    },
+    Shutdown,
+    Rename(String),
+    Delete,
+}
+
+impl Manage {
+    /// What the status row calls it, as the Mac's device menu does.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Boot { cold: false } => "Start",
+            Self::Boot { cold: true } => "Cold Boot",
+            Self::Shutdown => "Shut Down",
+            Self::Rename(_) => "Rename",
+            Self::Delete => "Delete",
+        }
+    }
+}
+
 /// One thing to do on the device.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
@@ -53,6 +82,16 @@ pub enum Call {
     /// A `press_key` key name.
     Key(&'static str),
     Act(Action),
+    /// Two fingers around a place: above 1 zooms in.
+    Pinch(Pos, f64, Screen),
+    /// The calls after this one go to this device.
+    Retarget(Option<String>),
+    /// The devices, for the sidebar.
+    ListDevices,
+    /// Whether the device is recording.
+    RecordingStatus,
+    /// A device menu action on the device with this id.
+    Manage(Manage, String),
 }
 
 impl Call {
@@ -66,6 +105,10 @@ impl Call {
             Self::Wheel(..) | Self::Crown(_) => "Scroll",
             Self::Type(_) => "Typing",
             Self::Key(_) => "Key",
+            Self::Pinch(..) => "Pinch",
+            Self::Retarget(_) | Self::RecordingStatus => "",
+            Self::ListDevices => "Devices",
+            Self::Manage(manage, _) => manage.label(),
             Self::Act(action) => match action {
                 Action::Back => "Back",
                 Action::Home => "Home",
@@ -77,7 +120,11 @@ impl Call {
                 Action::Lock => "Lock",
                 Action::VolumeUp => "Volume up",
                 Action::VolumeDown => "Volume down",
-                Action::Keyboard | Action::Keys => "",
+                Action::Record => "Record",
+                Action::StopRecord => "Stop recording",
+                Action::Siri => "Siri",
+                Action::Fingerprint => "Fingerprint",
+                Action::Keyboard | Action::Keys | Action::Devices => "",
             },
         }
     }
@@ -85,7 +132,9 @@ impl Call {
     /// Whether it needs the screen's size in points.
     fn needs_points(&self) -> Option<Screen> {
         match self {
-            Self::Gesture(_, screen) | Self::Wheel(_, _, screen) => Some(*screen),
+            Self::Gesture(_, screen) | Self::Wheel(_, _, screen) | Self::Pinch(_, _, screen) => {
+                Some(*screen)
+            }
             _ => None,
         }
     }
@@ -111,6 +160,9 @@ impl Call {
                 *turns += more;
                 true
             }
+            // One list or one question is as good as two in a row.
+            (Self::ListDevices, Self::ListDevices)
+            | (Self::RecordingStatus, Self::RecordingStatus) => true,
             _ => false,
         }
     }
@@ -151,6 +203,17 @@ pub enum Notice {
     /// Tether asks the person about a call: the answer goes back on the sender, `None` when
     /// nobody answers.
     Question(Question, Sender<Option<Reply>>),
+    /// The `list_devices` table.
+    Devices(String),
+    /// The device is recording or not, and what to say about it (where the movie went).
+    Recording(bool, Option<String>),
+    /// A device menu action ended: on which device, whether it worked, and what to say.
+    Managed {
+        manage: Manage,
+        device: String,
+        worked: bool,
+        text: Option<String>,
+    },
 }
 
 /// Where calls go.
@@ -264,6 +327,11 @@ impl<W: Write> Worker<W> {
         let mut connect = Some((connect, asker));
         let mut session: Option<Session> = None;
         while let Some(call) = self.next() {
+            if let Call::Retarget(device) = call {
+                self.device = device;
+                self.sizes = [None, None];
+                continue;
+            }
             if session.is_none()
                 && let Some((connect, asker)) = connect.take()
             {
@@ -284,6 +352,11 @@ impl<W: Write> Worker<W> {
             };
             let notice = self.call(session, &call);
             self.tell(notice);
+            // The list changes after any of these: the sidebar shows it at once.
+            if matches!(call, Call::Manage(..)) {
+                let notice = self.call(session, &Call::ListDevices);
+                self.tell(notice);
+            }
         }
     }
 
@@ -326,7 +399,9 @@ impl<W: Write> Worker<W> {
         let Some((tool, mut arguments)) = request(call, points.unwrap_or((0.0, 0.0))) else {
             return Notice::Done(None);
         };
+        // A device menu action names its device itself.
         if let Some(device) = &self.device
+            && !arguments.contains_key("device")
             && session
                 .tool(tool)
                 .is_some_and(|tool| has_property(tool, "device"))
@@ -433,6 +508,32 @@ fn request(call: &Call, points: (f64, f64)) -> Option<(&'static str, Map<String,
             let amount = (turns * CROWN_STEP).clamp(-1000.0, 1000.0);
             (amount != 0.0).then(|| ("rotate_crown", object(json!({"amount": amount}))))
         }
+        Call::Pinch(at, scale, _) => {
+            let mut arguments = object(point(*at, points));
+            arguments.insert("scale".into(), json!((scale * 100.0).round() / 100.0));
+            Some(("pinch", arguments))
+        }
+        Call::Retarget(_) => None,
+        Call::ListDevices => Some(("list_devices", Map::new())),
+        Call::RecordingStatus => Some(("recording_status", Map::new())),
+        Call::Manage(manage, device) => {
+            let mut arguments = object(json!({"device": device}));
+            let tool = match manage {
+                Manage::Boot { cold } => {
+                    if *cold {
+                        arguments.insert("cold_boot".into(), json!(true));
+                    }
+                    "boot_device"
+                }
+                Manage::Shutdown => "shutdown_device",
+                Manage::Rename(name) => {
+                    arguments.insert("name".into(), json!(name));
+                    "rename_simulator"
+                }
+                Manage::Delete => "delete_simulator",
+            };
+            Some((tool, arguments))
+        }
         Call::Type(text) => Some(("type_text", object(json!({"text": text})))),
         Call::Key(key) => Some(("press_key", object(json!({"key": key})))),
         Call::Act(action) => match action {
@@ -443,6 +544,13 @@ fn request(call: &Call, points: (f64, f64)) -> Option<(&'static str, Map<String,
             Action::VolumeUp => press("volume_up"),
             Action::VolumeDown => press("volume_down"),
             Action::Screenshot => Some(("save_screenshot", Map::new())),
+            Action::Record => Some(("start_recording", Map::new())),
+            Action::StopRecord => Some(("stop_recording", Map::new())),
+            Action::Siri => press("siri"),
+            Action::Fingerprint => Some((
+                "system_action",
+                object(json!({"action": "touch_fingerprint"})),
+            )),
             Action::Rotate => Some(("rotate", object(json!({"orientation": "left"})))),
             Action::RotateRight => Some(("rotate", object(json!({"orientation": "right"})))),
             Action::Fold | Action::Unfold => {
@@ -456,7 +564,7 @@ fn request(call: &Call, points: (f64, f64)) -> Option<(&'static str, Map<String,
                     object(json!({"setting": "posture", "value": value})),
                 ))
             }
-            Action::Keyboard | Action::Keys => None,
+            Action::Keyboard | Action::Keys | Action::Devices => None,
         },
     }
 }
@@ -472,8 +580,44 @@ fn first_line(result: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Every text of the result, one after another.
+fn all_text(result: &Value) -> String {
+    result
+        .get("content")
+        .and_then(Value::as_array)
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter_map(|block| block.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
 /// What the view shows for `call`'s result.
 fn outcome(call: &Call, result: Result<Value, Failure>) -> Notice {
+    let notice = said(call, result);
+    match (call, notice) {
+        // A device without recordings is simply not recording.
+        (Call::RecordingStatus, Notice::Failed(_) | Notice::Declined(_)) => Notice::Done(None),
+        (Call::Manage(manage, device), Notice::Failed(text)) => Notice::Managed {
+            manage: manage.clone(),
+            device: device.clone(),
+            worked: false,
+            text: Some(text),
+        },
+        (Call::Manage(manage, device), Notice::Declined(label)) => Notice::Managed {
+            manage: manage.clone(),
+            device: device.clone(),
+            worked: false,
+            text: Some(format!("{label} declined.")),
+        },
+        (_, notice) => notice,
+    }
+}
+
+fn said(call: &Call, result: Result<Value, Failure>) -> Notice {
     let label = call.label();
     let result = match result {
         Ok(result) => result,
@@ -489,6 +633,26 @@ fn outcome(call: &Call, result: Result<Value, Failure>) -> Notice {
             return Notice::Failed(format!("{label}: nobody was here to approve it."));
         }
         return Notice::Failed(format!("{label}: {text}"));
+    }
+    match call {
+        Call::ListDevices => return Notice::Devices(all_text(&result)),
+        Call::RecordingStatus => {
+            let active = first_line(&result)
+                .and_then(|line| serde_json::from_str::<Value>(&line).ok())
+                .and_then(|line| line.get("active").and_then(Value::as_bool));
+            return Notice::Recording(active == Some(true), None);
+        }
+        Call::Act(Action::Record) => return Notice::Recording(true, text),
+        Call::Act(Action::StopRecord) => return Notice::Recording(false, text),
+        Call::Manage(manage, device) => {
+            return Notice::Managed {
+                manage: manage.clone(),
+                device: device.clone(),
+                worked: true,
+                text,
+            };
+        }
+        _ => {}
     }
     // What a screenshot, a turn or a fold did is worth saying; a tap is seen on the screen.
     let says = matches!(
@@ -698,6 +862,109 @@ mod tests {
         assert!(matches!(
             outcome(&tap, Err(Failure::new(1, "Tether closed the connection."))),
             Notice::Failed(line) if line == "Tap: Tether closed the connection."
+        ));
+    }
+
+    #[test]
+    fn device_actions_recordings_and_pinches_become_their_tools() {
+        let points = (400.0, 800.0);
+        let id = "00000000-0000-0000-0000-00000000A001".to_owned();
+        let manage = |manage| request(&Call::Manage(manage, id.clone()), points).unwrap();
+        assert_eq!(
+            manage(Manage::Boot { cold: false }),
+            ("boot_device", object(json!({"device": id})))
+        );
+        assert_eq!(
+            manage(Manage::Boot { cold: true }),
+            (
+                "boot_device",
+                object(json!({"device": id, "cold_boot": true}))
+            )
+        );
+        assert_eq!(
+            manage(Manage::Shutdown),
+            ("shutdown_device", object(json!({"device": id})))
+        );
+        assert_eq!(
+            manage(Manage::Rename("Test Phone".into())),
+            (
+                "rename_simulator",
+                object(json!({"device": id, "name": "Test Phone"}))
+            )
+        );
+        assert_eq!(
+            manage(Manage::Delete),
+            ("delete_simulator", object(json!({"device": id})))
+        );
+        assert_eq!(
+            request(&Call::ListDevices, points),
+            Some(("list_devices", Map::new()))
+        );
+        assert_eq!(
+            request(&Call::RecordingStatus, points),
+            Some(("recording_status", Map::new()))
+        );
+        assert_eq!(request(&Call::Retarget(Some(id.clone())), points), None);
+        let act = |action| request(&Call::Act(action), points).unwrap();
+        assert_eq!(act(Action::Record), ("start_recording", Map::new()));
+        assert_eq!(act(Action::StopRecord), ("stop_recording", Map::new()));
+        assert_eq!(
+            act(Action::Siri),
+            ("press_button", object(json!({"button": "siri"})))
+        );
+        assert_eq!(
+            act(Action::Fingerprint),
+            (
+                "system_action",
+                object(json!({"action": "touch_fingerprint"}))
+            )
+        );
+        assert_eq!(
+            request(&Call::Pinch(pos(0.25, 0.5), 1.0 / 1.25, UPRIGHT), points),
+            Some((
+                "pinch",
+                object(json!({"x": 100.0, "y": 400.0, "scale": 0.8}))
+            ))
+        );
+    }
+
+    #[test]
+    fn device_and_recording_results_become_notices() {
+        let table = "id | name\n--- | ---\nA | Test iPhone";
+        assert!(matches!(
+            outcome(&Call::ListDevices, Ok(text(table, false))),
+            Notice::Devices(all) if all == table
+        ));
+        let status = Call::RecordingStatus;
+        assert!(matches!(
+            outcome(&status, Ok(text(r#"{"active":true}"#, false))),
+            Notice::Recording(true, None)
+        ));
+        // Tether without recordings for this device: simply not recording.
+        assert!(matches!(
+            outcome(&status, Ok(text("Recording is not available here.", true))),
+            Notice::Done(None)
+        ));
+        let saved = "Saved the recording of Test iPhone to /Users/someone/a.mov.";
+        assert!(matches!(
+            outcome(&Call::Act(Action::StopRecord), Ok(text(saved, false))),
+            Notice::Recording(false, Some(line)) if line == saved
+        ));
+        let delete = Call::Manage(Manage::Delete, "A".into());
+        let declined = format!("{DECLINED_PREFIX}delete_simulator.");
+        assert!(matches!(
+            outcome(&delete, Ok(text(&declined, true))),
+            Notice::Managed { manage: Manage::Delete, worked: false, text: Some(line), .. }
+                if line == "Delete declined."
+        ));
+        assert!(matches!(
+            outcome(&delete, Ok(text("Deleted Test iPad.", false))),
+            Notice::Managed { worked: true, device, .. } if device == "A"
+        ));
+        let boot = Call::Manage(Manage::Boot { cold: false }, "A".into());
+        assert!(matches!(
+            outcome(&boot, Ok(text("No runtime.", true))),
+            Notice::Managed { worked: false, text: Some(line), .. } if line.ends_with("No runtime.")
         ));
     }
 

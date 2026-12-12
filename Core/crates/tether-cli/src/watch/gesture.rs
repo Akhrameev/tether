@@ -5,7 +5,9 @@
 //! The rules follow the Mac app's mirror window: a click is a tap, a press held without moving
 //! is a long press, a press that moves is a swipe, or a drag when it was held first; the right
 //! button is a long press; a press on the body just below a screen without a Home button starts
-//! at the screen's bottom edge, so dragging up from there goes Home.
+//! at the screen's bottom edge, so dragging up from there goes Home. Turns of the wheel with
+//! Control held are a pinch, as a trackpad's pinch is on the Mac: turns in a row make one pinch,
+//! sent when they pause.
 
 use std::time::{Duration, Instant};
 
@@ -18,6 +20,10 @@ pub const LONG_PRESS: Duration = Duration::from_millis(650);
 const SLOP_PIXELS: f64 = 6.0;
 /// The most points a `swipe` or `drag` path takes.
 const MOST_POINTS: usize = 500;
+/// How long the wheel must rest before the turns so far are sent as one pinch.
+pub const PINCH_PAUSE: Duration = Duration::from_millis(300);
+/// How much one turn of the wheel zooms.
+const PINCH_STEP: f64 = 1.25;
 
 /// A place on the device's screen, as fractions of its width and height from the top left.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,8 +49,11 @@ pub enum Spot {
 /// reports pixels, else cells, counted from 0 at the top left of the window.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Map {
-    /// The screen's box: left, top, width, height.
+    /// The whole screen's box: left, top, width, height. Zoomed in, it is larger than the room
+    /// and partly off it.
     screen: (f64, f64, f64, f64),
+    /// The part of it that is shown: left, top, right, bottom.
+    shown: (f64, f64, f64, f64),
     /// How far below the screen the body reaches, and the Home button's centre and radius.
     below: f64,
     home_button: Option<(f64, f64, f64)>,
@@ -95,9 +104,41 @@ impl Map {
         let unit = if pixels { 1.0 } else { width.max(SLOP_PIXELS) };
         Self {
             screen,
+            shown: (left, top, left + screen.2, top + screen.3),
             below,
             home_button,
             unit,
+        }
+    }
+
+    /// The map for a screen whose whole box is `whole` in cells (left and top from 1, columns,
+    /// rows), of which only `shown` is drawn, without its body: zoomed in, or partly covered.
+    pub fn part(window: Window, whole: (i32, i32, i32, i32), shown: Cells, pixels: bool) -> Self {
+        let cell = super::frame::cell_size(window);
+        let (width, height) = match (pixels, cell) {
+            (true, Some((width, height))) => (f64::from(width), f64::from(height)),
+            _ => (1.0, 1.0),
+        };
+        let (left, top, columns, rows) = whole;
+        let screen = (
+            f64::from(left - 1) * width,
+            f64::from(top - 1) * height,
+            f64::from(columns) * width,
+            f64::from(rows) * height,
+        );
+        let shown_left = f64::from(shown.column - 1) * width;
+        let shown_top = f64::from(shown.row - 1) * height;
+        Self {
+            screen,
+            shown: (
+                shown_left,
+                shown_top,
+                shown_left + f64::from(shown.columns) * width,
+                shown_top + f64::from(shown.rows) * height,
+            ),
+            below: 0.0,
+            home_button: None,
+            unit: if pixels { 1.0 } else { width.max(SLOP_PIXELS) },
         }
     }
 
@@ -114,8 +155,9 @@ impl Map {
             x: ((x - left) / width).clamp(0.0, 1.0),
             y: ((y - top) / height).clamp(0.0, 1.0),
         };
-        let across = x >= left && x < left + width;
-        if across && y >= top && y < top + height {
+        let (shown_left, shown_top, shown_right, shown_bottom) = self.shown;
+        let across = x >= left && x < left + width && x >= shown_left && x < shown_right;
+        if across && y >= top && y < top + height && y >= shown_top && y < shown_bottom {
             Spot::Screen(pos)
         } else if across && !has_home_button && y >= top + height && y < top + height + self.below {
             Spot::Below(Pos { y: 1.0, ..pos })
@@ -239,6 +281,45 @@ impl Tracker {
     }
 }
 
+/// Turns of the wheel with Control held, gathered into one pinch.
+#[derive(Debug, Default)]
+pub struct Pincher {
+    /// Where the turns started, how many there were (up counts one, down minus one), and when
+    /// the last came.
+    turns: Option<(Pos, i32, Instant)>,
+}
+
+impl Pincher {
+    /// A turn at `pos`: up zooms in, down zooms out.
+    pub fn turn(&mut self, pos: Pos, up: bool, now: Instant) {
+        let step = if up { 1 } else { -1 };
+        self.turns = Some(match self.turns {
+            Some((at, turns, _)) => (at, turns + step, now),
+            None => (pos, step, now),
+        });
+    }
+
+    /// When the turns so far are due to be sent.
+    pub fn due_at(&self) -> Option<Instant> {
+        self.turns.map(|(_, _, last)| last + PINCH_PAUSE)
+    }
+
+    /// The pinch to send, once the wheel has rested: where, and the scale (above 1 zooms in).
+    /// Turns that cancel out send nothing.
+    pub fn take(&mut self, now: Instant) -> Option<(Pos, f64)> {
+        let (at, turns, last) = self.turns?;
+        if now.saturating_duration_since(last) < PINCH_PAUSE {
+            return None;
+        }
+        self.turns = None;
+        (turns != 0).then(|| (at, PINCH_STEP.powi(turns).clamp(0.1, 10.0)))
+    }
+
+    pub fn cancel(&mut self) {
+        self.turns = None;
+    }
+}
+
 fn milliseconds(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis())
         .unwrap_or(u64::MAX)
@@ -285,7 +366,7 @@ mod tests {
 
     fn laid_out(device: &Device, points: (f64, f64)) -> (Cells, Bezel) {
         let image = (points.0 as u32, points.1 as u32);
-        let area = Area { row: 2, rows: 47 };
+        let area = Area::across(window(), 2, 47);
         let layout = frame::layout(window(), area, image, Some(points), device, true).unwrap();
         (layout.screen, layout.bezel.unwrap())
     }
@@ -451,6 +532,63 @@ mod tests {
         assert_eq!(thinned[0], path[0]);
         assert_eq!(thinned[MOST_POINTS - 1], path[1999]);
         assert_eq!(thinned_one(), vec![pos(0.1, 0.1), pos(0.1, 0.1)]);
+    }
+
+    #[test]
+    fn a_zoomed_screen_maps_the_shown_part_to_its_place_on_the_screen() {
+        // A screen of 80 by 88 cells, starting above the room: rows 2 to 48 of the window show
+        // its rows 22 to 68. Cells are 10 by 20 pixels.
+        let shown = Cells {
+            column: 61,
+            row: 2,
+            columns: 80,
+            rows: 47,
+        };
+        let map = Map::part(window(), (61, -19, 80, 88), shown, true);
+        // The middle of the room is a little below the middle of the screen.
+        let Spot::Screen(middle) = map.locate(1000, 490, false) else {
+            panic!("on the screen");
+        };
+        assert!((middle.x - 0.5).abs() < 0.01, "{middle:?}");
+        let expected = (490.5 + 20.0 * 20.0) / (88.0 * 20.0);
+        assert!((middle.y - expected).abs() < 1e-9, "{middle:?}");
+        // The top row of the room is part way down the screen, not its top.
+        let Spot::Screen(top) = map.locate(1000, 20, false) else {
+            panic!("on the screen");
+        };
+        assert!(top.y > 0.2 && top.y < 0.25, "{top:?}");
+        // Off the shown part: the toolbar above, the room's edge beside it.
+        assert_eq!(map.locate(1000, 10, false), Spot::Outside);
+        assert_eq!(map.locate(599, 490, false), Spot::Outside);
+        // Nothing below the screen goes Home while zoomed.
+        assert_eq!(map.locate(1000, 985, false), Spot::Outside);
+    }
+
+    #[test]
+    fn turns_of_the_wheel_with_control_make_one_pinch_when_they_pause() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut pincher = Pincher::default();
+        assert_eq!(pincher.take(at(0)), None);
+        pincher.turn(pos(0.3, 0.4), true, at(0));
+        pincher.turn(pos(0.31, 0.4), true, at(50));
+        assert_eq!(pincher.due_at(), Some(at(350)));
+        assert_eq!(pincher.take(at(200)), None);
+        let (where_, scale) = pincher.take(at(350)).unwrap();
+        assert_eq!(where_, pos(0.3, 0.4));
+        assert!((scale - 1.5625).abs() < 1e-9);
+        assert_eq!(pincher.due_at(), None);
+        // Down zooms out; turns that cancel out send nothing.
+        pincher.turn(pos(0.5, 0.5), false, at(1000));
+        assert!(pincher.take(at(1400)).unwrap().1 < 1.0);
+        pincher.turn(pos(0.5, 0.5), false, at(2000));
+        pincher.turn(pos(0.5, 0.5), true, at(2010));
+        assert_eq!(pincher.take(at(3000)), None);
+        // However far it is turned, the scale stays within what pinch takes.
+        for _ in 0..40 {
+            pincher.turn(pos(0.5, 0.5), true, at(4000));
+        }
+        assert_eq!(pincher.take(at(5000)).unwrap().1, 10.0);
     }
 
     fn thinned_one() -> Vec<Pos> {

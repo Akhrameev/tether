@@ -3351,11 +3351,11 @@ A name is 1 to 64 letters, digits, spaces and - _ . , ( ) ' +; load and delete a
             ),
             Opt::flag(
                 "view-only",
-                "Only show the screen: no toolbar, and no clicks or keys reach the device.",
+                "Only show the screen: no toolbar, no device list, and no clicks or keys reach the device.",
             ),
         ],
         max_positionals: 0,
-        notes: "The screen is drawn inside its device, under a toolbar of the device's buttons, each with a key (? lists them). A click taps, a held click long-presses, a dragged click swipes (or drags, when held first), the right button long-presses and the wheel scrolls where the pointer is; dragging up from just below the screen goes Home. The Keyboard button (k) types into the device until Control-] gives the keys back. These are ordinary tool calls, approvals included; a question from Tether is asked in the last row. q, Esc or Control-C quits. It needs a person at a terminal with the Kitty graphics protocol, such as Ghostty, kitty or WezTerm.",
+        notes: "The screen is drawn inside its device, under a toolbar of the device's buttons, each with a key (? lists them). A click taps, a held click long-presses, a dragged click swipes (or drags, when held first), the right button long-presses and the wheel scrolls where the pointer is; Control-wheel pinches, and dragging up from just below the screen goes Home. The Keyboard button (k) types into the device until Control-] gives the keys back. Record (r) records the screen; z and Z zoom, 0 fits, and the arrows or an Option-drag move a zoomed screen. Devices (d) opens the device list: Return watches the selected device (offering to start a shut-down one), / filters, Space starts, shuts down, renames or deletes it, and Tab moves the keys between the list and the screen. Without --device it shows the one booted device, or opens on the list. These are ordinary tool calls, approvals included; a question from Tether is asked in the last row. q, Esc or Control-C quits. It needs a person at a terminal with the Kitty graphics protocol, such as Ghostty, kitty or WezTerm.",
         example: "tether watch --fps 15",
         build: watch,
     },

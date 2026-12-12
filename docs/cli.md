@@ -59,7 +59,19 @@ so and exits. It needs a person at the terminal: it is not for scripts or agents
 unless the terminal shows them smaller: when it reports its size in pixels, no frame is larger than
 the box it is drawn in. `--native` starts from every device pixel instead, so the picture is as
 sharp as that box allows. `--device` picks the device, as for `tether screenshot`, and after
-`tether connect` it shows a device on the other Mac.
+`tether connect` it shows a device on the other Mac. Without `--device` it shows the one booted
+device; when none or several are booted, it opens with the device list instead of failing, and
+shows nothing until you choose one.
+
+### The window
+
+The view is laid out in panels: the toolbar in the first row, then the device list (hidden until
+you ask for it), the screen in the space left, and the status row last. The screen is fitted again
+whenever a panel opens or closes, and its picture is placed again rather than sent again. In a
+terminal too narrow for both, the device list is drawn over the left of the screen, which is cut
+off beneath it. The mouse goes to the panel under the pointer; Tab and Shift-Tab move the keys
+between the device list and the screen, and the panel that has them is marked (its title
+underlined, its selection blue rather than grey).
 
 When the terminal reports its size in pixels, the screen is drawn inside its device, as the Mac
 app's mirror window draws it: the dark body with its rounded corners, the Dynamic Island, notch or
@@ -68,48 +80,105 @@ the screen's, drawn from the device's model and the screen's size in points that
 `watch_frame` line gives, and sent again only when the window, the device or its orientation
 changes, so it costs nothing per frame. A turned device's body is turned with it, without the
 cutout. Against an older Tether, which does not say what the device is, the body is a plain
-rounded one; a terminal that does not report pixels shows the screen alone.
+rounded one; a terminal that does not report pixels shows the screen alone. The body is left out
+while the screen is zoomed or partly covered.
+
+### The toolbar
 
 The first row is a toolbar with the device's name and the buttons of the Mac toolbar and its
-"…" menu, in the same order, each with a key: Back (`b`, Android), Home (`h`), Recents (`a`,
-Android), Screenshot (`s`, saved where `save_screenshot` saves and named in the last row), Rotate
-(`o`, and `O` for the other way; simulators and emulators), Fold or Unfold (`f`, foldables), App
-Switcher (`a`), Lock or Power (`l`), Volume Up and Down (`+` and `-`) and Keyboard (`k`). A
-watch has Home, Screenshot and Lock. Only the buttons the device has and the running Tether offers
-a tool for are shown. Hovering over a button lights it up and pressing it lights it more. A narrow
-terminal gets shorter labels, then fewer buttons, which still work by their keys; `?` lists every
-key in the last row.
+"…" menu, in the same order, each with a key: Devices (`d`, the device list), Back (`b`,
+Android), Home (`h`), Recents (`a`, Android), Screenshot (`s`, saved where `save_screenshot` saves
+and named in the last row), Record (`r`), Rotate (`o`, and `O` for the other way; simulators and
+emulators), Fold or Unfold (`f`, foldables), App Switcher (`a`), Lock or Power (`l`), Volume Up and
+Down (`+` and `-`), Siri (`i`, Assistant on Android), Fingerprint (`t`, Android emulators) and
+Keyboard (`k`). A watch has Home, Screenshot and Lock. Only the buttons the device has and the
+running Tether offers a tool for are shown, so against an older Tether the missing ones are simply
+not there. Hovering over a button lights it up and pressing it lights it more. A narrow terminal
+gets shorter labels, then fewer buttons, which still work by their keys; `?` lists every key in the
+last row.
+
+Record starts a screen recording (`start_recording`) and turns into a red "REC mm:ss" clock;
+pressing it again stops it (`stop_recording`) and the last row says where the movie was saved. A
+recording already running when the view opens, or on a device you switch to, shows its clock
+too.
+
+### The mouse and the keyboard
 
 With the mouse on the screen, a click taps, a click held for 0.65 seconds long-presses for as long
 as it was held, a dragged click swipes along the path it took at the speed it took it, and one
 held before it moves drags. The right button long-presses, and the wheel scrolls where the pointer
-is (on a watch it turns the Digital Crown). Dragging up from just below the screen of a device
-without a Home button goes Home, and a click on a drawn Home button presses it. Clicks on the body
-or beside the device do nothing. Where the terminal reports the mouse in pixels (it is asked at
-the start, so not with `--force`), the pointer lands where it is; elsewhere it stands for the
-middle of its character cell.
+is (on a watch it turns the Digital Crown). Turning the wheel with Control held pinches around the
+pointer: each turn is a quarter more or less, and once the wheel rests for a moment they are sent
+as one `pinch`. Dragging up from just below the screen of a device without a Home button goes
+Home, and a click on a drawn Home button presses it. Clicks on the body or beside the device do
+nothing. Where the terminal reports the mouse in pixels (it is asked at the start, so not with
+`--force`), the pointer lands where it is; elsewhere it stands for the middle of its character
+cell.
 
 Keys are the viewer's own until Keyboard is on: then what you type goes to the device as text,
 Return, Delete, Tab, Esc, the arrows, Home, End and the page keys as those keys, and a paste as
 text. Control-] gives the keys back, and Control-C quits either way. `q` and Esc quit otherwise.
 
-Each of these is an ordinary tool call (`tap`, `long_press`, `swipe`, `drag`, `press_button`,
-`type_text`, `press_key` and so on), made over a connection of its own so that a slow frame never
-holds up a tap. They are sent in order, one at a time; while one is running, text typed and turns
-of the wheel wait as one call instead of piling up. Approvals are asked as for any other caller:
-when Tether asks this terminal, the question takes the last row, what was typed before it appeared
-is thrown away, and `y` allows the call while `n`, Return or Esc declines it. A declined or failed
-call is named in the last row.
+### Zoom
 
-`--view-only` only shows the screen: no toolbar, no mouse reporting, and no keys but
-the ones that quit.
+`z` zooms in (1.5, 2, 3, 4, 6 and 8 times), `Z` zooms out and `0` fits the screen again. While
+zoomed, the arrows (with the screen's panel holding the keys) or a drag with Option (Alt) held move
+the part shown, and taps land where they point on the zoomed picture. Zooming shows a part of the
+image already in the terminal, so it costs nothing at once; the frames that follow are asked for
+with every device pixel and as many more pixels as the zoom needs, up to the device's own, which is
+one new picture and then only the poll while the screen is still.
+
+### The device list
+
+Devices (`d`) opens a list of Tether's devices at the left, in the Mac app's sections and order:
+Devices, Simulators, Android Emulators and Unavailable, booted ones first. Each row has a mark (●
+booted, ◐ starting or shutting down, ○ shut down, ⊘ unavailable), the name and the system; the
+device on screen is marked ▸ and bold, and an unavailable one's reason shows in the last row while
+it is selected. The arrows, `j` and `k`, the page keys, Home and End or the wheel move the
+selection; `/` filters the list by name, system or kind, Return keeps the filter and Esc clears
+it. The list is asked for when the view opens (it names the device on the status row), every 10
+seconds while it is open and after each action, and keeps its selection.
+
+Return or a click watches the selected device: the frames, the buttons, the device's frame and the
+activity entry all move to it, and the previous device's "Watching the screen" entry ends at once.
+Choosing a shut-down device asks to start it first. Space, `m` or the right button opens the
+selected device's actions in the last row:
+
+| Action | Key | Tool | Offered for |
+|---|---|---|---|
+| Start | `s` | `boot_device` | shut-down devices |
+| Cold Boot | `c` | `boot_device` with `cold_boot` | shut-down Android emulators |
+| Shut Down… | `h` | `shutdown_device` | booted simulators and emulators |
+| Rename… | `r` | `rename_simulator` | simulators and emulators |
+| Delete… | `d` | `delete_simulator` | simulators and emulators |
+
+Shut Down and Delete ask here first (`y` goes on, anything else does not), and Delete is then asked
+by Tether every time, as for any caller. Rename asks for the new name in the last row. Creating a
+simulator or an emulator, which means choosing a model and a system, is left to the app and
+`tether sim-create`. The list needs `list_devices`; against a Tether without it there is no Devices button.
+
+### Tool calls and approvals
+
+Each of these is an ordinary tool call (`tap`, `long_press`, `swipe`, `drag`, `pinch`,
+`press_button`, `type_text`, `press_key`, `list_devices`, `boot_device` and so on), made over a
+connection of its own so that a slow frame never holds up a tap. They are sent in order, one at a
+time; while one is running, text typed and turns of the wheel wait as one call instead of piling
+up. Approvals are asked as for any other caller: when Tether asks this terminal, the question takes
+the last row, what was typed before it appeared is thrown away, and `y` allows the call while `n`,
+Return or Esc declines it. A declined or failed call is named in the last row.
+
+`--view-only` only shows the screen: no toolbar, no device list, no mouse reporting, and no keys
+but the ones that quit.
+
+### Frames and the activity list
 
 Each frame is a `watch_frame` call that names the frame already on screen, so while the screen is
 still Tether answers in a few bytes instead of sending the picture again. Tether's activity list
 shows the whole view as one entry, "Watching the screen", from the first frame until a few seconds
 after the last, with how long it lasted; it does not mark the device as being used by an agent,
-and `tether headless` prints a line when it starts and one when it ends. Against a Tether older
-than `watch_frame`, each frame is a `screenshot` call, listed like any other.
+and `tether headless` prints a line when it starts and one when it ends. Switching devices closes
+the frames' connection, which ends that device's entry, and opens a new one for the next. Against a
+Tether older than `watch_frame`, each frame is a `screenshot` call, listed like any other.
 
 When the terminal says it can read files this command writes (it is asked at the start, so not
 with `--force`), frames reach it as files instead of through its input: a terminal on the same Mac

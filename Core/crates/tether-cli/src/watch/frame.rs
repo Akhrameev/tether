@@ -446,11 +446,25 @@ pub fn shape_for(device: &Device, width: f64, height: f64) -> Shape {
     }
 }
 
-/// The rows the device may fill: from `row` (counted from 1), `rows` of them, the whole width.
+/// The cells the device may fill: from `column` and `row` (counted from 1), `columns` by `rows`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Area {
+    pub column: u16,
+    pub columns: u16,
     pub row: u16,
     pub rows: u16,
+}
+
+impl Area {
+    /// `rows` rows from `row`, across the whole window.
+    pub fn across(window: Window, row: u16, rows: u16) -> Self {
+        Self {
+            column: 1,
+            columns: window.columns,
+            row,
+            rows,
+        }
+    }
 }
 
 /// The body image: its size in pixels, the cell its top left corner is in and its offset in that
@@ -473,6 +487,18 @@ pub struct Bezel {
     pub cutout: Option<(CutoutKind, Rect)>,
     /// The Home button's centre and radius in the image.
     pub home_button: Option<(f64, f64, f64)>,
+}
+
+/// Whether `a` and `b` are the same picture, wherever each is placed.
+pub fn same_picture(a: &Bezel, b: &Bezel) -> bool {
+    let placed = |bezel: &Bezel| Bezel {
+        column: 0,
+        row: 0,
+        x: 0,
+        y: 0,
+        ..bezel.clone()
+    };
+    placed(a) == placed(b)
 }
 
 /// A rectangle in pixels.
@@ -513,11 +539,11 @@ pub fn layout(
     device: &Device,
     framed: bool,
 ) -> Option<Layout> {
-    if image.0 == 0 || image.1 == 0 || area.rows == 0 || window.columns == 0 {
+    if image.0 == 0 || image.1 == 0 || area.rows == 0 || area.columns == 0 || window.columns == 0 {
         return None;
     }
     let bare = || {
-        let screen = super::kitty::fit_in(window, area.row, area.rows, image)?;
+        let screen = super::kitty::fit_in(window, area, image)?;
         Some(Layout {
             screen,
             bezel: None,
@@ -530,14 +556,14 @@ pub fn layout(
     let shape = shape_for(device, width, height);
     let insets = shape.insets;
     let (cell_width, cell_height) = (f64::from(cell_width), f64::from(cell_height));
-    let room_width = f64::from(window.columns) * cell_width;
+    let room_width = f64::from(area.columns) * cell_width;
     let room_height = f64::from(area.rows) * cell_height;
     let body_width = width + insets.left + insets.right;
     let body_height = height + insets.top + insets.bottom;
     let mut scale = (room_width / body_width).min(room_height / body_height);
     // Whole cells are smaller than the ideal box; a cell less each way until the body fits.
     for _ in 0..4 {
-        let columns = ((width * scale / cell_width).floor() as u16).clamp(1, window.columns);
+        let columns = ((width * scale / cell_width).floor() as u16).clamp(1, area.columns);
         let rows = ((height * scale / cell_height).floor() as u16).clamp(1, area.rows);
         let screen_width = f64::from(columns) * cell_width;
         let screen_height = f64::from(rows) * cell_height;
@@ -603,7 +629,7 @@ pub fn layout(
         });
         return Some(Layout {
             screen: Cells {
-                column: column as u16 + 1,
+                column: column as u16 + area.column,
                 row: area.row + row as u16,
                 columns,
                 rows,
@@ -611,7 +637,7 @@ pub fn layout(
             bezel: Some(Bezel {
                 width: total_width as u32,
                 height: total_height as u32,
-                column: (body_x / cell_width).floor() as u16 + 1,
+                column: (body_x / cell_width).floor() as u16 + area.column,
                 row: (top_y / cell_height).floor() as u16 + 1,
                 x: (body_x % cell_width) as u32,
                 y: (top_y % cell_height) as u32,
@@ -873,7 +899,7 @@ mod tests {
     fn a_phone_sits_in_its_body_with_the_screen_on_whole_cells() {
         // Cells of 10 by 20 pixels; a toolbar row above and the status row below.
         let window = window(50, 200, 2000, 1000);
-        let area = Area { row: 2, rows: 48 };
+        let area = Area::across(window, 2, 48);
         let layout = layout(
             window,
             area,
@@ -900,7 +926,7 @@ mod tests {
     #[test]
     fn a_tablet_and_a_turned_phone_line_up_too() {
         let window = window(40, 120, 1200, 800);
-        let area = Area { row: 2, rows: 38 };
+        let area = Area::across(window, 2, 38);
         let tablet = layout(
             window,
             area,
@@ -926,7 +952,7 @@ mod tests {
         assert_eq!(bezel.cutout, None);
         // Odd cell sizes: 9 by 19 pixels.
         let odd = window_odd();
-        let area = Area { row: 1, rows: 30 };
+        let area = Area::across(odd, 1, 30);
         let layout = layout(odd, area, (402, 874), Some((402.0, 874.0)), &phone(), true).unwrap();
         assert_aligned(odd, area, &layout);
     }
@@ -938,12 +964,12 @@ mod tests {
     #[test]
     fn without_pixel_sizes_or_a_frame_only_the_screen_is_placed() {
         let unknown = window(50, 200, 0, 0);
-        let area = Area { row: 1, rows: 49 };
+        let area = Area::across(unknown, 1, 49);
         let bare = layout(unknown, area, (402, 874), None, &phone(), true).unwrap();
         assert_eq!(bare.bezel, None);
         assert_eq!(
             Some(bare.screen),
-            super::super::kitty::fit_in(unknown, 1, 49, (402, 874))
+            super::super::kitty::fit_in(unknown, area, (402, 874))
         );
         let off = layout(
             window(50, 200, 2000, 1000),
@@ -958,7 +984,7 @@ mod tests {
         assert!(
             layout(
                 unknown,
-                Area { row: 1, rows: 0 },
+                Area::across(unknown, 1, 0),
                 (402, 874),
                 None,
                 &phone(),
@@ -971,7 +997,7 @@ mod tests {
     #[test]
     fn the_body_is_opaque_around_the_screen_and_clear_inside_it() {
         let window = window(50, 200, 2000, 1000);
-        let area = Area { row: 1, rows: 49 };
+        let area = Area::across(window, 1, 49);
         let layout = layout(
             window,
             area,
@@ -1020,5 +1046,34 @@ mod tests {
             .read_to_end(&mut inflated)
             .unwrap();
         assert_eq!(inflated, pixels);
+    }
+
+    #[test]
+    fn a_body_moved_aside_is_the_same_picture_and_a_smaller_one_is_not() {
+        let window = window(50, 200, 2000, 1000);
+        let at = |column: u16, columns: u16| {
+            let area = Area {
+                column,
+                columns,
+                row: 2,
+                rows: 48,
+            };
+            layout(
+                window,
+                area,
+                (201, 437),
+                Some((402.0, 874.0)),
+                &phone(),
+                true,
+            )
+            .unwrap()
+            .bezel
+            .unwrap()
+        };
+        let whole = at(1, 200);
+        let beside = at(35, 166);
+        assert_ne!(whole.column, beside.column);
+        assert!(same_picture(&whole, &beside));
+        assert!(!same_picture(&whole, &at(1, 30)));
     }
 }

@@ -7,6 +7,8 @@
 
 use base64::Engine;
 
+use super::frame::Area;
+
 /// The most base64 bytes one escape sequence carries.
 pub const CHUNK: usize = 4096;
 
@@ -148,15 +150,27 @@ pub struct Cells {
 
 /// The largest box of cells above the status line (the last row) that keeps the image's aspect
 /// ratio, centred. `None` when there is no room for it.
+#[cfg(test)]
 pub fn fit(window: Window, image: (u32, u32)) -> Option<Cells> {
-    fit_in(window, 1, window.rows.checked_sub(1)?, image)
+    fit_in(
+        window,
+        Area::across(window, 1, window.rows.checked_sub(1)?),
+        image,
+    )
 }
 
-/// The largest box of cells in the `rows` rows from `top` (counted from 1), across the whole
-/// width, that keeps the image's aspect ratio, centred. `None` when there is no room for it.
-pub fn fit_in(window: Window, top: u16, rows: u16, image: (u32, u32)) -> Option<Cells> {
-    let room = rows;
-    if room == 0 || window.rows == 0 || window.columns == 0 || image.0 == 0 || image.1 == 0 {
+/// The largest box of cells in `area` that keeps the image's aspect ratio, centred. `None` when
+/// there is no room for it.
+pub fn fit_in(window: Window, area: Area, image: (u32, u32)) -> Option<Cells> {
+    let room = area.rows;
+    let across = area.columns;
+    if room == 0
+        || across == 0
+        || window.rows == 0
+        || window.columns == 0
+        || image.0 == 0
+        || image.1 == 0
+    {
         return None;
     }
     // Without pixel sizes, take a cell to be twice as tall as it is wide.
@@ -168,41 +182,19 @@ pub fn fit_in(window: Window, top: u16, rows: u16, image: (u32, u32)) -> Option<
             f64::from(window.height) / f64::from(window.rows),
         )
     };
-    let scale = (f64::from(window.columns) * cell_width / f64::from(image.0))
+    let scale = (f64::from(across) * cell_width / f64::from(image.0))
         .min(f64::from(room) * cell_height / f64::from(image.1));
     let cells = |pixels: u32, cell: f64, most: u16| {
         ((f64::from(pixels) * scale / cell).round() as u16).clamp(1, most)
     };
-    let columns = cells(image.0, cell_width, window.columns);
+    let columns = cells(image.0, cell_width, across);
     let rows = cells(image.1, cell_height, room);
     Some(Cells {
-        column: 1 + (window.columns - columns) / 2,
-        row: top + (room - rows) / 2,
+        column: area.column + (across - columns) / 2,
+        row: area.row + (room - rows) / 2,
         columns,
         rows,
     })
-}
-
-/// The longest side, in pixels, an image needs to fill the box it is drawn in: the box [`fit`]
-/// gives `image` (only its shape counts), or the whole room above the status line when the image
-/// is not known yet. `None` when the terminal does not say how big it is in pixels, or there is
-/// no room.
-pub fn longest_edge(window: Window, image: Option<(u32, u32)>) -> Option<u32> {
-    if window.width == 0 || window.height == 0 || window.rows < 2 || window.columns == 0 {
-        return None;
-    }
-    let cell_width = f64::from(window.width) / f64::from(window.columns);
-    let cell_height = f64::from(window.height) / f64::from(window.rows);
-    let (columns, rows) = match image {
-        Some(image) => {
-            let cells = fit(window, image)?;
-            (cells.columns, cells.rows)
-        }
-        None => (window.columns, window.rows - 1),
-    };
-    let width = f64::from(columns) * cell_width;
-    let height = f64::from(rows) * cell_height;
-    Some(width.max(height).ceil() as u32)
 }
 
 /// The longest side, in pixels, of an image that fills `cells`; `None` when the terminal does not
@@ -225,11 +217,62 @@ pub enum Payload<'a> {
     File(&'a [u8], Medium),
 }
 
-/// Draws a PNG over `cells`, replacing what was last drawn with the same ids: the cursor is
-/// moved there, then the image is transmitted and displayed (`a=T`) without replies (`q=2`) and
-/// without moving the cursor (`C=1`). The update is marked as one (mode 2026), so a terminal
-/// that knows the mode never shows it half done.
-pub fn frame(payload: Payload, image: u32, placement: u32, cells: Cells) -> Vec<u8> {
+/// The part of an image shown, in its pixels: left, top, width, height.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Source {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Where an image is shown: over `cells`, and only its `source` part when not all of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placing {
+    pub cells: Cells,
+    pub source: Option<Source>,
+}
+
+impl Placing {
+    pub fn whole(cells: Cells) -> Self {
+        Self {
+            cells,
+            source: None,
+        }
+    }
+
+    /// The keys that say where, and which part of the image.
+    fn keys(&self) -> String {
+        let mut keys = format!("c={},r={},", self.cells.columns, self.cells.rows);
+        if let Some(source) = self.source {
+            keys.push_str(&format!(
+                "x={},y={},w={},h={},",
+                source.x, source.y, source.width, source.height
+            ));
+        }
+        keys
+    }
+}
+
+/// Shows the image already sent as `image` again with `placing`, replacing the placement with
+/// the same ids, without sending its pixels again (`a=p`).
+pub fn place(image: u32, placement: u32, placing: Placing) -> Vec<u8> {
+    let cells = placing.cells;
+    format!(
+        "\x1b[?2026h\x1b[{};{}H\x1b_Ga=p,i={image},p={placement},q=2,C=1,{}\x1b\\\x1b[?2026l",
+        cells.row,
+        cells.column,
+        placing.keys().trim_end_matches(',')
+    )
+    .into_bytes()
+}
+
+/// Draws a PNG over `placing`'s cells, replacing what was last drawn with the same ids: the
+/// cursor is moved there, then the image is transmitted and displayed (`a=T`) without replies
+/// (`q=2`) and without moving the cursor (`C=1`). The update is marked as one (mode 2026), so a
+/// terminal that knows the mode never shows it half done.
+pub fn frame(payload: Payload, image: u32, placement: u32, placing: Placing) -> Vec<u8> {
+    let cells = placing.cells;
     let (data, medium) = match payload {
         Payload::Direct(png) => (png, ""),
         Payload::File(path, Medium::Temporary) => (path, "t=t,"),
@@ -251,8 +294,8 @@ pub fn frame(payload: Payload, image: u32, placement: u32, cells: Cells) -> Vec<
         if index == 0 {
             out.extend_from_slice(
                 format!(
-                    "a=T,f=100,{medium}i={image},p={placement},q=2,C=1,c={},r={},",
-                    cells.columns, cells.rows
+                    "a=T,f=100,{medium}i={image},p={placement},q=2,C=1,{}",
+                    placing.keys()
                 )
                 .as_bytes(),
             );
@@ -317,6 +360,15 @@ pub fn rgba(
     out
 }
 
+/// Shows an image sent before by `rgba` again with its top left corner at `spot`.
+pub fn place_at(image: u32, placement: u32, spot: Spot, z: i32) -> Vec<u8> {
+    format!(
+        "\x1b[?2026h\x1b[{};{}H\x1b_Ga=p,i={image},p={placement},q=2,C=1,X={},Y={},z={z}\x1b\\\x1b[?2026l",
+        spot.row, spot.column, spot.x, spot.y
+    )
+    .into_bytes()
+}
+
 /// Takes the image off the screen and keeps its data.
 pub fn remove_placement(image: u32) -> Vec<u8> {
     format!("\x1b_Ga=d,d=i,i={image},q=2\x1b\\").into_bytes()
@@ -363,7 +415,7 @@ pub mod tests {
 
     #[test]
     fn a_small_frame_is_one_chunk_at_its_cell() {
-        let out = frame(Payload::Direct(b"hello"), 7, 1, CELLS);
+        let out = frame(Payload::Direct(b"hello"), 7, 1, Placing::whole(CELLS));
         assert_eq!(
             out,
             b"\x1b[?2026h\x1b[2;3H\x1b_Ga=T,f=100,i=7,p=1,q=2,C=1,c=20,r=10,m=0;aGVsbG8=\x1b\\\x1b[?2026l"
@@ -373,13 +425,23 @@ pub mod tests {
     #[test]
     fn payloads_are_cut_at_the_chunk_size() {
         // 3072 bytes are exactly 4096 base64 characters.
-        let exact = sequences(&frame(Payload::Direct(&vec![1; 3072]), 7, 1, CELLS));
+        let exact = sequences(&frame(
+            Payload::Direct(&vec![1; 3072]),
+            7,
+            1,
+            Placing::whole(CELLS),
+        ));
         assert_eq!(exact.len(), 1);
         assert_eq!(exact[0].1.len(), CHUNK);
         assert!(exact[0].0.ends_with(",m=0"));
 
         // Base64 comes in fours, so the first length past 4096 is 4100.
-        let over = sequences(&frame(Payload::Direct(&vec![1; 3073]), 7, 1, CELLS));
+        let over = sequences(&frame(
+            Payload::Direct(&vec![1; 3073]),
+            7,
+            1,
+            Placing::whole(CELLS),
+        ));
         assert_eq!(
             over.iter().map(|(_, p)| p.len()).collect::<Vec<_>>(),
             [CHUNK, 4]
@@ -387,7 +449,12 @@ pub mod tests {
         assert_eq!(over[0].0, "a=T,f=100,i=7,p=1,q=2,C=1,c=20,r=10,m=1");
         assert_eq!(over[1].0, "m=0");
 
-        let three = sequences(&frame(Payload::Direct(&vec![1; 3072 * 2 + 1]), 7, 1, CELLS));
+        let three = sequences(&frame(
+            Payload::Direct(&vec![1; 3072 * 2 + 1]),
+            7,
+            1,
+            Placing::whole(CELLS),
+        ));
         assert_eq!(
             three.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>()[1..],
             ["m=1", "m=0"]
@@ -400,7 +467,7 @@ pub mod tests {
             vec![1; 3072 * 2 + 1]
         );
 
-        let empty = sequences(&frame(Payload::Direct(b""), 7, 1, CELLS));
+        let empty = sequences(&frame(Payload::Direct(b""), 7, 1, Placing::whole(CELLS)));
         assert_eq!(empty.len(), 1);
         assert_eq!(empty[0].1, "");
         assert!(empty[0].0.ends_with(",m=0"));
@@ -409,7 +476,12 @@ pub mod tests {
     #[test]
     fn a_frame_in_a_file_carries_its_path() {
         let path = b"/Users/someone/tmp/tty-graphics-protocol-1.png";
-        let temporary = frame(Payload::File(path, Medium::Temporary), 7, 1, CELLS);
+        let temporary = frame(
+            Payload::File(path, Medium::Temporary),
+            7,
+            1,
+            Placing::whole(CELLS),
+        );
         let sent = sequences(&temporary);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].0, "a=T,f=100,t=t,i=7,p=1,q=2,C=1,c=20,r=10,m=0");
@@ -419,7 +491,12 @@ pub mod tests {
                 .unwrap(),
             path
         );
-        let file = sequences(&frame(Payload::File(path, Medium::File), 7, 1, CELLS));
+        let file = sequences(&frame(
+            Payload::File(path, Medium::File),
+            7,
+            1,
+            Placing::whole(CELLS),
+        ));
         assert_eq!(file[0].0, "a=T,f=100,t=f,i=7,p=1,q=2,C=1,c=20,r=10,m=0");
     }
 
@@ -536,20 +613,14 @@ pub mod tests {
     fn the_longest_edge_is_the_box_the_image_is_drawn_in() {
         // Cells of 10 by 20 pixels: a phone fills 49 rows, 980 pixels, of a wide terminal.
         let wide = window(50, 200, 2000, 1000);
-        assert_eq!(longest_edge(wide, Some((402, 874))), Some(980));
+        let edge = |window, image| cells_edge(window, fit(window, image).unwrap());
+        assert_eq!(edge(wide, (402, 874)), Some(980));
         // Only the shape counts: the same phone at native resolution needs the same box.
-        assert_eq!(longest_edge(wide, Some((1206, 2622))), Some(980));
+        assert_eq!(edge(wide, (1206, 2622)), Some(980));
         // Turned, it fills the width of a narrow one.
-        assert_eq!(
-            longest_edge(window(60, 60, 600, 1200), Some((874, 402))),
-            Some(600)
-        );
-        // Before the first frame, the whole room above the status line.
-        assert_eq!(longest_edge(wide, None), Some(2000));
-        assert_eq!(longest_edge(window(50, 20, 200, 1000), None), Some(980));
-        // A terminal that gives no pixel size, or no room, asks for no limit.
-        assert_eq!(longest_edge(window(50, 200, 0, 0), Some((402, 874))), None);
-        assert_eq!(longest_edge(window(1, 80, 800, 20), Some((402, 874))), None);
+        assert_eq!(edge(window(60, 60, 600, 1200), (874, 402)), Some(600));
+        // A terminal that gives no pixel size asks for no limit.
+        assert_eq!(edge(window(50, 200, 0, 0), (402, 874)), None);
     }
 
     #[test]

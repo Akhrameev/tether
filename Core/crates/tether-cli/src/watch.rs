@@ -1,7 +1,9 @@
 //! `tether watch`: a device's live screen in a terminal that shows images with the Kitty
-//! graphics protocol, drawn inside the device, with a toolbar above it. The mouse taps, swipes
-//! and scrolls on the screen and the keyboard can type into it ([`interact`]); those calls go
-//! over a connection of their own ([`control`]). With `--view-only` nothing is sent.
+//! graphics protocol, drawn inside the device, with a toolbar above it and a sidebar of devices
+//! beside it ([`panel`], [`sidebar`]). The mouse taps, swipes and scrolls on the screen and the
+//! keyboard can type into it ([`interact`]); those calls go over a connection of their own
+//! ([`control`]). The screen zooms in place ([`zoom`]). With `--view-only` nothing is sent and
+//! only the screen is shown.
 //!
 //! It asks the `watch_frame` tool for one frame after another over one connection, so it works
 //! the same against the app, the standalone daemon and a remote address. Each call names the frame
@@ -16,9 +18,12 @@ mod gesture;
 mod input;
 mod interact;
 mod kitty;
+mod panel;
+mod sidebar;
 mod spool;
 mod toolbar;
 mod tty;
+mod zoom;
 
 use std::io::{self, IsTerminal, Write};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -31,8 +36,10 @@ use crate::render;
 use crate::session::{Failure, Options, Session, exit, has_property};
 use frame::{Area, Bezel, Device, Layout};
 use interact::{Flow, Interaction, Picture, Tail};
-use kitty::{Answer, Cells, Medium, Payload, Spot, Window};
+use kitty::{Answer, Cells, Medium, Payload, Placing, Spot, Window};
+use panel::{Panes, Sides};
 use spool::Spool;
+use zoom::{View, Zoom};
 
 pub const DEFAULT_FPS: u32 = 10;
 pub const MAXIMUM_FPS: u32 = 30;
@@ -130,51 +137,79 @@ impl From<Frame> for Got {
     }
 }
 
+/// How big a frame to ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Ask {
+    /// No more pixels than this on the longest side, if given.
+    edge: Option<u32>,
+    /// Every device pixel rather than one per point: zoomed in, to have them to show.
+    native: bool,
+}
+
 /// Where the frames come from, one at a time.
 trait Frames {
-    /// Starts fetching a frame no larger than `longest_edge` pixels on its longest side, if
-    /// given. Only called when none is being fetched.
-    fn request(&mut self, longest_edge: Option<u32>);
+    /// Starts fetching a frame as `ask` says. Only called when none is being fetched.
+    fn request(&mut self, ask: Ask);
     /// The frame, if it has arrived.
     fn take(&mut self) -> Option<Result<Got, End>>;
+    /// The frames asked for from now on are of `device`'s screen, over a new connection, so
+    /// that the run of the one before ends at once.
+    fn retarget(&mut self, device: Option<String>);
 }
 
-/// The rows the device is drawn in: all but the status line, and the toolbar when there is one.
-fn area(window: Window, toolbar: bool) -> Area {
-    let top = u16::from(toolbar);
-    Area {
-        row: 1 + top,
-        rows: window.rows.saturating_sub(1 + top),
-    }
-}
-
-/// The size limit asked for, worked out again only when the window or the way the image faces
-/// changes, so that rounding never makes it, and with it the frame, change from one to the next.
+/// The size limit asked for, worked out again only when the room, the way the image faces or
+/// the zoom changes, so that rounding never makes it, and with it the frame, change from one to
+/// the next. Zoomed in, it is as many more pixels as the zoom shows, every device pixel at most.
 #[derive(Default)]
 struct Limit {
-    toolbar: bool,
-    key: Option<(Window, Option<bool>)>,
-    value: Option<u32>,
+    key: Option<(Window, Area, Option<bool>, u64)>,
+    value: Ask,
 }
 
 impl Limit {
-    fn get(&mut self, window: Window, image: Option<(u32, u32)>, meta: &Meta) -> Option<u32> {
-        let key = (window, image.map(|(width, height)| width > height));
+    fn get(
+        &mut self,
+        window: Window,
+        room: Area,
+        image: Option<(u32, u32)>,
+        meta: &Meta,
+        zoom: &Zoom,
+    ) -> Ask {
+        let key = (
+            window,
+            room,
+            image.map(|(width, height)| width > height),
+            zoom.level().to_bits(),
+        );
         if self.key != Some(key) {
             self.key = Some(key);
-            self.value = match image {
+            let edge = match image {
                 // The box the screen is drawn in, inside its body.
-                Some(image) => {
-                    let area = area(window, self.toolbar);
-                    frame::layout(window, area, image, meta.points, &meta.device, true)
-                        .and_then(|layout| kitty::cells_edge(window, layout.screen))
-                }
-                None => kitty::longest_edge(window, None),
+                Some(image) => frame::layout(window, room, image, meta.points, &meta.device, true)
+                    .and_then(|layout| kitty::cells_edge(window, layout.screen)),
+                None => kitty::cells_edge(
+                    window,
+                    Cells {
+                        column: room.column,
+                        row: room.row,
+                        columns: room.columns,
+                        rows: room.rows,
+                    },
+                ),
+            };
+            self.value = Ask {
+                edge: edge.map(|edge| {
+                    ((f64::from(edge) * zoom.level()).ceil() as u32).min(MAX_LONG_EDGE)
+                }),
+                native: zoom.is_zoomed(),
             };
         }
         self.value
     }
 }
+
+/// The most pixels `watch_frame` takes as `max_long_edge`.
+const MAX_LONG_EDGE: u32 = 16_384;
 
 /// How images reach the terminal.
 enum Transmission {
@@ -187,17 +222,17 @@ enum Transmission {
 impl Transmission {
     /// What draws `png` over `cells`. A file that cannot be written ends the use of files: this
     /// frame and the rest go through the terminal's input.
-    fn frame(&mut self, png: &[u8], cells: Cells) -> Vec<u8> {
+    fn frame(&mut self, png: &[u8], placing: Placing) -> Vec<u8> {
         if let Self::Files(spool, medium) = self {
             match spool.write(png) {
                 Ok(path) => {
                     let payload = Payload::File(spool::bytes(&path), *medium);
-                    return kitty::frame(payload, IMAGE, PLACEMENT, cells);
+                    return kitty::frame(payload, IMAGE, PLACEMENT, placing);
                 }
                 Err(_) => *self = Self::Direct,
             }
         }
-        kitty::frame(Payload::Direct(png), IMAGE, PLACEMENT, cells)
+        kitty::frame(Payload::Direct(png), IMAGE, PLACEMENT, placing)
     }
 }
 
@@ -225,14 +260,22 @@ impl Drop for Shown<'_> {
 /// What is on the screen, so that only changes are written.
 #[derive(Default)]
 struct Drawn {
-    /// A toolbar takes the first row.
-    toolbar: bool,
+    /// Where each region is, and how far the mirror is zoomed.
+    panes: Option<Panes>,
+    zoom: Zoom,
     png: Vec<u8>,
     size: Option<(u32, u32)>,
     meta: Meta,
-    cells: Option<Cells>,
-    /// The body on screen, sent once for each layout.
+    /// The screen's box fitted to the mirror, and what of it is shown where.
+    fit: Option<Cells>,
+    view: Option<View>,
+    /// How the image is placed now.
+    placing: Option<Placing>,
+    /// The body on screen; none while zoomed or covered.
     bezel: Option<Bezel>,
+    /// The body last sent to the terminal, which keeps it while it is not shown: the same
+    /// picture somewhere else is only placed again.
+    bezel_sent: Option<Bezel>,
     status: String,
 }
 
@@ -241,7 +284,7 @@ impl Drawn {
         let size = self.size?;
         frame::layout(
             window,
-            area(window, self.toolbar),
+            self.panes?.mirror,
             size,
             self.meta.points,
             &self.meta.device,
@@ -249,25 +292,66 @@ impl Drawn {
         )
     }
 
+    /// Where the image goes and with which body: the fitted box zoomed and cut to the part no
+    /// panel covers. The body is drawn only around the whole screen at its fitted size, and not
+    /// when panels lie over the mirror: it would hide their text.
+    fn arrange(&mut self, window: Window) -> (Option<Placing>, Option<Bezel>) {
+        let (Some(layout), Some(panes), Some(size)) = (self.layout(window), self.panes, self.size)
+        else {
+            self.fit = None;
+            self.view = None;
+            return (None, None);
+        };
+        let view = zoom::view(layout.screen, panes.uncovered(), &self.zoom);
+        self.fit = Some(layout.screen);
+        self.view = Some(view);
+        let bezel = layout
+            .bezel
+            .filter(|_| view.is_whole() && !self.zoom.is_zoomed() && !panes.overlay);
+        (view.placing(size), bezel)
+    }
+
+    /// Sends the image, `fresh` when it is a new one, else places the one sent before again
+    /// where it now goes, if that changed: zooming, moving and panels never send it again.
     fn image(
         &mut self,
         screen: &mut dyn Screen,
         transmission: &mut Transmission,
+        fresh: bool,
     ) -> io::Result<()> {
         if self.size.is_none() {
             return Ok(());
         }
-        let layout = self.layout(screen.window());
-        let cells = layout.as_ref().map(|layout| layout.screen);
+        let (placing, bezel) = self.arrange(screen.window());
         // A smaller box would leave the edges of the old one behind.
-        if self.cells.is_some() && self.cells != cells {
+        let moved =
+            self.placing.map(|placing| placing.cells) != placing.map(|placing| placing.cells);
+        if self.placing.is_some() && (moved || placing.is_none()) {
             screen.write(&kitty::remove_placement(IMAGE))?;
         }
-        self.cells = cells;
-        if let Some(cells) = cells {
-            screen.write(&transmission.frame(&self.png, cells))?;
+        match placing {
+            Some(placing) if fresh => screen.write(&transmission.frame(&self.png, placing))?,
+            Some(placing) if self.placing != Some(placing) => {
+                screen.write(&kitty::place(IMAGE, PLACEMENT, placing))?;
+            }
+            _ => {}
         }
-        self.body(screen, layout.and_then(|layout| layout.bezel))
+        self.placing = placing;
+        self.body(screen, bezel)
+    }
+
+    /// Takes the picture off the screen, for another device.
+    fn clear(&mut self, screen: &mut dyn Screen) -> io::Result<()> {
+        if self.placing.take().is_some() {
+            screen.write(&kitty::remove_placement(IMAGE))?;
+        }
+        self.body(screen, None)?;
+        self.png.clear();
+        self.size = None;
+        self.meta = Meta::default();
+        self.fit = None;
+        self.view = None;
+        Ok(())
     }
 
     /// Draws the body around the screen when it is not the one already there.
@@ -279,21 +363,30 @@ impl Drawn {
             screen.write(&kitty::remove_placement(BEZEL))?;
         }
         if let Some(bezel) = &bezel {
-            let pixels = frame::compress(&frame::draw(bezel));
             let spot = Spot {
                 column: bezel.column,
                 row: bezel.row,
                 x: bezel.x,
                 y: bezel.y,
             };
-            screen.write(&kitty::rgba(
-                &pixels,
-                (bezel.width, bezel.height),
-                BEZEL,
-                PLACEMENT,
-                spot,
-                BEZEL_Z,
-            ))?;
+            if self
+                .bezel_sent
+                .as_ref()
+                .is_some_and(|sent| frame::same_picture(sent, bezel))
+            {
+                screen.write(&kitty::place_at(BEZEL, PLACEMENT, spot, BEZEL_Z))?;
+            } else {
+                let pixels = frame::compress(&frame::draw(bezel));
+                screen.write(&kitty::rgba(
+                    &pixels,
+                    (bezel.width, bezel.height),
+                    BEZEL,
+                    PLACEMENT,
+                    spot,
+                    BEZEL_Z,
+                ))?;
+                self.bezel_sent = Some(bezel.clone());
+            }
         }
         self.bezel = bezel;
         Ok(())
@@ -302,7 +395,8 @@ impl Drawn {
     /// What is on screen, for the input.
     fn picture(&self) -> Picture<'_> {
         Picture {
-            cells: self.cells,
+            fit: self.fit,
+            view: self.view,
             bezel: self.bezel.as_ref(),
             meta: &self.meta,
             size: self.size,
@@ -448,52 +542,86 @@ fn draw_frames(
     mut interaction: Option<&mut Interaction>,
 ) -> io::Result<End> {
     screen.write(ENTER)?;
-    let toolbar = interaction.is_some();
     if let Some(interaction) = interaction.as_deref() {
         screen.write(&interaction.modes())?;
     }
-    let mut drawn = Drawn {
-        toolbar,
-        ..Drawn::default()
-    };
+    let mut drawn = Drawn::default();
     let mut rate = Rate::default();
-    let mut limit = Limit {
-        toolbar,
-        ..Limit::default()
-    };
+    let mut limit = Limit::default();
     let mut schedule = Schedule::new(Instant::now(), interval);
     let mut fetching = false;
-    let name = device.unwrap_or_default().to_owned();
-    // The toolbar names the device as it was asked for, or by its model.
-    let bar_name = |drawn: &Drawn| {
-        if name.is_empty() {
-            drawn.meta.device.model.clone().unwrap_or_default()
-        } else {
-            name.clone()
-        }
-    };
+    // A frame asked for before a switch, to throw away when it comes.
+    let mut stale = false;
+    let mut current = device.map(str::to_owned);
+    // Frames are asked for while there is a device to watch and it sends them.
+    let mut watching = device.is_some() || interaction.as_deref().is_none_or(|i| !i.has_sidebar());
+    if let Some(interaction) = interaction.as_deref_mut() {
+        interaction.start(device, watching, Instant::now());
+    }
     let mut cleared = true;
     loop {
         let now = Instant::now();
-        if !fetching && schedule.due(now) {
-            frames.request(limit.get(screen.window(), drawn.size, &drawn.meta));
+        let window = screen.window();
+        let panes = match interaction.as_deref() {
+            Some(interaction) => interaction.panes(window),
+            None => Panes::lay_out(window, Sides::default()),
+        };
+        let zoom = interaction
+            .as_deref()
+            .map(Interaction::zoom)
+            .unwrap_or_default();
+        if drawn.panes != Some(panes) || drawn.zoom != zoom {
+            // A panel opened or closed: the text under the old layout goes, and the image is
+            // placed again where it now goes, without being sent again.
+            if drawn
+                .panes
+                .is_some_and(|old| old.mirror != panes.mirror || old.sidebar != panes.sidebar)
+            {
+                for row in panes.mirror.row..panes.mirror.row + panes.mirror.rows {
+                    screen.write(format!("\x1b[{row};1H\x1b[2K").as_bytes())?;
+                }
+                if let Some(interaction) = interaction.as_deref_mut() {
+                    interaction.forget();
+                }
+                cleared = true;
+            }
+            drawn.panes = Some(panes);
+            drawn.zoom = zoom;
+            drawn.image(screen, transmission, false)?;
+        }
+        if watching && !fetching && schedule.due(now) {
+            frames.request(limit.get(window, panes.mirror, drawn.size, &drawn.meta, &zoom));
             fetching = true;
         }
-        let timeout = if fetching {
+        let mut timeout = if fetching {
             LONGEST_WAIT
-        } else {
+        } else if watching {
             schedule.left(now)
+        } else {
+            LONGEST_WAIT
         };
+        if let Some(due) = interaction.as_deref().and_then(|i| i.deadline(now)) {
+            timeout = timeout.min(due.saturating_duration_since(now));
+        }
         match screen.wait(timeout) {
             Event::Stop(code) => return Ok(End::Stopped(code)),
             Event::Resized => {
                 screen.write(&kitty::remove_placement(IMAGE))?;
                 screen.write(&kitty::remove_placement(BEZEL))?;
                 screen.write(b"\x1b[2J")?;
-                drawn.cells = None;
+                drawn.placing = None;
                 drawn.bezel = None;
                 drawn.status.clear();
-                drawn.image(screen, transmission)?;
+                drawn.panes = None;
+                if let Some(interaction) = interaction.as_deref_mut() {
+                    interaction.forget();
+                }
+                let window = screen.window();
+                drawn.panes = Some(match interaction.as_deref() {
+                    Some(interaction) => interaction.panes(window),
+                    None => Panes::lay_out(window, Sides::default()),
+                });
+                drawn.image(screen, transmission, true)?;
                 cleared = true;
             }
             Event::Woke => {}
@@ -501,7 +629,7 @@ fn draw_frames(
                 let flow = match interaction.as_deref_mut() {
                     Some(interaction) => {
                         let window = screen.window();
-                        interaction.input(&bytes, window, &drawn.picture(), Instant::now())
+                        interaction.input(&bytes, window, &panes, &drawn.picture(), Instant::now())
                     }
                     None if tty::quits(&bytes) => Flow::Quit,
                     None => Flow::Go,
@@ -513,43 +641,87 @@ fn draw_frames(
         }
         if fetching && let Some(frame) = frames.take() {
             fetching = false;
-            let got = match frame {
-                Ok(got) => got,
+            match frame {
+                _ if stale => stale = false,
+                Err(End::Tool(result))
+                    if interaction
+                        .as_deref_mut()
+                        .is_some_and(|i| i.lost(&tool_error(&result), Instant::now())) =>
+                {
+                    // The device stopped sending frames: choose another in the sidebar.
+                    watching = false;
+                    drawn.clear(screen)?;
+                }
                 Err(end) => return Ok(end),
-            };
-            let png = match got.frame {
-                Frame::Image(png) => Some(png),
-                Frame::Unchanged => None,
-            };
-            rate.count(Instant::now());
-            // A body that changes (the device was turned or folded) is drawn with the next image.
-            drawn.meta = got.meta;
-            if let Some(png) = png.filter(|png| *png != drawn.png) {
-                let Some(size) = kitty::png_size(&png) else {
-                    return Ok(End::Failed(Failure::new(
-                        exit::FAILED,
-                        "Tether sent a screenshot that is not a PNG.",
-                    )));
-                };
-                drawn.png = png;
-                drawn.size = Some(size);
-                drawn.image(screen, transmission)?;
+                Ok(got) => {
+                    let png = match got.frame {
+                        Frame::Image(png) => Some(png),
+                        Frame::Unchanged => None,
+                    };
+                    rate.count(Instant::now());
+                    // A body that changes (the device was turned or folded) is drawn with the
+                    // next image.
+                    drawn.meta = got.meta;
+                    if let Some(png) = png.filter(|png| *png != drawn.png) {
+                        let Some(size) = kitty::png_size(&png) else {
+                            return Ok(End::Failed(Failure::new(
+                                exit::FAILED,
+                                "Tether sent a screenshot that is not a PNG.",
+                            )));
+                        };
+                        drawn.png = png;
+                        drawn.size = Some(size);
+                        drawn.image(screen, transmission, true)?;
+                    }
+                }
             }
         }
         let tail = match interaction.as_deref_mut() {
             Some(interaction) => {
-                interaction.notices(screen, Instant::now());
-                let name = bar_name(&drawn);
-                interaction.draw_bar(screen, &drawn.picture(), &name, cleared)?;
-                interaction.tail(Instant::now())
+                let now = Instant::now();
+                interaction.notices(screen, now);
+                if let Some(next) = interaction.take_switch() {
+                    // Another device: its frames over a new connection, from a clean screen.
+                    frames.retarget(next.clone());
+                    stale = fetching;
+                    current = next;
+                    watching = current.is_some();
+                    drawn.clear(screen)?;
+                    rate = Rate::default();
+                    limit = Limit::default();
+                    schedule = Schedule::new(now, interval);
+                }
+                interaction.tick(&drawn.picture(), now);
+                let fallback = current
+                    .clone()
+                    .or_else(|| drawn.meta.device.model.clone())
+                    .unwrap_or_default();
+                interaction.draw(screen, &panes, &drawn.picture(), &fallback, cleared, now)?;
+                interaction.tail(now)
             }
             None => Tail::Text("q to quit".into()),
         };
         cleared = false;
         if drawn.size.is_some() || interaction.is_some() {
-            drawn.status(screen, device, rate.value, tail)?;
+            let label = interaction
+                .as_deref()
+                .and_then(Interaction::name)
+                .map(str::to_owned)
+                .or_else(|| current.clone());
+            let rate = if watching { rate.value } else { None };
+            drawn.status(screen, label.as_deref(), rate, tail)?;
         }
     }
+}
+
+/// The first line of a tool's error, for the status row.
+fn tool_error(result: &Value) -> String {
+    let blocks = result.get("content").and_then(Value::as_array);
+    blocks
+        .and_then(|blocks| texts(blocks).next())
+        .and_then(|text| text.lines().next())
+        .unwrap_or("The device stopped sending frames.")
+        .to_owned()
 }
 
 /// The content blocks of a tool's result, or how the view ends when it is an error.
@@ -672,14 +844,17 @@ impl Source {
     fn fetch(
         &self,
         session: &mut Session,
-        longest_edge: Option<u32>,
+        ask: Ask,
         have: &mut Option<String>,
     ) -> Result<Got, End> {
         match self {
             Self::WatchFrame(arguments) => {
                 let mut arguments = arguments.clone();
-                if let Some(edge) = longest_edge {
+                if let Some(edge) = ask.edge {
                     arguments.insert("max_long_edge".into(), json!(edge));
+                }
+                if ask.native {
+                    arguments.insert("resolution".into(), json!("native"));
                 }
                 if let Some(token) = have.as_ref() {
                     arguments.insert("have".into(), json!(token));
@@ -708,22 +883,61 @@ impl Source {
     }
 }
 
+/// What the frames' thread is asked to do.
+enum Order {
+    Frame(Ask),
+    /// Watch this device from now on.
+    Device(Option<String>),
+}
+
+/// Opens a connection for the frames of a device.
+type Connect = Box<dyn FnMut() -> Result<Session, Failure> + Send>;
+
 /// Frames from Tether, each fetched by a thread that owns the connection.
 struct Fetched {
-    ask: Sender<Option<u32>>,
+    ask: Sender<Order>,
     got: Receiver<Result<Got, End>>,
 }
 
 impl Fetched {
-    /// `wake` is written to when a frame arrives.
-    fn start(mut session: Session, source: Source, mut wake: impl Write + Send + 'static) -> Self {
-        let (ask, asked) = channel::<Option<u32>>();
+    /// `session` is open already; `connect` opens another for each device watched after the
+    /// first, and `request` says what to ask for. `wake` is written to when a frame arrives.
+    fn start(
+        session: Session,
+        mut connect: Connect,
+        request: Request,
+        device: Option<String>,
+        mut wake: impl Write + Send + 'static,
+    ) -> Self {
+        let (ask, asked) = channel::<Order>();
         let (give, got) = channel();
         // Not joined: it ends when `ask` is dropped, or with the process in the middle of a call.
         std::thread::spawn(move || {
+            let mut session = Some(session);
+            let mut device = device;
             let mut have = None;
-            for longest_edge in asked {
-                let frame = source.fetch(&mut session, longest_edge, &mut have);
+            for order in asked {
+                let ask = match order {
+                    Order::Frame(ask) => ask,
+                    Order::Device(next) => {
+                        // Closing the connection ends the run of the device watched before.
+                        session = None;
+                        device = next;
+                        have = None;
+                        continue;
+                    }
+                };
+                let frame = (|| {
+                    if session.is_none() {
+                        session = Some(connect().map_err(End::Failed)?);
+                    }
+                    let session = session.as_mut().expect("opened above");
+                    let source =
+                        source(&session.tools, &request, device.as_deref()).ok_or_else(|| {
+                            End::Failed(Failure::new(exit::FAILED, "This Tether shows no screen."))
+                        })?;
+                    source.fetch(session, ask, &mut have)
+                })();
                 if give.send(frame).is_err() {
                     break;
                 }
@@ -736,9 +950,9 @@ impl Fetched {
 }
 
 impl Frames for Fetched {
-    fn request(&mut self, longest_edge: Option<u32>) {
+    fn request(&mut self, ask: Ask) {
         // A thread that is gone is reported by `take`.
-        let _ = self.ask.send(longest_edge);
+        let _ = self.ask.send(Order::Frame(ask));
     }
 
     fn take(&mut self) -> Option<Result<Got, End>> {
@@ -750,6 +964,10 @@ impl Frames for Fetched {
                 "stopped receiving frames.",
             )))),
         }
+    }
+
+    fn retarget(&mut self, device: Option<String>) {
+        let _ = self.ask.send(Order::Device(device));
     }
 }
 
@@ -833,6 +1051,21 @@ fn source(tools: &[Value], request: &Request, device: Option<&str>) -> Option<So
     })
 }
 
+/// The id of the one booted device, when this Tether lists devices and exactly one is booted.
+fn only_booted(session: &mut Session) -> Option<String> {
+    session.tool("list_devices")?;
+    let result = session.call("list_devices", Map::new()).ok()?;
+    let table: Vec<&str> = texts(blocks(&result).ok()?).collect();
+    let booted: Vec<sidebar::Row> = sidebar::parse(&table.join("\n"))
+        .into_iter()
+        .filter(sidebar::Row::is_booted)
+        .collect();
+    match booted.as_slice() {
+        [only] => Some(only.id.clone()),
+        _ => None,
+    }
+}
+
 /// The names of the tools in a `tools/list` result.
 fn tool_names(tools: &[Value]) -> Vec<String> {
     tools
@@ -873,13 +1106,28 @@ pub fn run(request: &Request, mut options: Options, device: Option<&str>) -> i32
     };
     let tool = source.tool();
     let tools = session.tools.clone();
-    // The calls' own connection never starts the app: it opens after the first one worked.
+    let mut session = session;
+    // Without a device, the one booted; with none or several, the sidebar opens to choose.
+    let chosen = match device {
+        None if !request.view_only => only_booted(&mut session),
+        _ => None,
+    };
+    let device = chosen.as_deref().or(device);
+    // The other connections never start the app: they open after the first one worked.
     let mut control_options = options.clone();
     control_options.no_launch = true;
+    let frame_options = control_options.clone();
+    let connect: Connect = Box::new(move || Session::open(&frame_options));
 
     let end = tty::Terminal::open()
         .and_then(|mut terminal| {
-            let mut frames = Fetched::start(session, source, terminal.waker()?);
+            let mut frames = Fetched::start(
+                session,
+                connect,
+                request.clone(),
+                device.map(str::to_owned),
+                terminal.waker()?,
+            );
             let interval = Duration::from_secs(1) / request.fps.clamp(1, MAXIMUM_FPS);
             if request.view_only {
                 return Ok(view(
@@ -946,6 +1194,9 @@ mod tests {
         broken: bool,
         /// How many times typed input was thrown away.
         discarded: usize,
+        /// Waits this long before giving the event at this place in `events`.
+        nap: Option<(usize, Duration)>,
+        waits: usize,
     }
 
     impl FakeScreen {
@@ -961,6 +1212,8 @@ mod tests {
                 },
                 broken: false,
                 discarded: 0,
+                nap: None,
+                waits: 0,
             }
         }
 
@@ -990,6 +1243,12 @@ mod tests {
             Ok(())
         }
         fn wait(&mut self, _: Duration) -> Event {
+            if let Some((at, nap)) = self.nap
+                && at == self.waits
+            {
+                std::thread::sleep(nap);
+            }
+            self.waits += 1;
             self.events.pop_front().unwrap_or(Event::Woke)
         }
         fn discard_input(&mut self) {
@@ -998,11 +1257,15 @@ mod tests {
     }
 
     /// Frames from a script, each there as soon as it is asked for; then the person quits.
+    /// Each device switched to has a script of its own, from `next`.
     struct FakeFrames {
         frames: VecDeque<Result<Got, End>>,
         asked: usize,
         /// The size limit of each request.
         limits: Vec<Option<u32>>,
+        asks: Vec<Ask>,
+        next: VecDeque<Vec<Result<Vec<u8>, End>>>,
+        retargets: Vec<Option<String>>,
     }
 
     impl FakeFrames {
@@ -1019,14 +1282,18 @@ mod tests {
                 frames: frames.into(),
                 asked: 0,
                 limits: Vec::new(),
+                asks: Vec::new(),
+                next: VecDeque::new(),
+                retargets: Vec::new(),
             }
         }
     }
 
     impl Frames for FakeFrames {
-        fn request(&mut self, longest_edge: Option<u32>) {
+        fn request(&mut self, ask: Ask) {
             self.asked += 1;
-            self.limits.push(longest_edge);
+            self.limits.push(ask.edge);
+            self.asks.push(ask);
         }
         fn take(&mut self) -> Option<Result<Got, End>> {
             Some(
@@ -1034,6 +1301,14 @@ mod tests {
                     .pop_front()
                     .unwrap_or(Err(End::Stopped(exit::OK))),
             )
+        }
+        fn retarget(&mut self, device: Option<String>) {
+            self.retargets.push(device);
+            let next = self.next.pop_front().unwrap_or_default();
+            self.frames = next
+                .into_iter()
+                .map(|frame| frame.map(|png| Got::from(Frame::Image(png))))
+                .collect();
         }
     }
 
@@ -1139,12 +1414,13 @@ mod tests {
     fn a_panic_restores_the_terminal() {
         struct Panics;
         impl Frames for Panics {
-            fn request(&mut self, _: Option<u32>) {
+            fn request(&mut self, _: Ask) {
                 panic!("on purpose");
             }
             fn take(&mut self) -> Option<Result<Got, End>> {
                 None
             }
+            fn retarget(&mut self, _: Option<String>) {}
         }
         let mut screen = FakeScreen::new(&[]);
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1391,16 +1667,46 @@ mod tests {
             height: 1000,
         };
         let meta = Meta::default();
+        let room = |window: Window| Area::across(window, 1, window.rows - 1);
+        let fit = Zoom::default();
+        let edge = |limit: &mut Limit, window, image| {
+            limit
+                .get(window, room(window), Some(image), &meta, &fit)
+                .edge
+        };
         // 47 of the 49 rows above the status line: the body takes the rest.
-        assert_eq!(limit.get(wide, Some((402, 874)), &meta), Some(940));
+        assert_eq!(edge(&mut limit, wide, (402, 874)), Some(940));
         let taller = Window {
             rows: 100,
             height: 2000,
             ..wide
         };
-        assert_eq!(limit.get(taller, Some((402, 874)), &meta), Some(1900));
+        assert_eq!(edge(&mut limit, taller, (402, 874)), Some(1900));
         // The same shape at another size does not move it, so frames keep their size.
-        assert_eq!(limit.get(taller, Some((909, 1980)), &meta), Some(1900));
+        assert_eq!(edge(&mut limit, taller, (909, 1980)), Some(1900));
+        // Zoomed in, as many more pixels as it shows, every device pixel of them.
+        let mut zoomed = Zoom::default();
+        zoomed.zoom_in();
+        let ask = limit.get(taller, room(taller), Some((402, 874)), &meta, &zoomed);
+        assert_eq!(
+            ask,
+            Ask {
+                edge: Some(2850),
+                native: true
+            }
+        );
+        // A sidebar takes room from the side, not from a phone's height.
+        let beside = Area {
+            column: 35,
+            columns: 166,
+            ..room(taller)
+        };
+        assert_eq!(
+            limit
+                .get(taller, beside, Some((402, 874)), &meta, &fit)
+                .edge,
+            Some(1900)
+        );
     }
 
     #[test]
@@ -1464,7 +1770,7 @@ mod tests {
         assert!(matches!(frame_of(error), Err(End::Tool(_))));
     }
 
-    use control::{Call, Controls, Notice};
+    use control::{Call, Controls, Manage, Notice};
     use gesture::Gesture;
     use tether_core::terminal::{Question, Reply};
 
@@ -1514,9 +1820,13 @@ mod tests {
     /// The middle of the screen as the view lays it out, in the pixels the mouse reports, from 1.
     fn screen_middle(screen: &FakeScreen) -> (u32, u32) {
         let window = screen.window;
+        let toolbar = Sides {
+            toolbar: true,
+            ..Sides::default()
+        };
         let layout = frame::layout(
             window,
-            area(window, true),
+            Panes::lay_out(window, toolbar).mirror,
             (402, 874),
             None,
             &Device::default(),
@@ -1606,12 +1916,13 @@ mod tests {
         /// The first frame, then one that never comes.
         struct Stalls(Option<Vec<u8>>, usize);
         impl Frames for Stalls {
-            fn request(&mut self, _: Option<u32>) {
+            fn request(&mut self, _: Ask) {
                 self.1 += 1;
             }
             fn take(&mut self) -> Option<Result<Got, End>> {
                 self.0.take().map(|png| Ok(Got::from(Frame::Image(png))))
             }
+            fn retarget(&mut self, _: Option<String>) {}
         }
         let mut screen = FakeScreen::new(&[]);
         let (x, y) = screen_middle(&screen);
@@ -1748,5 +2059,342 @@ mod tests {
             assert_eq!(frames.asked < 4, quits, "{:?}", frames.asked);
             assert!(matches!(end, End::Stopped(exit::OK)));
         }
+    }
+
+    /// The id the device table gives the device numbered `n`.
+    fn id(n: u32) -> String {
+        format!("00000000-0000-0000-0000-00000000A00{n}")
+    }
+
+    /// A view of `device` against a Tether that lists and manages devices, records and pinches.
+    fn managing(
+        screen: &mut FakeScreen,
+        frames: &mut FakeFrames,
+        controls: &mut FakeControls,
+        device: Option<&str>,
+    ) -> End {
+        let tools = [
+            "tap",
+            "press_button",
+            "list_devices",
+            "boot_device",
+            "shutdown_device",
+            "rename_simulator",
+            "delete_simulator",
+            "start_recording",
+            "stop_recording",
+            "recording_status",
+            "pinch",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let mut interaction = Interaction::new(controls, tools, true);
+        view(
+            screen,
+            frames,
+            &mut Transmission::Direct,
+            Duration::ZERO,
+            device,
+            Some(&mut interaction),
+        )
+    }
+
+    fn devices() -> Option<Notice> {
+        Some(Notice::Devices(sidebar::tests::TABLE.to_owned()))
+    }
+
+    fn keys(keys: &str) -> Event {
+        Event::Input(keys.as_bytes().to_vec())
+    }
+
+    #[test]
+    fn choosing_another_device_moves_the_frames_and_the_calls_to_it() {
+        let mut screen = FakeScreen::new(&[Event::Woke, keys("d"), keys("k"), keys("\r")]);
+        let mut frames = FakeFrames::new(stills(4));
+        frames
+            .next
+            .push_back(vec![Ok(png(402, 874, 7)), Ok(png(402, 874, 7))]);
+        let mut controls = FakeControls {
+            notices: [devices(), None].into(),
+            ..FakeControls::default()
+        };
+        let end = managing(&mut screen, &mut frames, &mut controls, Some(&id(1)));
+        assert!(matches!(end, End::Stopped(exit::OK)));
+        // The frames' connection was told once, and the calls' queue in order.
+        assert_eq!(frames.retargets, [Some(id(5))]);
+        assert_eq!(
+            controls.sent,
+            [
+                Call::ListDevices,
+                Call::RecordingStatus,
+                Call::ListDevices,
+                Call::Retarget(Some(id(5))),
+                Call::RecordingStatus,
+            ]
+        );
+        // One image of each device: opening the sidebar placed the first again, unsent.
+        assert_eq!(screen.images(), 2);
+        let text = screen.text();
+        assert!(text.contains("a=p,"), "{text:?}");
+        assert!(text.contains("Test Phone · 402×874"), "{text:?}");
+        // The sidebar lists the devices, the watched one marked.
+        assert!(text.contains("Test iPhone"), "{text:?}");
+        assert!(text.contains("▸"), "{text:?}");
+        screen.assert_restored();
+    }
+
+    #[test]
+    fn a_shut_down_device_is_started_first_when_the_person_agrees() {
+        let mut screen = FakeScreen::new(&[
+            Event::Woke,
+            keys("d"),
+            keys("j"),
+            keys("\r"),
+            keys("y"),
+            Event::Woke,
+        ]);
+        let mut frames = FakeFrames::new(stills(6));
+        frames.next.push_back(vec![Ok(png(402, 874, 9))]);
+        let booted = Notice::Managed {
+            manage: Manage::Boot { cold: false },
+            device: id(3),
+            worked: true,
+            text: Some("Booted iPhone 9.".into()),
+        };
+        let mut controls = FakeControls {
+            notices: [devices(), None, None, None, None, None, Some(booted), None].into(),
+            ..FakeControls::default()
+        };
+        managing(&mut screen, &mut frames, &mut controls, Some(&id(1)));
+        let text = screen.text();
+        assert!(
+            text.contains("“iPhone 9” is shut down. Start it first? y/N"),
+            "{text:?}"
+        );
+        assert_eq!(
+            controls.sent,
+            [
+                Call::ListDevices,
+                Call::RecordingStatus,
+                Call::ListDevices,
+                Call::Manage(Manage::Boot { cold: false }, id(3)),
+                Call::Retarget(Some(id(3))),
+                Call::RecordingStatus,
+            ]
+        );
+        assert_eq!(frames.retargets, [Some(id(3))]);
+        assert!(text.contains("iPhone 9 · 402×874"), "{text:?}");
+    }
+
+    #[test]
+    fn a_delete_is_asked_here_and_may_be_declined_by_tether_too() {
+        let declined = Notice::Managed {
+            manage: Manage::Delete,
+            device: id(2),
+            worked: false,
+            text: Some("Delete declined.".into()),
+        };
+        let mut notices = vec![devices()];
+        notices.extend(std::iter::repeat_with(|| None).take(9));
+        notices.extend([Some(declined), None]);
+        let mut controls = FakeControls {
+            notices: notices.into(),
+            ..FakeControls::default()
+        };
+        let mut screen = FakeScreen::new(&[
+            Event::Woke,
+            keys("d"),
+            keys("jjj"),
+            // The menu, Delete…, and no.
+            keys(" "),
+            keys("d"),
+            keys("n"),
+            // Again, and yes: Tether is asked, and its answer is no.
+            keys(" "),
+            keys("d"),
+            keys("y"),
+            Event::Woke,
+            Event::Woke,
+        ]);
+        let mut frames = FakeFrames::new(stills(12));
+        managing(&mut screen, &mut frames, &mut controls, Some(&id(1)));
+        let text = screen.text();
+        assert!(
+            text.contains("Test iPad: s Start · r Rename… · d Delete… · Esc cancels"),
+            "{text:?}"
+        );
+        assert!(
+            text.contains("Delete “Test iPad”? Its apps and data go with it"),
+            "{text:?}"
+        );
+        assert!(text.contains("Delete declined."), "{text:?}");
+        assert_eq!(
+            controls.sent,
+            [
+                Call::ListDevices,
+                Call::RecordingStatus,
+                Call::ListDevices,
+                Call::Manage(Manage::Delete, id(2)),
+            ]
+        );
+        assert!(frames.retargets.is_empty());
+        // The device on screen kept its one image.
+        assert_eq!(screen.images(), 1);
+    }
+
+    #[test]
+    fn a_device_that_stops_sending_frames_leaves_the_sidebar_open_and_the_terminal_restored() {
+        let gone =
+            json!({"isError": true, "content": [{"type": "text", "text": "No such device."}]});
+        let mut screen = FakeScreen::new(&[Event::Woke, Event::Woke, Event::Woke, keys("q")]);
+        let mut frames = FakeFrames::new(vec![Ok(png(402, 874, 0)), png_of(gone)]);
+        let mut controls = FakeControls {
+            notices: [None, None, devices(), None].into(),
+            ..FakeControls::default()
+        };
+        let end = managing(&mut screen, &mut frames, &mut controls, Some(&id(1)));
+        assert!(matches!(end, End::Stopped(exit::OK)));
+        // No more frames are asked for, the picture is gone, and the list is asked for.
+        assert_eq!(frames.asked, 2);
+        let text = screen.text();
+        assert!(text.contains("No such device."), "{text:?}");
+        assert!(text.contains("Simulators"), "{text:?}");
+        assert!(controls.sent.contains(&Call::ListDevices));
+        let restored = [input::CONTROL_OFF, &restore()].concat();
+        assert!(screen.written.ends_with(&restored));
+    }
+
+    #[test]
+    fn without_a_device_it_opens_on_the_sidebar_and_asks_for_no_frames() {
+        let mut screen = FakeScreen::new(&[Event::Woke, Event::Woke, keys("q")]);
+        let mut frames = FakeFrames::new(stills(3));
+        let mut controls = FakeControls {
+            notices: [devices(), None].into(),
+            ..FakeControls::default()
+        };
+        let end = managing(&mut screen, &mut frames, &mut controls, None);
+        assert!(matches!(end, End::Stopped(exit::OK)));
+        assert_eq!(frames.asked, 0);
+        assert_eq!(controls.sent, [Call::ListDevices]);
+        let text = screen.text();
+        assert!(text.contains("Test Phone"), "{text:?}");
+        assert!(text.contains("Return watches"), "{text:?}");
+        screen.assert_restored();
+    }
+
+    #[test]
+    fn zooming_places_the_image_again_and_taps_land_where_they_point() {
+        let mut screen = FakeScreen::new(&[]);
+        let (x, y) = screen_middle(&screen);
+        let window = screen.window;
+        let toolbar = Sides {
+            toolbar: true,
+            ..Sides::default()
+        };
+        let fit = frame::layout(
+            window,
+            Panes::lay_out(window, toolbar).mirror,
+            (402, 874),
+            None,
+            &Device::default(),
+            true,
+        )
+        .unwrap()
+        .screen;
+        // Ten cells left of the middle, zoomed 1.5 times: a third less far across the screen.
+        let left = x - 100;
+        let click = format!("\x1b[<0;{left};{y}M\x1b[<0;{left};{y}m").into_bytes();
+        screen.events = [Event::Woke, keys("z"), Event::Woke, Event::Input(click)].into();
+        let mut frames = FakeFrames::new(stills(5));
+        let mut controls = FakeControls::default();
+        interactive(&mut screen, &mut frames, &mut controls);
+        // The same frames: sent once, then shown larger by placing it again.
+        assert_eq!(screen.images(), 1);
+        let text = screen.text();
+        let placed = text.find("\x1b_Ga=p,").expect("placed again");
+        assert!(text[placed..].contains(",x="), "{text:?}");
+        // Then asked for with every pixel, and as many more of them.
+        // The first ask is for the whole room, before the screen's shape is known.
+        let first = frames.asks[1];
+        let zoomed = *frames.asks.last().unwrap();
+        assert!(!first.native && zoomed.native);
+        assert_eq!(
+            zoomed.edge,
+            first.edge.map(|edge| (f64::from(edge) * 1.5).ceil() as u32)
+        );
+        let [Call::Gesture(Gesture::Tap(at), _)] = controls.sent.as_slice() else {
+            panic!("{:?}", controls.sent);
+        };
+        let expected = 0.5 - 10.0 / (1.5 * f64::from(fit.columns));
+        assert!((at.x - expected).abs() < 0.02, "{at:?} {expected}");
+        assert!((at.y - 0.5).abs() < 0.02, "{at:?}");
+    }
+
+    #[test]
+    fn a_recording_shows_its_clock_until_it_is_stopped() {
+        let started = "Recording Test iPhone to /Users/someone/Movies/a.mov. Call stop_recording to finish the movie.";
+        let saved = "Saved the recording of Test iPhone to /Users/someone/Movies/a.mov.";
+        let mut controls = FakeControls {
+            notices: [
+                None,
+                Some(Notice::Recording(true, Some(started.into()))),
+                None,
+                None,
+                Some(Notice::Recording(false, Some(saved.into()))),
+                None,
+            ]
+            .into(),
+            ..FakeControls::default()
+        };
+        let mut screen =
+            FakeScreen::new(&[Event::Woke, keys("r"), Event::Woke, keys("r"), Event::Woke]);
+        let mut frames = FakeFrames::new(stills(6));
+        managing(&mut screen, &mut frames, &mut controls, Some(&id(1)));
+        assert_eq!(
+            controls.sent,
+            [
+                Call::ListDevices,
+                Call::RecordingStatus,
+                Call::Act(toolbar::Action::Record),
+                Call::Act(toolbar::Action::StopRecord),
+            ]
+        );
+        let text = screen.text();
+        assert!(
+            text.contains("\x1b[48;5;124;38;5;231m REC 00:00"),
+            "{text:?}"
+        );
+        assert!(text.contains(saved), "{text:?}");
+    }
+
+    #[test]
+    fn turns_of_the_wheel_with_control_pinch_once_they_rest() {
+        let mut screen = FakeScreen::new(&[]);
+        let (x, y) = screen_middle(&screen);
+        let up = format!("\x1b[<80;{x};{y}M");
+        screen.events = [
+            Event::Woke,
+            Event::Input(format!("{up}{up}").into_bytes()),
+            Event::Woke,
+        ]
+        .into();
+        // The wheel rests before the third wait.
+        screen.nap = Some((2, gesture::PINCH_PAUSE + Duration::from_millis(50)));
+        let mut frames = FakeFrames::new(stills(4));
+        let mut controls = FakeControls::default();
+        managing(&mut screen, &mut frames, &mut controls, Some(&id(1)));
+        let [
+            Call::ListDevices,
+            Call::RecordingStatus,
+            Call::Pinch(at, scale, _),
+        ] = controls.sent.as_slice()
+        else {
+            panic!("{:?}", controls.sent);
+        };
+        assert!(
+            (at.x - 0.5).abs() < 0.05 && (at.y - 0.5).abs() < 0.05,
+            "{at:?}"
+        );
+        assert!((scale - 1.5625).abs() < 1e-9, "{scale}");
     }
 }

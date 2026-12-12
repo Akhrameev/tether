@@ -53,6 +53,8 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
+    /// Shift-Tab.
+    BackTab,
 }
 
 /// A mouse button.
@@ -76,12 +78,22 @@ pub enum MouseKind {
     Wheel(i8, i8),
 }
 
+/// The keys held during a mouse report. Terminals report Shift, Alt (Option, when it is set to
+/// act as Meta) and Control; many keep Shift for their own selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Held {
+    pub shift: bool,
+    pub alt: bool,
+    pub control: bool,
+}
+
 /// A mouse report: what happened, and where, counted from 0 in cells or pixels as reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mouse {
     pub kind: MouseKind,
     pub x: u32,
     pub y: u32,
+    pub held: Held,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -273,7 +285,7 @@ fn read_csi(bytes: &[u8]) -> Read {
         b'D' => key(length, Key::Left),
         b'H' => key(length, Key::Home),
         b'F' => key(length, Key::End),
-        b'Z' => done(None),
+        b'Z' => key(length, Key::BackTab),
         b'~' => match parameters {
             b"200" => Read::Done(length, Some(Read2::PasteStart)),
             b"3" => key(length, Key::Delete),
@@ -331,6 +343,11 @@ fn mouse(parameters: &[u8], release: bool) -> Option<Mouse> {
         kind,
         x: x.saturating_sub(1),
         y: y.saturating_sub(1),
+        held: Held {
+            shift: code & 4 != 0,
+            alt: code & 8 != 0,
+            control: code & 16 != 0,
+        },
     })
 }
 
@@ -343,7 +360,12 @@ mod tests {
     }
 
     fn mouse_at(kind: MouseKind, x: u32, y: u32) -> Input {
-        Input::Mouse(Mouse { kind, x, y })
+        Input::Mouse(Mouse {
+            kind,
+            x,
+            y,
+            held: Held::default(),
+        })
     }
 
     #[test]
@@ -400,11 +422,47 @@ mod tests {
                 mouse_at(MouseKind::Move, 1200, 845),
             ]
         );
-        // With Control held (16) a press is still a press.
+        // With Control held (16) a press is still a press, and says what is held.
+        let control = Held {
+            control: true,
+            ..Held::default()
+        };
         assert_eq!(
             keys(b"\x1b[<16;3;3M"),
-            [mouse_at(MouseKind::Press(Button::Left), 2, 2)]
+            [Input::Mouse(Mouse {
+                kind: MouseKind::Press(Button::Left),
+                x: 2,
+                y: 2,
+                held: control,
+            })]
         );
+        // Alt with a drag (8 + 32), Control with the wheel (16 + 64), Shift with a release.
+        let held = |bytes: &[u8]| match keys(bytes).as_slice() {
+            [Input::Mouse(mouse)] => (mouse.kind, mouse.held),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            held(b"\x1b[<40;3;3M"),
+            (
+                MouseKind::Drag,
+                Held {
+                    alt: true,
+                    ..Held::default()
+                }
+            )
+        );
+        assert_eq!(held(b"\x1b[<80;3;3M"), (MouseKind::Wheel(0, -1), control));
+        assert_eq!(
+            held(b"\x1b[<4;3;3m"),
+            (
+                MouseKind::Release,
+                Held {
+                    shift: true,
+                    ..Held::default()
+                }
+            )
+        );
+        assert_eq!(keys(b"\x1b[Z"), [Input::Key(Key::BackTab)]);
     }
 
     #[test]
