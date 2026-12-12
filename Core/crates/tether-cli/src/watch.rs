@@ -19,6 +19,7 @@ mod input;
 mod inspector;
 mod interact;
 mod kitty;
+mod outline;
 mod panel;
 mod sidebar;
 mod spool;
@@ -53,6 +54,9 @@ const IMAGE: u32 = 0x7465_7468;
 /// The device's body drawn around the screen, above it.
 const BEZEL: u32 = IMAGE + 1;
 const BEZEL_Z: i32 = 1;
+/// The outline of what the inspector points at, over the screen and its body.
+const OUTLINE: u32 = IMAGE + 2;
+const OUTLINE_Z: i32 = 2;
 const PLACEMENT: u32 = 1;
 /// The longest one wait for a frame, so that a lost wake-up only delays it.
 const LONGEST_WAIT: Duration = Duration::from_millis(200);
@@ -245,6 +249,7 @@ struct Shown<'a>(&'a mut dyn Screen, &'static [u8]);
 fn restore() -> Vec<u8> {
     let mut bytes = kitty::delete_image(IMAGE);
     bytes.extend_from_slice(&kitty::delete_image(BEZEL));
+    bytes.extend_from_slice(&kitty::delete_image(OUTLINE));
     bytes.extend_from_slice(LEAVE);
     bytes
 }
@@ -277,6 +282,8 @@ struct Drawn {
     /// The body last sent to the terminal, which keeps it while it is not shown: the same
     /// picture somewhere else is only placed again.
     bezel_sent: Option<Bezel>,
+    /// The outline on screen.
+    marks: Option<outline::Marks>,
     status: String,
 }
 
@@ -352,6 +359,34 @@ impl Drawn {
         self.meta = Meta::default();
         self.fit = None;
         self.view = None;
+        Ok(())
+    }
+
+    /// Outlines what `outline` says over the screen as it is shown, when that changed.
+    fn outline(
+        &mut self,
+        screen: &mut dyn Screen,
+        outline: Option<outline::Outline>,
+    ) -> io::Result<()> {
+        let marks = outline
+            .filter(|_| self.placing.is_some())
+            .and_then(|outline| {
+                let cell = frame::cell_size(screen.window())?;
+                outline::marks(&outline, &self.view?, self.size?, cell)
+            });
+        if self.marks == marks {
+            return Ok(());
+        }
+        if self.marks.is_some() {
+            screen.write(&kitty::remove_placement(OUTLINE))?;
+        }
+        if let Some(marks) = &marks {
+            let pixels = frame::compress(&outline::draw(marks));
+            screen.write(&kitty::rgba(
+                &pixels, marks.size, OUTLINE, PLACEMENT, marks.spot, OUTLINE_Z,
+            ))?;
+        }
+        self.marks = marks;
         Ok(())
     }
 
@@ -608,6 +643,9 @@ fn draw_frames(
             Event::Resized => {
                 screen.write(&kitty::remove_placement(IMAGE))?;
                 screen.write(&kitty::remove_placement(BEZEL))?;
+                if drawn.marks.take().is_some() {
+                    screen.write(&kitty::remove_placement(OUTLINE))?;
+                }
                 screen.write(b"\x1b[2J")?;
                 drawn.placing = None;
                 drawn.bezel = None;
@@ -712,6 +750,8 @@ fn draw_frames(
                     .or_else(|| drawn.meta.device.model.clone())
                     .unwrap_or_default();
                 interaction.draw(screen, &panes, &drawn.picture(), &fallback, cleared, now)?;
+                let marked = panes.inspector.and_then(|_| interaction.outline());
+                drawn.outline(screen, marked)?;
                 interaction.tail(now)
             }
             None => Tail::Text("q to quit".into()),
@@ -2755,6 +2795,75 @@ mod tests {
             "{text:?}"
         );
         assert!(text.contains("Crashed thread 0 (main):"), "{text:?}");
+        assert_eq!(screen.images(), 1);
+        screen.assert_restored();
+    }
+
+    #[test]
+    fn the_element_being_read_is_outlined_and_tapped_without_the_screen_sent_again() {
+        let order = json!({"screen": {"width": 402, "height": 874}, "reader": "VoiceOver",
+            "omitted": 0, "stops": [
+                {"announcement": "Notes, heading", "traits": ["Heading"], "heading": true,
+                 "frame": {"x": 0, "y": 0, "width": 402, "height": 80},
+                 "activation_point": {"x": 201, "y": 40}},
+                {"announcement": "New note, button", "traits": ["Button"], "heading": false,
+                 "frame": {"x": 100, "y": 400, "width": 200, "height": 60},
+                 "activation_point": {"x": 201, "y": 437}}]});
+        let calls = inspector::tests::FakeCalls::default();
+        let reply = inspector::result_text(&order.to_string(), false);
+        calls.0.borrow_mut().backs = [
+            None,
+            None,
+            None,
+            None,
+            Some(inspector::tests::reply(7, 2, true, Ok(reply))),
+        ]
+        .into();
+        let mut screen = FakeScreen::new(&[
+            Event::Woke,
+            keys("I"),
+            keys("8"),
+            keys(">"),
+            Event::Woke,
+            Event::Woke,
+            keys("\x1b[C"),
+            keys("\r"),
+            Event::Woke,
+            keys("2"),
+            Event::Woke,
+        ]);
+        let mut frames = FakeFrames::new(stills(12));
+        let mut controls = FakeControls {
+            notices: [devices(), None].into(),
+            ..FakeControls::default()
+        };
+        inspecting(
+            &mut screen,
+            &mut frames,
+            &mut controls,
+            &calls,
+            &["accessibility_audit", "describe_ui"],
+        );
+        let sent: Vec<&str> = calls.0.borrow().sent.iter().map(|ask| ask.tool).collect();
+        assert_eq!(sent, ["describe_ui"]);
+        let tapped = controls.sent.iter().find_map(|call| match call {
+            Call::Gesture(gesture::Gesture::Tap(at), _) => Some(*at),
+            _ => None,
+        });
+        assert_eq!(
+            tapped.map(|at| (at.x, at.y)),
+            Some((0.5, 0.5)),
+            "the second element"
+        );
+        let text = screen.text();
+        assert!(text.contains("Now Reading · 2 of 2"), "{text:?}");
+        // The outline is its own image, placed for each element and taken away with the tab;
+        // the screen's picture is sent once.
+        assert!(
+            text.matches(&format!("i={OUTLINE},")).count() >= 3,
+            "{text:?}"
+        );
+        assert!(text.contains(&format!("a=d,d=i,i={OUTLINE}")), "{text:?}");
         assert_eq!(screen.images(), 1);
         screen.assert_restored();
     }

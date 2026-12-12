@@ -323,6 +323,25 @@ The tab calls `list_apps` when it opens, `list_app_permissions` for the chosen a
 each change), and both on Control-R; the actions are `send_push_notification`,
 `set_app_permission`, `set_status_bar`, `clear_status_bar` and `reset_keychain`.
 
+**Accessibility** is the Mac's Accessibility tab, with its two sections, changed with `<` and `>` or
+a click: Audit, and VoiceOver (TalkBack on an Android device). In Audit, `r` runs
+`accessibility_audit` on the screen the device shows and `t` turns Largest Text Size on for the next
+run. The findings are listed by kind (missing labels, small touch targets, low contrast, unlabelled
+images, repeated labels, large text), errors first within each, under the counts of errors, warnings
+and notices. Return or a click opens one, with its elements and their frames, why it matters and how
+to fix it; `a` is Show All on Canvas and `y` copies the whole report through the terminal. VoiceOver
+reads the screen's elements in the order the reader would (`describe_ui`), as a reproduction from
+the accessibility tree rather than the reader itself: `←` and `→` (or `k` and `j`) step back and
+forward, `↑` and `↓` go to the heading before or after, Home and End to the first and last, Return
+or Space taps the element (`tap`) and reads the screen again a moment later, and `r` reads it again
+now.
+
+The finding chosen, every finding with Show All on Canvas, and the element being read are outlined
+on the screen. The outline is a small image of its own laid over the mirror, so the screen's picture
+is not sent again for it; it needs a terminal that says its size in pixels, and is left out after
+the device turns until the screen is read again. The frames are written in the tab either way.
+Nothing is called until a section asks for it.
+
 **Agent** has the Mac tab's sections: MCP Server, Connect an Agent and Activity. The view reaches
 Tether through the MCP server, so the tab shows it on, with the number of tools. Set Up… offers
 Claude Code, Codex and, for other clients, the configuration as JSON: it shows the command to run

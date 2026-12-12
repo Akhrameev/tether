@@ -27,10 +27,11 @@ use tether_core::terminal::{Question, Reply};
 
 use super::control::{Call, Controls, Manage, Notice, Screen as Facing};
 use super::frame::{self, Area, Bezel, Family};
-use super::gesture::{Map, Pincher, Spot, Tracker};
+use super::gesture::{Gesture, Map, Pincher, Spot, Tracker};
 use super::input::{self, Button as MouseButton, Input, Key, MouseKind, Parser};
 use super::inspector::{self, Back, Context, Effects, Inspector, Mirror, Ui};
 use super::kitty::{Cells, Window};
+use super::outline::Outline;
 use super::panel::{Panes, Region, Sides};
 use super::sidebar::{self, Outcome, Row, Sidebar};
 use super::toolbar::{self, Action, Bar, Button};
@@ -311,6 +312,17 @@ impl<'a> Interaction<'a> {
         if effects.devices && self.sidebar.is_some() {
             self.send(Call::ListDevices, now);
         }
+        if let Some((at, screen)) = effects.tap {
+            self.send(Call::Gesture(Gesture::Tap(at), screen), now);
+        }
+    }
+
+    /// What the inspector points at on the screen, while it is shown.
+    pub fn outline(&self) -> Option<Outline> {
+        self.inspector
+            .as_ref()
+            .filter(|_| self.inspector_shown())
+            .and_then(Inspector::outline)
     }
 
     /// Shows Tether's question, or keeps it waiting behind the one shown. A connection asks one

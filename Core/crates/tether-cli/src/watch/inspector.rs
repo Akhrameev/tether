@@ -13,6 +13,7 @@
 //! again: what is waiting to be read for the old device is dropped and late answers for it are
 //! thrown away.
 
+mod accessibility;
 mod actions;
 mod agent;
 mod apps;
@@ -31,8 +32,11 @@ use std::time::Instant;
 use serde_json::Value;
 
 use super::Meta;
+use super::control::Screen;
 use super::frame::Area;
+use super::gesture::Pos;
 use super::input::{Key, MouseKind};
+use super::outline::Outline;
 use super::panel::{Canvas, fit_text};
 use super::sidebar::Row;
 
@@ -139,6 +143,8 @@ pub struct Effects {
     pub devices: bool,
     /// The call that runs for minutes should stop.
     pub stop: bool,
+    /// A tap on the device, sent over the controls' connection.
+    pub tap: Option<(Pos, Screen)>,
 }
 
 impl Effects {
@@ -203,6 +209,10 @@ pub trait Tab {
     /// device is followed, for what goes on regardless, as a build does.
     fn outlives_device(&self) -> bool {
         false
+    }
+    /// What it points at on the device's screen, to outline over the mirror.
+    fn outline(&self) -> Option<Outline> {
+        None
     }
 }
 
@@ -395,6 +405,7 @@ impl Inspector {
                 Box::new(network::Network::default()),
                 Box::new(build::Build::default()),
                 Box::new(actions::AppActions::default()),
+                Box::new(accessibility::Accessibility::default()),
                 Box::new(agent::Agent::default()),
             ],
         );
@@ -479,6 +490,12 @@ impl Inspector {
         if !self.apply(tab, effects) {
             effects.say("Too much at once: Tether is still busy with the inspector's calls.");
         }
+    }
+
+    /// What the tab shown points at on the screen.
+    pub fn outline(&self) -> Option<Outline> {
+        self.device.as_ref()?;
+        self.tabs[self.selected].outline()
     }
 
     /// When the tab shown wants to be asked again.
