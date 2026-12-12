@@ -69,6 +69,8 @@ enum WindowID {
 final class AppModel {
     let environment: AppEnvironment
     let devices: DeviceListModel
+    /// The main window's device canvas: several devices side by side.
+    let deviceCanvas: DeviceCanvasModel
     let activity: ActivityLog
     let server: ServerModel
     /// Remote control from paired iPhones and iPads (Settings ▸ Remote).
@@ -124,6 +126,10 @@ final class AppModel {
         // `-DemoRemote` turns the fake on; it never starts the real server.
         remote = RemoteModel(service: environment.remoteControl, store: store, enabled: options.usesDemo && options.layout.remoteDemo != nil)
         menuBar = MenuBarSetting(store: store, shown: options.layout.showsMenuBar ?? false)
+        deviceCanvas = DeviceCanvasModel(
+            devices: devices, store: store,
+            showsAtLaunch: options.usesDemo && DemoContent.wantsCanvas(options: options)
+        )
         let helper = AgentSetup.executableURL(inAppBundle: Bundle.main.bundleURL)
         // The demo starts from a fixed mix of states, so its screenshots never depend on this Mac.
         agentClients = AgentClientsModel(
@@ -185,7 +191,10 @@ final class AppModel {
             await self?.devices.loadCatalogs()
             for await list in deviceUpdates {
                 guard let self else { return }
+                let previousList = self.devices.devices
+                let previousSelection = self.devices.selection
                 self.devices.apply(list)
+                self.deviceCanvas.devicesChanged(from: previousList, to: self.devices.devices, previousSelection: previousSelection)
                 self.syncMirrors(with: list)
                 if let setup = self.deviceControlSetup, let device = list.first(where: { $0.id == setup.device.id }) {
                     setup.update(device)

@@ -16,10 +16,27 @@ import TetherSimulator
 /// `-DemoAndroid YES`: the demo also lists a stopped Android emulator, "Test Pixel", for its
 /// Edit… and Duplicate… sheets (`-DemoEmulatorSheet`). `-DemoAndroid running` lists it running,
 /// with two snapshots for the Settings tab's Snapshots card.
+///
+/// `-DemoCanvas YES`: the main window opens on the device canvas with four running devices of
+/// different kinds: the iPhone, the iPad (started), a watch and an Android emulator.
 enum DemoContent {
     static let longContentKey = "DemoLongContent"
     static let duoKey = "DemoDuo"
     static let androidKey = "DemoAndroid"
+    static let canvasKey = "DemoCanvas"
+
+    /// Whether `-DemoCanvas` asks for the device canvas and its devices.
+    static func wantsCanvas(options: LaunchOptions = .current, defaults: UserDefaults = .standard) -> Bool {
+        !options.isTestHost && (options.layout.opensDeviceCanvas || defaults.bool(forKey: canvasKey))
+    }
+
+    /// The running watch `-DemoCanvas` lists.
+    static func watch(backendID: String = "fake") -> DeviceDescriptor {
+        DeviceDescriptor(
+            id: "FAKE-WATCH", name: "Fake Apple Watch", kind: .simulator, platform: .watchOS, osVersion: "27.0",
+            modelName: "Apple Watch Ultra 3 (49mm)", modelIdentifier: "Watch7,12", state: .booted, backendID: backendID
+        )
+    }
 
     /// Whether `-DemoAndroid` asks for the Android emulator.
     static func wantsAndroid(options: LaunchOptions = .current, defaults: UserDefaults = .standard) -> Bool {
@@ -69,15 +86,26 @@ enum DemoContent {
     static func backend(options: LaunchOptions = .current, defaults: UserDefaults = .standard) -> any DeviceBackend {
         var devices = FakeBackend.sampleDevices()
         if wantsDuo(options: options, defaults: defaults) { devices.append(FakeBackend.sampleFoldable()) }
-        let running = wantsRunningAndroid(options: options, defaults: defaults)
-        if wantsAndroid(options: options, defaults: defaults) {
+        let canvas = wantsCanvas(options: options, defaults: defaults)
+        let running = canvas || wantsRunningAndroid(options: options, defaults: defaults)
+        if canvas {
+            if let iPad = devices.firstIndex(where: { $0.platform == .iPadOS }) { devices[iPad].state = .booted }
+            devices.insert(watch(), at: min(2, devices.count))
+        }
+        if canvas || wantsAndroid(options: options, defaults: defaults) {
             var emulator = androidEmulator()
             if running { emulator.state = .booted }
             devices.append(emulator)
         }
         let fake = FakeBackend(devices: devices, simulatorAppActions: appActions) { device in
+            if device.platform == .watchOS {
+                return FakeSession(device: device, pixelSize: CGSize(width: 410, height: 502), scale: 2)
+            }
             guard running, device.id.rawValue == "Test_Pixel" else { return nil }
-            let session = FakeSession(device: device)
+            // On the canvas the emulator has a Pixel's tall screen, to stand apart from the iPhone.
+            let session = canvas
+                ? FakeSession(device: device, pixelSize: CGSize(width: 1080, height: 2424), scale: 2.625)
+                : FakeSession(device: device)
             session.setSnapshots(androidSnapshots)
             return session
         }

@@ -247,6 +247,18 @@ struct MirrorGeometry: Equatable, Sendable {
         )
     }
 
+    /// The device body's rectangle in the view, drawn flat: what the device canvas outlines
+    /// when the device is selected. Without the frame it is the screen's.
+    var bodyViewRect: CGRect {
+        let upright = orientation.uprightRect(for: bodyInCanvas, in: canvasSize)
+        return CGRect(
+            x: canvasRect.minX + upright.minX * scale,
+            y: canvasRect.minY + upright.minY * scale,
+            width: upright.width * scale,
+            height: upright.height * scale
+        )
+    }
+
     // MARK: The drawn device
 
     /// The button or other control of the drawn device under `viewPoint`.

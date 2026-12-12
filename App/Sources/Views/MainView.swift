@@ -14,6 +14,7 @@ struct MainView: View {
     var body: some View {
         @Bindable var devices = model.devices
         let device = model.selectedDevice
+        let canvas = model.deviceCanvas
         // The sidebar and the inspector keep their widths; the canvas between them takes every
         // change of window width, down to room for the toolbar's overflow button. Neither pane
         // closes on its own.
@@ -21,10 +22,16 @@ struct MainView: View {
             DeviceSidebar()
                 .navigationSplitViewColumnWidth(WindowLayout.sidebarWidth)
         } detail: {
-            DeviceDetailView(window: window)
+            Group {
+                if canvas.isShown {
+                    DeviceCanvasView(canvas: canvas, window: window)
+                } else {
+                    DeviceDetailView(window: window)
+                }
+            }
                 .frame(minWidth: WindowLayout.minimumCanvasWidth, maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle(device?.name ?? "Tether")
-                .navigationSubtitle(model.titleSubtitle(of: device))
+                .navigationTitle(canvas.isShown ? "Canvas" : device?.name ?? "Tether")
+                .navigationSubtitle(canvas.isShown ? canvas.subtitle : model.titleSubtitle(of: device))
                 .toolbar {
                     CanvasToolbar(window: window, device: device)
                 }
@@ -42,6 +49,10 @@ struct MainView: View {
         }
         .focusedSceneValue(\.commandTarget, CommandTarget(deviceID: device?.id, window: window))
         .tracksDevice(device, in: window)
+        // Choosing a device on the canvas brings it into view; choosing another one leaves the
+        // canvas for it.
+        .onChange(of: devices.selection) { _, selection in canvas.selectionChanged(to: selection) }
+        .onAppear { window.deviceCanvas = canvas }
         .alert(
             "Something Went Wrong",
             isPresented: Binding(

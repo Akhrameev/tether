@@ -41,6 +41,12 @@ final class MirrorNSView: NSView {
         var activeDisplayIsCover: Bool?
         /// Explicit fold axis reported by the session's `ActiveDisplay`, if any.
         var activeDisplayFoldAxis: FoldAxis?
+        /// Drawn on the main window's device canvas (`DeviceCanvasNSView`), which sizes this view
+        /// to the device's place and owns zooming and panning: `zoom` is the canvas's scale for
+        /// this device and applies at once, without the zoom animation; the view never pans or
+        /// resizes the window; and the scrolls and pinches it does not use for the device (those
+        /// that start off the screen, and ⌘-scrolling) go on to the canvas.
+        var isOnDeviceCanvas = false
     }
 
     var onInput: ((InputEvent) -> Void)?
@@ -61,6 +67,10 @@ final class MirrorNSView: NSView {
     var onDropApps: (([URL]) -> Void)?
     /// A launch-argument script asks for a capture (see `PointerScript`).
     var onScriptCommand: ((PointerScript.Command) -> Void)?
+    /// The upright drawing this view draws the device in changed size (it turned, changed
+    /// screens, or its live screen arrived), in device points; `isLive` is true when the size
+    /// comes from the live screen rather than `placeholderDisplaySize`. For the device canvas.
+    var onDrawingSizeChange: ((CGSize, _ isLive: Bool) -> Void)?
 
     /// The tool that takes mouse input instead of the device, or nil. See `CanvasPointerTool`.
     var pointerTool: (any CanvasPointerTool)? {
@@ -145,6 +155,17 @@ final class MirrorNSView: NSView {
     var isModelMoving: Bool { modelLayers?.isMoving == true }
     /// View points per device point, as last laid out.
     var drawnScale: CGFloat? { geometry?.scale }
+    /// The upright drawing the device is drawn in, in device points: the size the device canvas
+    /// places the view at (see `onDrawingSizeChange`).
+    private(set) var drawingSize: CGSize?
+    private var reportedDrawing: (size: CGSize, isLive: Bool)?
+    /// On the device canvas, whether the scroll going on is the canvas's; nil before the first.
+    private var scrollGoesToCanvas: Bool?
+    /// The device's body in the view, and its corner radius, for the canvas's selection outline.
+    var bodyOutline: (rect: CGRect, cornerRadius: CGFloat)? {
+        guard let geometry, !geometry.isEmpty else { return nil }
+        return (geometry.bodyViewRect, geometry.shape.bodyCornerRadius * geometry.scale)
+    }
     /// The shape family drawn by the last layout, before the frame setting.
     private var drawnFamily: DeviceShape.Family?
     /// The shape family for the current display, before the frame setting.
@@ -156,7 +177,7 @@ final class MirrorNSView: NSView {
     private var frameTask: Task<Void, Never>?
     private var currentSurface: IOSurface?
     private var alignedCopy: AlignedSurfaceCopy?
-    private var configuration = Configuration()
+    private(set) var configuration = Configuration()
     private var shape: DeviceShape?
     private var geometry: MirrorGeometry?
     private var pan = CGPoint.zero
@@ -247,7 +268,7 @@ final class MirrorNSView: NSView {
         if new.device?.id != old.device?.id {
             pan = .zero
             stopZoomAnimation()
-        } else if !new.isCompact, new.zoom != old.zoom {
+        } else if !new.isCompact, !new.isOnDeviceCanvas, new.zoom != old.zoom {
             startZoomAnimation()
         }
         if new.isCompact, new.compactResizeRequest != old.compactResizeRequest, case .scale(let scale) = new.zoom {
@@ -504,12 +525,14 @@ final class MirrorNSView: NSView {
         let foldAxis: FoldAxis? = configuration.activeDisplayFoldAxis
             ?? (baseFamily == .androidFoldableInner ? .vertical : nil)
         let viewport = fitViewport
-        let fitScale = MirrorGeometry.fitScale(uprightCanvas: windowCanvas(displaySize: size, shape: shape), in: viewport.size)
+        let upright = windowCanvas(displaySize: size, shape: shape)
+        drawingSize = upright
+        let fitScale = MirrorGeometry.fitScale(uprightCanvas: upright, in: viewport.size)
         let targetScale: CGFloat = switch configuration.isCompact ? .fit : configuration.zoom {
         case .fit: fitScale
         case .scale(let scale): scale
         }
-        let drawing = animatedZoom(to: targetScale)
+        let drawing = configuration.isOnDeviceCanvas ? (scale: targetScale, pan: CGPoint.zero) : animatedZoom(to: targetScale)
         var geometry = MirrorGeometry(
             displaySize: size,
             shape: shape,
@@ -579,6 +602,11 @@ final class MirrorNSView: NSView {
         if reportedZoomBeyondFit != zoomBeyondFit {
             reportedZoomBeyondFit = zoomBeyondFit
             onZoomBeyondFitChange?(zoomBeyondFit)
+        }
+        let isLive = display != nil
+        if reportedDrawing?.size != upright || reportedDrawing?.isLive != isLive {
+            reportedDrawing = (upright, isLive)
+            onDrawingSizeChange?(upright, isLive)
         }
         if configuration.sizesWindowToDevice, !hasSizedWindow, window != nil, !geometry.isEmpty {
             hasSizedWindow = true
@@ -1102,7 +1130,8 @@ final class MirrorNSView: NSView {
     }
 
     private var canPan: Bool {
-        !configuration.isCompact && configuration.zoom != .fit && display != nil && geometry?.canPan == true
+        !configuration.isCompact && !configuration.isOnDeviceCanvas && configuration.zoom != .fit && display != nil
+            && geometry?.canPan == true
     }
 
     private func moveCanvas(by delta: CGVector) {
@@ -1267,6 +1296,10 @@ final class MirrorNSView: NSView {
 
     /// Two-finger scrolling and the scroll wheel drag the content with one finger.
     override func scrollWheel(with event: NSEvent) {
+        if configuration.isOnDeviceCanvas, canvasTakesScroll(event) {
+            super.scrollWheel(with: event)
+            return
+        }
         guard pointerTool == nil, openingPreview == nil, let geometry, !geometry.isEmpty, pinch.isActive == false,
               case .none = pointer, longPressRelease == nil
         else { return }
@@ -1306,6 +1339,19 @@ final class MirrorNSView: NSView {
         }
     }
 
+    /// On the device canvas, whether the canvas takes this scroll (it pans, or zooms with ⌘)
+    /// rather than the device: a scroll that starts off the screen or with ⌘ held, or one that
+    /// started elsewhere and came over the device as the canvas moved under the pointer.
+    private func canvasTakesScroll(_ event: NSEvent) -> Bool {
+        let phase = GesturePhase(event.phase)
+        let starts = phase == .began || (phase == .none && GesturePhase(event.momentumPhase) == .none)
+        if starts, !scroll.isActive {
+            let onScreen = geometry.map { !$0.isEmpty && $0.displayPoint(for: location(of: event)) != nil } ?? false
+            scrollGoesToCanvas = event.modifierFlags.contains(.command) || !onScreen
+        }
+        return scrollGoesToCanvas ?? true
+    }
+
     private static let upArrowKeyCode: UInt16 = 126
     private static let downArrowKeyCode: UInt16 = 125
 
@@ -1317,6 +1363,15 @@ final class MirrorNSView: NSView {
     // MARK: Pinch and rotate
 
     override func magnify(with event: NSEvent) {
+        // On the device canvas, a pinch the device does not take zooms the canvas: one that
+        // starts off the screen, or that the canvas started before the device came under it.
+        if configuration.isOnDeviceCanvas, !pinch.isActive,
+           !configuration.canMultiTouch || pointerTool != nil || !event.phase.contains(.began)
+            || geometry.map({ $0.isEmpty || $0.displayPoint(for: location(of: event)) == nil }) ?? true
+        {
+            super.magnify(with: event)
+            return
+        }
         guard pointerTool == nil, openingPreview == nil, configuration.canMultiTouch, let geometry, !geometry.isEmpty,
               case .none = pointer
         else { return }

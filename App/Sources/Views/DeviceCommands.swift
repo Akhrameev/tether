@@ -150,6 +150,9 @@ struct DeviceCommands: Commands {
             }
             .menuShortcut(.openInNewWindow)
             .disabled(device?.isBooted != true)
+            if let device, let canvas = target?.window.deviceCanvas {
+                DeviceCanvasMembershipButton(canvas: canvas, device: device)
+            }
             if let device, model.devices.canManage(device) {
                 Button("Rename…") {
                     model.devices.selection = device.id
@@ -219,7 +222,17 @@ struct DeviceCommands: Commands {
 
         CommandGroup(after: .toolbar) {
             let window = target?.window
-            let canZoom = mirror?.phase == .live && mirror?.display != nil && window != nil
+            if let canvas = window?.deviceCanvas {
+                Button(canvas.isShown ? "Hide Canvas" : "Show Canvas") { canvas.toggle() }
+                    .menuShortcut(.showDeviceCanvas)
+                Menu("Add Device to Canvas") { DeviceCanvasAddItems(canvas: canvas) }
+                Button("Arrange Devices") { canvas.arrange() }
+                    .disabled(!canvas.isShown || canvas.shownDevices.isEmpty)
+                Divider()
+            }
+            // The device canvas zooms as a whole, whatever its devices show.
+            let canZoom = window?.showsDeviceCanvas == true
+                || mirror?.phase == .live && mirror?.display != nil && window != nil
             Button("Zoom In") { window?.zoomIn() }
                 .menuShortcut(.zoomIn)
                 .disabled(!canZoom || window?.canZoomIn != true)

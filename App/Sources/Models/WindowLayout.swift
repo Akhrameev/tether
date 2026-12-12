@@ -36,6 +36,8 @@ enum CanvasToolbarGroup: Int, CaseIterable, Comparable {
     case window
     /// Capture Keyboard.
     case input
+    /// Show or hide the device canvas (main window only).
+    case deviceCanvas
     /// Hide or Show Inspector.
     case inspector
 
@@ -43,7 +45,7 @@ enum CanvasToolbarGroup: Int, CaseIterable, Comparable {
     var overflowRank: Int {
         switch self {
         case .zoom, .window: 0
-        case .input: 1
+        case .input, .deviceCanvas: 1
         case .inspector: 2
         }
     }

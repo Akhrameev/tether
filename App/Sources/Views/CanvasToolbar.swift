@@ -13,6 +13,13 @@ struct CanvasToolbar: ToolbarContent {
     var offersCompactWindow = true
 
     var body: some ToolbarContent {
+        if let canvas = window.deviceCanvas {
+            ToolbarItem(placement: .primaryAction) {
+                DeviceCanvasToggle(canvas: canvas)
+            }
+            .overflowPriority(.deviceCanvas)
+        }
+
         ToolbarItem(placement: .primaryAction) {
             CaptureKeyboardToggle(window: window, device: device)
         }
@@ -82,6 +89,19 @@ struct CaptureKeyboardToggle: View {
     }
 }
 
+/// Shows several devices side by side on the device canvas, or the selected one alone.
+struct DeviceCanvasToggle: View {
+    let canvas: DeviceCanvasModel
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { canvas.isShown }, set: { $0 ? canvas.show() : canvas.hide() })) {
+            Label("Canvas", systemImage: "rectangle.3.group")
+        }
+        .toggleStyle(.button)
+        .help(canvas.isShown ? "Show the Selected Device Alone" : "Show Devices Side by Side")
+    }
+}
+
 /// Draws the device around its screen, or the screen alone.
 struct DeviceFrameToggle: View {
     var platform: DevicePlatform?
@@ -104,7 +124,8 @@ struct ZoomControl: View {
 
     var body: some View {
         let mirror = device.flatMap { model.existingMirror(for: $0.id) }
-        let hasPicture = mirror?.phase == .live && mirror?.display != nil
+        // The device canvas zooms as a whole, whatever its devices show.
+        let hasPicture = window.showsDeviceCanvas || mirror?.phase == .live && mirror?.display != nil
         ControlGroup {
             Button {
                 window.zoomOut()

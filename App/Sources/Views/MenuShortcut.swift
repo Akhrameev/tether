@@ -46,6 +46,7 @@ enum MenuShortcut: CaseIterable {
     case physicalSize
     case zoomToFit
     case toggleInspector
+    case showDeviceCanvas
 
     var shortcut: KeyboardShortcut {
         switch self {
@@ -80,6 +81,7 @@ enum MenuShortcut: CaseIterable {
         case .physicalSize: KeyboardShortcut("1", modifiers: .command)
         case .zoomToFit: KeyboardShortcut("9", modifiers: .command)
         case .toggleInspector: InspectorShortcut.toggle
+        case .showDeviceCanvas: KeyboardShortcut("c", modifiers: [.command, .shift])
         }
     }
 

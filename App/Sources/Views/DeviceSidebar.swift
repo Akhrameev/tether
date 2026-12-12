@@ -214,6 +214,7 @@ struct DeviceContextMenu: View {
         let busy = devices.isTransitioning(device.id)
         Button("Open in New Window") { model.openDeviceWindow(device.id, openWindow) }
             .disabled(!device.isBooted)
+        DeviceCanvasMembershipButton(canvas: model.deviceCanvas, device: device)
         Button("Reconnect") { mirror?.reconnect() }
             .disabled(mirror == nil)
         Button("Stop Mirroring") { mirror?.stopMirroring() }

@@ -27,6 +27,9 @@ final class WindowState {
     let deviceSettings = DeviceMenuSettings()
     /// Measure, the design image and highlights over this window's screen.
     let designTools = DesignToolsState()
+    /// The main window's device canvas; nil in other windows. While it shows, the zoom commands
+    /// zoom the canvas.
+    var deviceCanvas: DeviceCanvasModel?
     @ObservationIgnored var zoomMemory: ZoomMemory = .shared
     @ObservationIgnored private var hasHandledInitialSizing = false
 
@@ -55,30 +58,51 @@ final class WindowState {
         return effectiveScale
     }
 
-    var canZoomIn: Bool { ZoomLevels.zoomIn(from: scaleForZoomStep) != nil }
-    var canZoomOut: Bool { ZoomLevels.zoomOut(from: scaleForZoomStep) != nil }
+    /// Whether the window shows the device canvas rather than one device.
+    var showsDeviceCanvas: Bool { deviceCanvas?.isShown == true }
+
+    var canZoomIn: Bool {
+        if let canvas = shownCanvas { return canvas.canZoomIn }
+        return ZoomLevels.zoomIn(from: scaleForZoomStep) != nil
+    }
+
+    var canZoomOut: Bool {
+        if let canvas = shownCanvas { return canvas.canZoomOut }
+        return ZoomLevels.zoomOut(from: scaleForZoomStep) != nil
+    }
+
+    private var shownCanvas: DeviceCanvasModel? { showsDeviceCanvas ? deviceCanvas : nil }
 
     func zoomIn() {
+        if let canvas = shownCanvas { return canvas.zoomIn() }
         guard let scale = ZoomLevels.zoomIn(from: scaleForZoomStep) else { return }
         setZoom(.scale(scale))
     }
 
     func zoomOut() {
+        if let canvas = shownCanvas { return canvas.zoomOut() }
         guard let scale = ZoomLevels.zoomOut(from: scaleForZoomStep) else { return }
         setZoom(.scale(scale))
     }
 
-    func actualSize() { setZoom(.scale(1)) }
+    func actualSize() {
+        if let canvas = shownCanvas { return canvas.actualSize() }
+        setZoom(.scale(1))
+    }
 
     /// The device at its real size on this Mac's screen; `scale` comes from `PhysicalSize`.
     /// Nil (a screen that does not report its size) leaves the zoom as it is.
     func physicalSize(scale: CGFloat?) {
+        if let canvas = shownCanvas { return canvas.physicalSize(scale: scale) }
         guard let scale, scale.isFinite, scale > 0 else { return }
         setZoom(.scale(scale))
     }
 
     /// Follow the window's size from now on.
-    func fitToWindow() { setZoom(.fit) }
+    func fitToWindow() {
+        if let canvas = shownCanvas { return canvas.zoomToFit() }
+        setZoom(.fit)
+    }
 
     /// Shows another device, at the zoom it was last shown at.
     func show(_ id: DeviceID?) {

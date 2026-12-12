@@ -204,25 +204,14 @@ struct MirrorSurface: NSViewRepresentable {
     let mirror: MirrorModel
     let window: WindowState
     let bottomFitInset: CGFloat
-    @AppStorage(Preferences.showDeviceFrame) private var showsFrame = true
-    @AppStorage(Preferences.showTouches) private var showsTouches = true
-    @AppStorage(Preferences.keyboardCapturePolicy) private var shortcutPolicy = KeyboardCapturePolicy.default.rawValue
-    @AppStorage(Preferences.showGrid) private var showsGrid = false
-    @AppStorage(Preferences.gridSpacing) private var gridSpacing = GridSettings.defaultSpacing
-    @AppStorage(Preferences.gridColor) private var gridColor = GridSettings.defaultColor
-    @AppStorage(Preferences.gridOpacity) private var gridOpacity = GridSettings.defaultOpacity
-    @AppStorage(Preferences.showRulers) private var showsRulers = false
+    private let preferences = MirrorDrawingPreferences()
     @Environment(AppModel.self) private var appModel: AppModel?
 
     func makeNSView(context: Context) -> MirrorNSView {
         let view = MirrorNSView()
         // Recording the fold (`-DemoFoldClip`) moves the foldable's model a fixed step per frame.
         view.stepsModelByHand = LaunchOptions.current.layout.foldClipFolder != nil
-        view.onInput = { [weak mirror] in mirror?.send($0) }
-        view.onControl = { [weak mirror] in mirror?.click($0) }
-        view.controlHelp = { [weak mirror] control in mirror.map { control.help(on: $0.device) } ?? control.title }
-        view.onPaste = { [weak mirror] in mirror?.pasteText($0) }
-        view.onCopy = { [weak mirror] in mirror?.copyScreen() }
+        view.connect(to: mirror)
         view.onScaleChange = { [weak window] scale in
             // Not during the layout pass that reported it.
             DispatchQueue.main.async { window?.setEffectiveScale(scale) }
@@ -233,41 +222,19 @@ struct MirrorSurface: NSViewRepresentable {
         view.claimInitialDeviceSizing = { [weak window] in window?.claimInitialDeviceSizing() == true }
         view.onReleaseKeyboard = { [weak window] in window?.capturesKeyboard = false }
         view.onDropDesignImage = { [weak window] url in window?.designTools.loadComparison(from: url) }
-        view.acceptsAppDrop = { [weak mirror] urls in mirror?.acceptsAppDrop(urls) == true }
-        view.onDropApps = { [weak mirror] urls in mirror?.installDroppedApps(urls) }
-        view.onScriptCommand = { [weak mirror] command in
-            switch command {
-            case .screenshot: mirror?.saveScreenshot(withFrame: false)
-            case .screenshotWithFrame: mirror?.saveScreenshot(withFrame: true)
-            case .record: mirror?.toggleRecording()
-            }
-        }
         return view
     }
 
     func updateNSView(_ view: MirrorNSView, context: Context) {
         view.show(mirror.phase == .live ? mirror.display : nil)
-        view.configure(MirrorNSView.Configuration(
-            device: mirror.device,
-            orientation: mirror.orientation,
-            showsFrame: showsFrame,
-            showsTouches: showsTouches,
-            zoom: window.zoom,
-            canMultiTouch: mirror.canMultiTouch,
-            hasDigitalCrown: mirror.hasDigitalCrown,
-            isCompact: window.isCompact,
-            compactResizeRequest: window.compactResizeRequest,
-            sizesWindowToDevice: window.isDeviceWindow,
-            bottomFitInset: bottomFitInset,
-            placeholderDisplaySize: mirror.device.placeholderScreenSize,
-            capturesKeyboard: window.capturesKeyboard && mirror.canType,
-            shortcutPolicy: KeyboardCapturePolicy(rawValue: shortcutPolicy) ?? .default,
-            designOverlay: designOverlay,
-            hingeAngle: mirror.hingeAngle,
-            isFolding: mirror.pendingFold != nil,
-            activeDisplayIsCover: mirror.activeDisplay?.isCover,
-            activeDisplayFoldAxis: mirror.activeDisplay?.foldAxis
-        ))
+        var configuration = preferences.configuration(for: mirror, designTools: window.designTools)
+        configuration.zoom = window.zoom
+        configuration.isCompact = window.isCompact
+        configuration.compactResizeRequest = window.compactResizeRequest
+        configuration.sizesWindowToDevice = window.isDeviceWindow
+        configuration.bottomFitInset = bottomFitInset
+        configuration.capturesKeyboard = window.capturesKeyboard && mirror.canType
+        view.configure(configuration)
         view.pointerTool = window.designTools.pointerTool
         // The Web Inspector's element picker takes the mouse while its page is in inspect mode.
         if window.designTools.pointerTool == nil, let picker = appModel?.environment.webInspector?.picker(for: mirror.device.id) {
@@ -275,8 +242,46 @@ struct MirrorSurface: NSViewRepresentable {
         }
     }
 
-    private var designOverlay: DesignOverlayConfiguration {
-        let tools = window.designTools
+    static func dismantleNSView(_ view: MirrorNSView, coordinator: ()) {
+        view.stop()
+    }
+}
+
+/// The preferences a mirror is drawn with, read by `MirrorSurface` and the device canvas.
+struct MirrorDrawingPreferences: DynamicProperty {
+    @AppStorage(Preferences.showDeviceFrame) var showsFrame = true
+    @AppStorage(Preferences.showTouches) var showsTouches = true
+    @AppStorage(Preferences.keyboardCapturePolicy) private var shortcutPolicy = KeyboardCapturePolicy.default.rawValue
+    @AppStorage(Preferences.showGrid) private var showsGrid = false
+    @AppStorage(Preferences.gridSpacing) private var gridSpacing = GridSettings.defaultSpacing
+    @AppStorage(Preferences.gridColor) private var gridColor = GridSettings.defaultColor
+    @AppStorage(Preferences.gridOpacity) private var gridOpacity = GridSettings.defaultOpacity
+    @AppStorage(Preferences.showRulers) private var showsRulers = false
+
+    /// How to draw `mirror`'s device with these preferences, with `designTools` over its screen
+    /// (nil for none), before the window's zoom and keyboard capture are applied.
+    @MainActor
+    func configuration(for mirror: MirrorModel, designTools: DesignToolsState?) -> MirrorNSView.Configuration {
+        MirrorNSView.Configuration(
+            device: mirror.device,
+            orientation: mirror.orientation,
+            showsFrame: showsFrame,
+            showsTouches: showsTouches,
+            canMultiTouch: mirror.canMultiTouch,
+            hasDigitalCrown: mirror.hasDigitalCrown,
+            placeholderDisplaySize: mirror.device.placeholderScreenSize,
+            shortcutPolicy: KeyboardCapturePolicy(rawValue: shortcutPolicy) ?? .default,
+            designOverlay: designTools.map { designOverlay($0, pixelsPerPoint: mirror.displayInfo.map { CGFloat($0.scale) } ?? 3) }
+                ?? DesignOverlayConfiguration(),
+            hingeAngle: mirror.hingeAngle,
+            isFolding: mirror.pendingFold != nil,
+            activeDisplayIsCover: mirror.activeDisplay?.isCover,
+            activeDisplayFoldAxis: mirror.activeDisplay?.foldAxis
+        )
+    }
+
+    @MainActor
+    private func designOverlay(_ tools: DesignToolsState, pixelsPerPoint: CGFloat) -> DesignOverlayConfiguration {
         let comparison = tools.comparison.flatMap { design in
             design.isVisible
                 ? DesignOverlayConfiguration.Comparison(image: design.image, size: design.size, opacity: design.opacity, blend: design.blend)
@@ -289,12 +294,29 @@ struct MirrorSurface: NSViewRepresentable {
             showsRulers: showsRulers,
             comparison: comparison,
             highlights: tools.highlights,
-            pixelsPerPoint: mirror.displayInfo.map { CGFloat($0.scale) } ?? 3
+            pixelsPerPoint: pixelsPerPoint
         )
     }
+}
 
-    static func dismantleNSView(_ view: MirrorNSView, coordinator: ()) {
-        view.stop()
+extension MirrorNSView {
+    /// Sends what is done in the view to `mirror`'s device: input, the drawn frame's buttons,
+    /// pasting and copying, dropped apps and the demo's pointer script.
+    func connect(to mirror: MirrorModel) {
+        onInput = { [weak mirror] in mirror?.send($0) }
+        onControl = { [weak mirror] in mirror?.click($0) }
+        controlHelp = { [weak mirror] control in mirror.map { control.help(on: $0.device) } ?? control.title }
+        onPaste = { [weak mirror] in mirror?.pasteText($0) }
+        onCopy = { [weak mirror] in mirror?.copyScreen() }
+        acceptsAppDrop = { [weak mirror] urls in mirror?.acceptsAppDrop(urls) == true }
+        onDropApps = { [weak mirror] urls in mirror?.installDroppedApps(urls) }
+        onScriptCommand = { [weak mirror] command in
+            switch command {
+            case .screenshot: mirror?.saveScreenshot(withFrame: false)
+            case .screenshotWithFrame: mirror?.saveScreenshot(withFrame: true)
+            case .record: mirror?.toggleRecording()
+            }
+        }
     }
 }
 

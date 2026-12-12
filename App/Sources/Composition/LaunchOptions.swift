@@ -138,6 +138,8 @@ struct HeadlessOptions: Equatable, Sendable {
 /// - `-DemoWindowSize 700x600`: the main window's size in points (clamped to its minimum).
 /// - `-DemoSidebar hidden` / `-DemoInspector hidden`: start with that pane closed.
 /// - `-DemoCompact YES`: replace the main window with the compact window for the selected device.
+/// - `-DemoCanvas YES`: open the main window on the device canvas, with four running devices of
+///   different kinds (see `DemoContent`).
 /// - `-DemoTheme <id>`: select a theme (`system` for the default) before any window shows.
 /// - `-DemoSettingsTab general|appearance|simulators|capture|agents|remote|advanced`: the pane Settings
 ///   opens on. The old tab names still work (`mcp` opens Agents).
@@ -168,6 +170,7 @@ struct LayoutLaunchOptions: Equatable, Sendable {
     var showsSidebar: Bool?
     var showsInspector: Bool?
     var opensCompactWindow = false
+    var opensDeviceCanvas = false
     var themeID: String?
     var settingsTab: String?
     var settingsSearch: String?
@@ -197,6 +200,7 @@ struct LayoutLaunchOptions: Equatable, Sendable {
         showsSidebar = flag("DemoSidebar")
         showsInspector = flag("DemoInspector")
         opensCompactWindow = flag("DemoCompact") ?? false
+        opensDeviceCanvas = flag("DemoCanvas") ?? false
         themeID = value("DemoTheme")?.lowercased()
         settingsTab = value("DemoSettingsTab")?.lowercased()
         settingsSearch = value("DemoSettingsSearch")
