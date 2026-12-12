@@ -61,6 +61,15 @@ the box it is drawn in. `--native` starts from every device pixel instead, so th
 sharp as that box allows. `--device` picks the device, as for `tether screenshot`, and after
 `tether connect` it shows a device on the other Mac.
 
+When the terminal reports its size in pixels, the screen is drawn inside its device, as the Mac
+app's mirror window draws it: the dark body with its rounded corners, the Dynamic Island, notch or
+camera hole, and the Home button of the phones that have one. The body is a second image laid over
+the screen's, drawn from the device's model and the screen's size in points that each
+`watch_frame` line gives, and sent again only when the window, the device or its orientation
+changes, so it costs nothing per frame. A turned device's body is turned with it, without the
+cutout. Against an older Tether, which does not say what the device is, the body is a plain
+rounded one; a terminal that does not report pixels shows the screen alone.
+
 Each frame is a `watch_frame` call that names the frame already on screen, so while the screen is
 still Tether answers in a few bytes instead of sending the picture again. Tether's activity list
 shows the whole view as one entry, "Watching the screen", from the first frame until a few seconds

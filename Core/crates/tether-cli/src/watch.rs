@@ -8,6 +8,7 @@
 //! `screenshot` calls instead, and frames are compared here. One call is in flight at a time, on a
 //! thread of its own, so a slow one never delays quitting.
 
+mod frame;
 mod kitty;
 mod spool;
 mod tty;
@@ -21,7 +22,8 @@ use serde_json::{Map, Value, json};
 
 use crate::render;
 use crate::session::{Failure, Options, Session, exit, has_property};
-use kitty::{Answer, Cells, Medium, Payload, Window};
+use frame::{Area, Bezel, Device, Layout};
+use kitty::{Answer, Cells, Medium, Payload, Spot, Window};
 use spool::Spool;
 
 pub const DEFAULT_FPS: u32 = 10;
@@ -32,6 +34,9 @@ const FRAME_TOOL: &str = "watch_frame";
 const SCREENSHOT_TOOL: &str = "screenshot";
 /// The image and placement every frame is drawn as ("teth"), unlikely to be another program's.
 const IMAGE: u32 = 0x7465_7468;
+/// The device's body drawn around the screen, above it.
+const BEZEL: u32 = IMAGE + 1;
+const BEZEL_Z: i32 = 1;
 const PLACEMENT: u32 = 1;
 /// The longest one wait for a frame, so that a lost wake-up only delays it.
 const LONGEST_WAIT: Duration = Duration::from_millis(200);
@@ -87,13 +92,45 @@ enum Frame {
     Unchanged,
 }
 
+/// What a frame says about the screen besides its pixels, when the Tether that sent it says it.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Meta {
+    /// The screen's size in points, as the image shows it.
+    points: Option<(f64, f64)>,
+    device: Device,
+}
+
+/// One frame and what came with it.
+#[derive(Debug, Clone, PartialEq)]
+struct Got {
+    frame: Frame,
+    meta: Meta,
+}
+
+impl From<Frame> for Got {
+    fn from(frame: Frame) -> Self {
+        Self {
+            frame,
+            meta: Meta::default(),
+        }
+    }
+}
+
 /// Where the frames come from, one at a time.
 trait Frames {
     /// Starts fetching a frame no larger than `longest_edge` pixels on its longest side, if
     /// given. Only called when none is being fetched.
     fn request(&mut self, longest_edge: Option<u32>);
     /// The frame, if it has arrived.
-    fn take(&mut self) -> Option<Result<Frame, End>>;
+    fn take(&mut self) -> Option<Result<Got, End>>;
+}
+
+/// The rows the device is drawn in: all but the status line.
+fn area(window: Window) -> Area {
+    Area {
+        row: 1,
+        rows: window.rows.saturating_sub(1),
+    }
 }
 
 /// The size limit asked for, worked out again only when the window or the way the image faces
@@ -105,11 +142,18 @@ struct Limit {
 }
 
 impl Limit {
-    fn get(&mut self, window: Window, image: Option<(u32, u32)>) -> Option<u32> {
+    fn get(&mut self, window: Window, image: Option<(u32, u32)>, meta: &Meta) -> Option<u32> {
         let key = (window, image.map(|(width, height)| width > height));
         if self.key != Some(key) {
             self.key = Some(key);
-            self.value = kitty::longest_edge(window, image);
+            self.value = match image {
+                // The box the screen is drawn in, inside its body.
+                Some(image) => {
+                    frame::layout(window, area(window), image, meta.points, &meta.device, true)
+                        .and_then(|layout| kitty::cells_edge(window, layout.screen))
+                }
+                None => kitty::longest_edge(window, None),
+            };
         }
         self.value
     }
@@ -143,10 +187,17 @@ impl Transmission {
 /// The screen while the view is on it: leaves it as it was when dropped, however the view ends.
 struct Shown<'a>(&'a mut dyn Screen);
 
+/// What [`Shown`] writes when the view ends: every image freed, then the screen put back.
+fn restore() -> Vec<u8> {
+    let mut bytes = kitty::delete_image(IMAGE);
+    bytes.extend_from_slice(&kitty::delete_image(BEZEL));
+    bytes.extend_from_slice(LEAVE);
+    bytes
+}
+
 impl Drop for Shown<'_> {
     fn drop(&mut self) {
-        let mut bytes = kitty::delete_image(IMAGE);
-        bytes.extend_from_slice(LEAVE);
+        let bytes = restore();
         // The terminal may be gone; there is nobody to tell.
         let _ = self.0.write(&bytes);
     }
@@ -157,29 +208,74 @@ impl Drop for Shown<'_> {
 struct Drawn {
     png: Vec<u8>,
     size: Option<(u32, u32)>,
+    meta: Meta,
     cells: Option<Cells>,
+    /// The body on screen, sent once for each layout.
+    bezel: Option<Bezel>,
     status: String,
 }
 
 impl Drawn {
+    fn layout(&self, window: Window) -> Option<Layout> {
+        let size = self.size?;
+        frame::layout(
+            window,
+            area(window),
+            size,
+            self.meta.points,
+            &self.meta.device,
+            true,
+        )
+    }
+
     fn image(
         &mut self,
         screen: &mut dyn Screen,
         transmission: &mut Transmission,
     ) -> io::Result<()> {
-        let Some(size) = self.size else {
+        if self.size.is_none() {
             return Ok(());
-        };
-        let cells = kitty::fit(screen.window(), size);
+        }
+        let layout = self.layout(screen.window());
+        let cells = layout.as_ref().map(|layout| layout.screen);
         // A smaller box would leave the edges of the old one behind.
         if self.cells.is_some() && self.cells != cells {
             screen.write(&kitty::remove_placement(IMAGE))?;
         }
         self.cells = cells;
-        match cells {
-            Some(cells) => screen.write(&transmission.frame(&self.png, cells)),
-            None => Ok(()),
+        if let Some(cells) = cells {
+            screen.write(&transmission.frame(&self.png, cells))?;
         }
+        self.body(screen, layout.and_then(|layout| layout.bezel))
+    }
+
+    /// Draws the body around the screen when it is not the one already there.
+    fn body(&mut self, screen: &mut dyn Screen, bezel: Option<Bezel>) -> io::Result<()> {
+        if self.bezel == bezel {
+            return Ok(());
+        }
+        if self.bezel.is_some() {
+            screen.write(&kitty::remove_placement(BEZEL))?;
+        }
+        if let Some(bezel) = &bezel {
+            let pixels = frame::compress(&frame::draw(bezel));
+            let spot = Spot {
+                column: bezel.column,
+                row: bezel.row,
+                x: bezel.x,
+                y: bezel.y,
+            };
+            screen.write(&kitty::rgba(
+                &pixels,
+                (bezel.width, bezel.height),
+                BEZEL,
+                PLACEMENT,
+                spot,
+                BEZEL_Z,
+            ))?;
+        }
+        self.bezel = bezel;
+        Ok(())
     }
 
     /// The dim line on the last row.
@@ -307,7 +403,7 @@ fn draw_frames(
     loop {
         let now = Instant::now();
         if !fetching && schedule.due(now) {
-            frames.request(limit.get(screen.window(), drawn.size));
+            frames.request(limit.get(screen.window(), drawn.size, &drawn.meta));
             fetching = true;
         }
         let timeout = if fetching {
@@ -319,8 +415,10 @@ fn draw_frames(
             Event::Stop(code) => return Ok(End::Stopped(code)),
             Event::Resized => {
                 screen.write(&kitty::remove_placement(IMAGE))?;
+                screen.write(&kitty::remove_placement(BEZEL))?;
                 screen.write(b"\x1b[2J")?;
                 drawn.cells = None;
+                drawn.bezel = None;
                 drawn.status.clear();
                 drawn.image(screen, transmission)?;
                 drawn.status(screen, device, rate.value)?;
@@ -334,12 +432,17 @@ fn draw_frames(
             continue;
         };
         fetching = false;
-        let png = match frame {
-            Ok(Frame::Image(png)) => Some(png),
-            Ok(Frame::Unchanged) => None,
+        let got = match frame {
+            Ok(got) => got,
             Err(end) => return Ok(end),
         };
+        let png = match got.frame {
+            Frame::Image(png) => Some(png),
+            Frame::Unchanged => None,
+        };
         rate.count(Instant::now());
+        // A body that changes (the device was turned or folded) is drawn with the next image.
+        drawn.meta = got.meta;
         if let Some(png) = png.filter(|png| *png != drawn.png) {
             let Some(size) = kitty::png_size(&png) else {
                 return Ok(End::Failed(Failure::new(
@@ -382,20 +485,50 @@ fn without_image() -> End {
     ))
 }
 
+/// The texts of the result's text blocks.
+fn texts(blocks: &[Value]) -> impl Iterator<Item = &str> {
+    blocks
+        .iter()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|block| block.get("text").and_then(Value::as_str))
+}
+
 /// The PNG in the `screenshot` tool's result.
 fn png_of(result: Value) -> Result<Vec<u8>, End> {
     block_data(blocks(&result)?, "image").ok_or_else(without_image)
 }
 
+/// The screen's size in points from the `screenshot` tool's text: "Screen is 402×874 points…".
+fn screenshot_points(result: &Value) -> Option<(f64, f64)> {
+    let blocks = result.get("content").and_then(Value::as_array)?;
+    texts(blocks).find_map(|text| {
+        let size = text.split("Screen is ").nth(1)?.split(" points").next()?;
+        let (width, height) = size.split_once('×')?;
+        Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
+    })
+}
+
+/// What a `watch_frame` line says about the screen and the device; empty from a Tether whose
+/// lines give only the frame.
+fn meta_of(line: &Value) -> Meta {
+    let number = |key: &str| line.get(key).and_then(Value::as_f64).filter(|n| *n > 0.0);
+    let text = |key: &str| line.get(key).and_then(Value::as_str).map(str::to_owned);
+    Meta {
+        points: number("point_width").zip(number("point_height")),
+        device: Device {
+            platform: text("platform"),
+            kind: text("kind"),
+            model: text("model"),
+        },
+    }
+}
+
 /// The frame in a `watch_frame` result, and its token for the next call. An unchanged frame keeps
 /// the token it was asked with.
-fn frame_of(result: Value) -> Result<(Frame, Option<String>), End> {
+fn frame_of(result: Value) -> Result<(Got, Option<String>), End> {
     let blocks = blocks(&result)?;
-    let line: Option<Value> = blocks
-        .iter()
-        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-        .filter_map(|block| block.get("text").and_then(Value::as_str))
-        .find_map(|text| serde_json::from_str(text).ok());
+    let line: Option<Value> = texts(blocks).find_map(|text| serde_json::from_str(text).ok());
+    let meta = line.as_ref().map(meta_of).unwrap_or_default();
     let token = line
         .as_ref()
         .and_then(|line| line.get("frame"))
@@ -407,10 +540,22 @@ fn frame_of(result: Value) -> Result<(Frame, Option<String>), End> {
         .and_then(Value::as_bool)
         == Some(true);
     if unchanged {
-        return Ok((Frame::Unchanged, token));
+        return Ok((
+            Got {
+                frame: Frame::Unchanged,
+                meta,
+            },
+            token,
+        ));
     }
     let png = block_data(blocks, "image").ok_or_else(without_image)?;
-    Ok((Frame::Image(png), token))
+    Ok((
+        Got {
+            frame: Frame::Image(png),
+            meta,
+        },
+        token,
+    ))
 }
 
 /// How the frames are asked for.
@@ -435,7 +580,7 @@ impl Source {
         session: &mut Session,
         longest_edge: Option<u32>,
         have: &mut Option<String>,
-    ) -> Result<Frame, End> {
+    ) -> Result<Got, End> {
         match self {
             Self::WatchFrame(arguments) => {
                 let mut arguments = arguments.clone();
@@ -446,17 +591,25 @@ impl Source {
                     arguments.insert("have".into(), json!(token));
                 }
                 let result = session.call(FRAME_TOOL, arguments).map_err(End::Failed)?;
-                let (frame, token) = frame_of(result)?;
-                if matches!(frame, Frame::Image(_)) || token.is_none() {
+                let (got, token) = frame_of(result)?;
+                if matches!(got.frame, Frame::Image(_)) || token.is_none() {
                     *have = token;
                 }
-                Ok(frame)
+                Ok(got)
             }
-            Self::Screenshot(arguments) => session
-                .call(SCREENSHOT_TOOL, arguments.clone())
-                .map_err(End::Failed)
-                .and_then(png_of)
-                .map(Frame::Image),
+            Self::Screenshot(arguments) => {
+                let result = session
+                    .call(SCREENSHOT_TOOL, arguments.clone())
+                    .map_err(End::Failed)?;
+                let points = screenshot_points(&result);
+                Ok(Got {
+                    frame: Frame::Image(png_of(result)?),
+                    meta: Meta {
+                        points,
+                        device: Device::default(),
+                    },
+                })
+            }
         }
     }
 }
@@ -464,7 +617,7 @@ impl Source {
 /// Frames from Tether, each fetched by a thread that owns the connection.
 struct Fetched {
     ask: Sender<Option<u32>>,
-    got: Receiver<Result<Frame, End>>,
+    got: Receiver<Result<Got, End>>,
 }
 
 impl Fetched {
@@ -494,7 +647,7 @@ impl Frames for Fetched {
         let _ = self.ask.send(longest_edge);
     }
 
-    fn take(&mut self) -> Option<Result<Frame, End>> {
+    fn take(&mut self) -> Option<Result<Got, End>> {
         match self.got.try_recv() {
             Ok(frame) => Some(frame),
             Err(TryRecvError::Empty) => None,
@@ -679,14 +832,12 @@ mod tests {
         }
 
         fn images(&self) -> usize {
-            self.text().matches("\x1b_Ga=T,").count()
+            self.text().matches("\x1b_Ga=T,f=100,").count()
         }
 
         /// The image is freed and the screen put back, at the very end.
         fn assert_restored(&self) {
-            let mut left = kitty::delete_image(IMAGE);
-            left.extend_from_slice(LEAVE);
-            assert!(self.written.ends_with(&left), "{:?}", self.text());
+            assert!(self.written.ends_with(&restore()), "{:?}", self.text());
         }
     }
 
@@ -708,7 +859,7 @@ mod tests {
 
     /// Frames from a script, each there as soon as it is asked for; then the person quits.
     struct FakeFrames {
-        frames: VecDeque<Result<Frame, End>>,
+        frames: VecDeque<Result<Got, End>>,
         asked: usize,
         /// The size limit of each request.
         limits: Vec<Option<u32>>,
@@ -720,6 +871,10 @@ mod tests {
         }
 
         fn of(frames: Vec<Result<Frame, End>>) -> Self {
+            Self::got(frames.into_iter().map(|f| f.map(Got::from)).collect())
+        }
+
+        fn got(frames: Vec<Result<Got, End>>) -> Self {
             Self {
                 frames: frames.into(),
                 asked: 0,
@@ -733,7 +888,7 @@ mod tests {
             self.asked += 1;
             self.limits.push(longest_edge);
         }
-        fn take(&mut self) -> Option<Result<Frame, End>> {
+        fn take(&mut self) -> Option<Result<Got, End>> {
             Some(
                 self.frames
                     .pop_front()
@@ -846,7 +1001,7 @@ mod tests {
             fn request(&mut self, _: Option<u32>) {
                 panic!("on purpose");
             }
-            fn take(&mut self) -> Option<Result<Frame, End>> {
+            fn take(&mut self) -> Option<Result<Got, End>> {
                 None
             }
         }
@@ -971,7 +1126,7 @@ mod tests {
     /// whether it was a file's path.
     fn sent(written: &str) -> Vec<(bool, Vec<u8>)> {
         written
-            .split("\x1b_Ga=T,")
+            .split("\x1b_Ga=T,f=100,")
             .skip(1)
             .map(|rest| {
                 let (keys, rest) = rest.split_once(';').unwrap();
@@ -1039,14 +1194,15 @@ mod tests {
 
     #[test]
     fn frames_are_asked_for_no_larger_than_their_box() {
-        // Cells of 10 by 20 pixels: before the first frame the room (2000 wide), then the 980
-        // pixels a phone's height fills, and no more questions about it while nothing changes.
+        // Cells of 10 by 20 pixels: before the first frame the room (2000 wide), then the 940
+        // pixels a phone's height fills inside its body, and no more questions about it while
+        // nothing changes.
         let mut screen = FakeScreen::new(&[]);
         let mut frames = FakeFrames::new(vec![
             Ok(png(1206, 2622, 0)),
             Ok(png(450, 980, 0)),
             Ok(png(450, 980, 0)),
-            // Turned: the box is now the terminal's whole width.
+            // Turned: the box now takes nearly the terminal's whole width, less the body's sides.
             Ok(png(980, 450, 0)),
         ]);
         view(
@@ -1058,7 +1214,7 @@ mod tests {
         );
         assert_eq!(
             frames.limits,
-            [Some(2000), Some(980), Some(980), Some(980), Some(2000)]
+            [Some(2000), Some(940), Some(940), Some(940), Some(1920)]
         );
 
         // A terminal that does not give its size in pixels is asked nothing new.
@@ -1085,15 +1241,17 @@ mod tests {
             width: 2000,
             height: 1000,
         };
-        assert_eq!(limit.get(wide, Some((402, 874))), Some(980));
+        let meta = Meta::default();
+        // 47 of the 49 rows above the status line: the body takes the rest.
+        assert_eq!(limit.get(wide, Some((402, 874)), &meta), Some(940));
         let taller = Window {
             rows: 100,
             height: 2000,
             ..wide
         };
-        assert_eq!(limit.get(taller, Some((402, 874))), Some(1980));
+        assert_eq!(limit.get(taller, Some((402, 874)), &meta), Some(1900));
         // The same shape at another size does not move it, so frames keep their size.
-        assert_eq!(limit.get(taller, Some((909, 1980))), Some(1980));
+        assert_eq!(limit.get(taller, Some((909, 1980)), &meta), Some(1900));
     }
 
     #[test]
@@ -1136,15 +1294,16 @@ mod tests {
             {"type": "image", "mimeType": "image/png", "data": "aGVsbG8="},
             {"type": "text", "text": r#"{"frame":"00000000000000a1","unchanged":false,"width":402,"height":874}"#},
         ]});
-        let (frame, token) = frame_of(image).unwrap();
-        assert_eq!(frame, Frame::Image(b"hello".to_vec()));
+        let (got, token) = frame_of(image).unwrap();
+        assert_eq!(got.frame, Frame::Image(b"hello".to_vec()));
+        assert_eq!(got.meta, Meta::default());
         assert_eq!(token.as_deref(), Some("00000000000000a1"));
 
         let unchanged = json!({"content": [
             {"type": "text", "text": r#"{"frame":"00000000000000a1","unchanged":true,"width":402,"height":874}"#},
         ]});
-        let (frame, token) = frame_of(unchanged).unwrap();
-        assert_eq!(frame, Frame::Unchanged);
+        let (got, token) = frame_of(unchanged).unwrap();
+        assert_eq!(got.frame, Frame::Unchanged);
         assert_eq!(token.as_deref(), Some("00000000000000a1"));
 
         // Neither an image nor "unchanged": not a frame.

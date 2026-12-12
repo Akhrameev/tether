@@ -39,7 +39,9 @@ pub struct Probes<'a> {
 /// and with `probes`, whether it reads the same image from a temporary file and from a file;
 /// then for its primary device attributes, which every terminal answers: a reply to the last
 /// without one to a graphics query means no to it. The paths are bytes, as the system keeps them.
-pub fn query(probes: Option<Probes>) -> Vec<u8> {
+///
+/// `also` is put before the device attributes query, so that its reply comes before that one too.
+pub fn query(probes: Option<Probes>, also: &[u8]) -> Vec<u8> {
     let mut out = format!("\x1b_Gi={QUERY_ID},s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\").into_bytes();
     if let Some(probes) = probes {
         for (id, medium, path) in [
@@ -55,6 +57,7 @@ pub fn query(probes: Option<Probes>) -> Vec<u8> {
             out.extend_from_slice(b"\x1b\\");
         }
     }
+    out.extend_from_slice(also);
     out.extend_from_slice(b"\x1b[c");
     out
 }
@@ -146,8 +149,14 @@ pub struct Cells {
 /// The largest box of cells above the status line (the last row) that keeps the image's aspect
 /// ratio, centred. `None` when there is no room for it.
 pub fn fit(window: Window, image: (u32, u32)) -> Option<Cells> {
-    let room = window.rows.checked_sub(1).filter(|rows| *rows > 0)?;
-    if window.columns == 0 || image.0 == 0 || image.1 == 0 {
+    fit_in(window, 1, window.rows.checked_sub(1)?, image)
+}
+
+/// The largest box of cells in the `rows` rows from `top` (counted from 1), across the whole
+/// width, that keeps the image's aspect ratio, centred. `None` when there is no room for it.
+pub fn fit_in(window: Window, top: u16, rows: u16, image: (u32, u32)) -> Option<Cells> {
+    let room = rows;
+    if room == 0 || window.rows == 0 || window.columns == 0 || image.0 == 0 || image.1 == 0 {
         return None;
     }
     // Without pixel sizes, take a cell to be twice as tall as it is wide.
@@ -168,7 +177,7 @@ pub fn fit(window: Window, image: (u32, u32)) -> Option<Cells> {
     let rows = cells(image.1, cell_height, room);
     Some(Cells {
         column: 1 + (window.columns - columns) / 2,
-        row: 1 + (room - rows) / 2,
+        row: top + (room - rows) / 2,
         columns,
         rows,
     })
@@ -193,6 +202,17 @@ pub fn longest_edge(window: Window, image: Option<(u32, u32)>) -> Option<u32> {
     };
     let width = f64::from(columns) * cell_width;
     let height = f64::from(rows) * cell_height;
+    Some(width.max(height).ceil() as u32)
+}
+
+/// The longest side, in pixels, of an image that fills `cells`; `None` when the terminal does not
+/// say how big it is in pixels.
+pub fn cells_edge(window: Window, cells: Cells) -> Option<u32> {
+    if window.width == 0 || window.height == 0 || window.rows == 0 || window.columns == 0 {
+        return None;
+    }
+    let width = f64::from(cells.columns) * f64::from(window.width) / f64::from(window.columns);
+    let height = f64::from(cells.rows) * f64::from(window.height) / f64::from(window.rows);
     Some(width.max(height).ceil() as u32)
 }
 
@@ -241,6 +261,58 @@ pub fn frame(payload: Payload, image: u32, placement: u32, cells: Cells) -> Vec<
         out.extend_from_slice(chunk);
         out.extend_from_slice(b"\x1b\\");
     }
+    out.extend_from_slice(b"\x1b[?2026l");
+    out
+}
+
+/// Where an image's top left corner goes: a cell (counted from 1) and an offset in pixels within
+/// it, less than a cell each way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spot {
+    pub column: u16,
+    pub row: u16,
+    pub x: u32,
+    pub y: u32,
+}
+
+/// The escape sequences that carry `payload` (base64), cut into chunks, the first with `keys`.
+fn chunked(keys: &str, payload: &[u8], out: &mut Vec<u8>) {
+    let payload = base64::engine::general_purpose::STANDARD.encode(payload);
+    let chunks: Vec<&[u8]> = if payload.is_empty() {
+        vec![b""]
+    } else {
+        payload.as_bytes().chunks(CHUNK).collect()
+    };
+    for (index, chunk) in chunks.iter().enumerate() {
+        let more = u8::from(index + 1 < chunks.len());
+        out.extend_from_slice(b"\x1b_G");
+        if index == 0 {
+            out.extend_from_slice(keys.as_bytes());
+        }
+        out.extend_from_slice(format!("m={more};").as_bytes());
+        out.extend_from_slice(chunk);
+        out.extend_from_slice(b"\x1b\\");
+    }
+}
+
+/// Draws RGBA pixels, zlib-compressed (`o=z`), at their own size in pixels with their top left
+/// corner at `spot`, above images with a lower `z`, replacing what was drawn with the same ids.
+pub fn rgba(
+    compressed: &[u8],
+    size: (u32, u32),
+    image: u32,
+    placement: u32,
+    spot: Spot,
+    z: i32,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(compressed.len() * 4 / 3 + 128);
+    out.extend_from_slice(b"\x1b[?2026h");
+    out.extend_from_slice(format!("\x1b[{};{}H", spot.row, spot.column).as_bytes());
+    let keys = format!(
+        "a=T,f=32,o=z,s={},v={},i={image},p={placement},q=2,C=1,X={},Y={},z={z},",
+        size.0, size.1, spot.x, spot.y
+    );
+    chunked(&keys, compressed, &mut out);
     out.extend_from_slice(b"\x1b[?2026l");
     out
 }
@@ -354,14 +426,14 @@ pub mod tests {
     #[test]
     fn the_query_asks_about_files_only_with_probes() {
         assert_eq!(
-            query(None),
+            query(None, b""),
             b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c"
         );
         let probes = Probes {
             temporary: b"/t/tty-graphics-protocol-a",
             file: b"/t/tty-graphics-protocol-b",
         };
-        let text = String::from_utf8(query(Some(probes))).unwrap();
+        let text = String::from_utf8(query(Some(probes), b"")).unwrap();
         let encode = |path: &[u8]| base64::engine::general_purpose::STANDARD.encode(path);
         assert_eq!(
             text,

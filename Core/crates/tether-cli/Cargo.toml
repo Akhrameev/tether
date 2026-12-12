@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 base64.workspace = true
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 bytes = "=1.12.2"
 chrono.workspace = true
 http = "=1.6.0"
