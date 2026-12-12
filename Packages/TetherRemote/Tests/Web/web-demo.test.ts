@@ -12,13 +12,13 @@ import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as geometry from '../../Web/src/demo/geometry.ts';
-import { DemoHost, AGENT_PAUSE_MS, FOLD_MS, POSTURE_ANGLES, TRANSITION_MS } from '../../Web/src/demo/host.ts';
+import { DemoHost, AGENT_PAUSE_MS, FOLD_MS, MIRROR_MAX_WIDTH, POSTURE_ANGLES, TRANSITION_MS, type MirrorFrame } from '../../Web/src/demo/host.ts';
 import { DemoClient, percentile } from '../../Web/src/demo/client.ts';
 import type { View } from '../../Web/src/demo/renderer.ts';
 import { FIRST_CALL_MS } from '../../Web/src/demo/agent.ts';
 import { RESERVE_MS, TEST_EMAIL, TEST_PASSWORD } from '../../Web/src/demo/lakeside.ts';
 import { DEVICES, DUO_ID, FLOW, IPHONE_ID, PIXEL_ID, SCREEN_NAMES, type Box, type ScreenName } from '../../Web/src/demo/screens.ts';
-import { applyLandingMessage } from '../../Web/src/demo/start.ts';
+import { applyLandingMessage, frameMessage } from '../../Web/src/demo/start.ts';
 import { requestedAppearance, requestedTab, requestedTheme, seededStorage } from '../../Web/src/demo/storage.ts';
 import type { Orientation } from '../../Web/src/types.ts';
 
@@ -624,6 +624,102 @@ test('the Duo’s hinge moves as a hand moves it, and a newer fold takes over', 
   assert.equal(reported.at(-1), 130);
   assert.equal(client.events.filter((event) => event.type === 'streamFormat').length, 0, 'it never got to the cover display');
   client.session.close();
+  for (const device of host.devices) device.app.dispose();
+});
+
+// MARK: Copies of a screen
+
+/** A host whose pictures for copies are plain records of what was drawn. */
+function copyingHost(options: { transitions?: boolean } = {}) {
+  const drawn: Array<{ screen: string; width: number; height: number; fading: boolean }> = [];
+  const host = new DemoHost({
+    render: fakeRender, screenshot: fakeRender, agent: false, transitions: options.transitions ?? false,
+    picture: async (view: View, width: number, height: number) => {
+      const picture = { screen: view.state.screen, width, height, fading: Boolean(view.transition) };
+      drawn.push(picture);
+      return picture;
+    },
+  });
+  const posted: Array<ReturnType<typeof frameMessage>> = [];
+  const apply = (data: unknown) => applyLandingMessage(host, data, (running) => host.setRunning(running),
+    (frame: MirrorFrame) => posted.push(frameMessage(frame)));
+  return { host, drawn, posted, apply };
+}
+
+test('the embedding page can copy one device’s screen: at once, on every change, and no more', async () => {
+  const { host, posted, apply } = copyingHost();
+  assert.equal(apply({ source: 'tether-landing', mirror: IPHONE_ID }), 'mirror');
+  await wait(10);
+  assert.equal(posted.length, 1, 'one picture at once');
+  assert.deepEqual(posted[0], {
+    source: 'tether-demo', device: IPHONE_ID, points: { width: 402, height: 874 },
+    frame: { screen: 'listing', width: 402, height: 874, fading: false },
+  });
+  await wait(100);
+  assert.equal(posted.length, 1, 'nothing while the screen is still');
+
+  // A change, whichever client made it, sends the new picture; the spinner turns at 15 a second.
+  tap(connect(host), IPHONE_ID, iphonePlace('reserve'));
+  await wait(330);
+  const reserving = posted.filter((message) => (message.frame as { screen: string }).screen === 'reserving').length;
+  assert.ok(reserving >= 3 && reserving <= 7, `the spinner: ${reserving} pictures in a third of a second`);
+
+  // A copy of the Pixel replaces the iPhone's: its own picture, its own points.
+  posted.length = 0;
+  assert.equal(apply({ source: 'tether-landing', mirror: PIXEL_ID, width: 260 }), 'mirror');
+  await wait(10);
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].device, PIXEL_ID);
+  assert.deepEqual(posted[0].points, { width: 393, height: 851 });
+  assert.deepEqual([(posted[0].frame as { width: number }).width, (posted[0].frame as { height: number }).height], [260, 563]);
+  host.device(IPHONE_ID)!.app.tap(DEVICES[0].portrait, ...Object.values(iphonePlace('heart')) as [number, number]);
+  await wait(30);
+  assert.ok(posted.every((message) => message.device === PIXEL_ID), 'the iPhone is no longer copied');
+
+  // Unknown devices are ignored and the copy goes on; null ends it.
+  assert.equal(apply({ source: 'tether-landing', mirror: '00000000-0000-0000-0000-00000000FFFF' }), null);
+  assert.equal(host.mirrored?.spec.id, PIXEL_ID);
+  assert.equal(apply({ source: 'tether-landing', mirror: null }), 'mirror');
+  assert.equal(host.mirrored, null);
+  const before = posted.length;
+  host.device(PIXEL_ID)!.app.tap(PIXEL_SPEC.portrait, ...Object.values(centre(PIXEL_SPEC.portrait.places.heart!)) as [number, number]);
+  await wait(30);
+  assert.equal(posted.length, before);
+  for (const device of host.devices) device.app.dispose();
+});
+
+test('a copy of a screen sends nothing while the demo is stopped, and the picture as it is on resuming', async () => {
+  const { host, posted, apply } = copyingHost();
+  apply({ source: 'tether-landing', running: false });
+  apply({ source: 'tether-landing', mirror: DUO_ID });
+  await wait(20);
+  assert.equal(posted.length, 0, 'nothing while stopped');
+  host.device(DUO_ID)!.app.tap(DUO_SPEC.inner!, ...Object.values(centre(DUO_SPEC.inner!.places.heart!)) as [number, number]);
+  await wait(20);
+  assert.equal(posted.length, 0);
+  apply({ source: 'tether-landing', running: true });
+  await wait(20);
+  assert.equal(posted.length, 1);
+  // The Duo's inner display, upright as it is held, no wider than a copy needs.
+  assert.deepEqual(posted[0].points, { width: 951, height: 669 });
+  assert.deepEqual(posted[0].frame, { screen: 'listing', width: MIRROR_MAX_WIDTH, height: 436, fading: false });
+  // Without a way to make pictures (no createImageBitmap), nothing is copied.
+  assert.equal(applyLandingMessage(host, { source: 'tether-landing', mirror: IPHONE_ID }, () => {}), null);
+  assert.equal(host.mirrored?.spec.id, DUO_ID);
+  host.mirror(null);
+  for (const device of host.devices) device.app.dispose();
+});
+
+test('a copy of a screen fades with the streams, at most 30 pictures a second', async () => {
+  const { host, drawn, apply } = copyingHost({ transitions: true });
+  apply({ source: 'tether-landing', mirror: IPHONE_ID });
+  await wait(20);
+  tap(connect(host), IPHONE_ID, iphonePlace('back'));
+  await wait(TRANSITION_MS + 120);
+  const fading = drawn.filter((picture) => picture.fading).length;
+  assert.ok(fading >= 3 && fading <= Math.ceil(TRANSITION_MS / (1000 / 30)) + 1, `${fading} pictures of the fade`);
+  assert.deepEqual(drawn.at(-1), { screen: 'stays', width: 402, height: 874, fading: false });
+  host.mirror(null);
   for (const device of host.devices) device.app.dispose();
 });
 

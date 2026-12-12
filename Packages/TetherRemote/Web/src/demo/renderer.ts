@@ -311,6 +311,17 @@ export async function renderFrame(view: View, orientation: Orientation, width: n
   return encode(await drawNative(view, orientation, width, height), 'image/jpeg', 0.86);
 }
 
+/**
+ * The screen upright, as the device is held, `width` × `height` pixels, as a bitmap for a copy of
+ * the screen drawn by the embedding page: the same picture the streams get, fades included.
+ */
+export async function renderPicture(view: View, width: number, height: number): Promise<ImageBitmap> {
+  const upright = await drawShown(view);
+  const { width: uw, height: uh } = view.layout.size;
+  if (width === uw && height === uh) return createImageBitmap(upright);
+  return createImageBitmap(upright, { resizeWidth: width, resizeHeight: height, resizeQuality: 'high' });
+}
+
 /** A screenshot: PNG, upright, one pixel per point, as a simulator's screenshot is. */
 export async function renderScreenshot(view: View): Promise<Uint8Array> {
   return encode(await drawUpright(view), 'image/png');

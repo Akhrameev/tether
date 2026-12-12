@@ -10,7 +10,7 @@ import type { ClientMessage, DemoHostLike, HostSession } from './client.ts';
 import { HOST_ID, HOST_NAME, HOST_PUBLIC_KEY } from './identity.ts';
 import { LakesideApp } from './lakeside.ts';
 import { NetworkCapture } from './network.ts';
-import { preload, renderFrame, renderScreenshot, type View } from './renderer.ts';
+import { preload, renderFrame, renderPicture, renderScreenshot, type View } from './renderer.ts';
 import { DEVICES, IPHONE_ID, type Appearance, type DeviceSpec, type Layout, type ScreenName } from './screens.ts';
 import { TOOLS, callTool, initialSettings, offers, type LogLevel, type LogLine, type ToolDevice } from './tools.ts';
 
@@ -25,6 +25,9 @@ const BUSY_FPS = 15;
 const DISPLAY_FPS = 60;
 /** How long a change of screen takes: a cross-fade about as long as Lakeside's own transitions. */
 export const TRANSITION_MS = 220;
+/** The most pictures a second a copy of a screen gets, and its widest picture, in pixels. */
+export const MIRROR_FPS = 30;
+export const MIRROR_MAX_WIDTH = 620;
 /** How long a foldable takes to go from closed to flat open, as a hand opens it. */
 export const FOLD_MS = 700;
 /** The rate of the hinge's reports while a foldable folds. */
@@ -39,6 +42,8 @@ export interface HostOptions {
   /** Draws a frame; the default draws the screenshots with a canvas. */
   render?: (view: View, orientation: Orientation, width: number, height: number) => Promise<Uint8Array>;
   screenshot?: (view: View) => Promise<Uint8Array>;
+  /** Draws the upright picture for a copy of a screen; the default makes an `ImageBitmap`. */
+  picture?: (view: View, width: number, height: number) => Promise<unknown>;
   /** The devices' appearance as the demo opens. */
   appearance?: Appearance;
   /** Whether the agent works on its own (not with reduced motion). */
@@ -46,6 +51,28 @@ export interface HostOptions {
   /** Whether a change of screen fades from one to the next (not with reduced motion). */
   transitions?: boolean;
   now?: () => number;
+}
+
+/** A picture of a device's screen for a copy of it drawn outside the page. */
+export interface MirrorFrame {
+  device: DeviceSpec;
+  /** An `ImageBitmap`, upright as the device is held. */
+  picture: unknown;
+  /** The screen's size in points, upright, as taps from the embedding page measure it. */
+  points: { width: number; height: number };
+}
+
+/** The one device whose screen is copied, and where its pictures go. */
+interface Feed {
+  device: DemoDevice;
+  width: number;
+  deliver: (frame: MirrorFrame) => void;
+  sentVersion: number;
+  sentFading: boolean;
+  drawing: boolean;
+  again: boolean;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  lastSentAt: number;
 }
 
 export interface ScreenChange {
@@ -594,6 +621,8 @@ export class DemoHost implements DemoHostLike {
   readonly transitions: boolean;
   #screenshot: NonNullable<HostOptions['screenshot']>;
   #screenListeners = new Set<(change: ScreenChange) => void>();
+  #picture: NonNullable<HostOptions['picture']>;
+  #feed: Feed | null = null;
   #activity: Activity[] = [];
 
   constructor(options: HostOptions = {}) {
@@ -602,6 +631,7 @@ export class DemoHost implements DemoHostLike {
     this.#render = options.render ?? renderFrame;
     this.transitions = options.transitions ?? false;
     this.#screenshot = options.screenshot ?? renderScreenshot;
+    this.#picture = options.picture ?? renderPicture;
     this.devices = DEVICES.map((spec) => new DemoDevice(this, spec, appearance, now));
     const started = Date.now();
     for (const device of this.devices) {
@@ -653,6 +683,7 @@ export class DemoHost implements DemoHostLike {
   /** Called when a device's screen changed; `screen` when Lakeside moved to another screen. */
   deviceChanged(device: DemoDevice, screen?: ScreenName): void {
     for (const stream of this.#streamsOf(device)) this.pump(stream);
+    if (this.#feed?.device === device) this.#pumpFeed(this.#feed);
     if (screen) {
       for (const listener of this.#screenListeners) listener({ device: device.spec, screen });
       this.agent.screenChanged(device);
@@ -758,6 +789,10 @@ export class DemoHost implements DemoHostLike {
     this.#running = running;
     this.agent.setRunning(running);
     if (!running) return;
+    if (this.#feed) {
+      this.#feed.sentVersion = -1;
+      this.#pumpFeed(this.#feed);
+    }
     for (const session of this.#sessions) {
       for (const stream of session.streams) {
         stream.sentVersion = -1;
@@ -767,6 +802,75 @@ export class DemoHost implements DemoHostLike {
   }
 
   get running(): boolean { return this.#running; }
+
+  /**
+   * Copies one device's screen to `deliver`: a picture at once, then one on every change of what
+   * it shows (the screens, typed text, the spinner, fades), at most `MIRROR_FPS` a second and
+   * none while the demo is stopped. The pictures are `width` pixels wide at most, and never wider
+   * than the screen's own pictures. One device at a time: a new one takes over, and null stops.
+   * Returns false, changing nothing, for an unknown device.
+   */
+  mirror(deviceId: string | null, deliver?: (frame: MirrorFrame) => void, width = MIRROR_MAX_WIDTH): boolean {
+    const device = deviceId === null ? null : this.device(deviceId);
+    if (device === undefined || (device && !deliver)) return false;
+    if (this.#feed) clearTimeout(this.#feed.timer);
+    this.#feed = null;
+    if (!device || !deliver) return true;
+    const wanted = Number.isFinite(width) && width > 0 ? width : MIRROR_MAX_WIDTH;
+    this.#feed = {
+      device, deliver, width: Math.max(1, Math.min(MIRROR_MAX_WIDTH, Math.round(wanted))),
+      sentVersion: -1, sentFading: false, drawing: false, again: false, timer: undefined, lastSentAt: 0,
+    };
+    this.#pumpFeed(this.#feed);
+    return true;
+  }
+
+  /** The device whose screen is copied, if any. */
+  get mirrored(): DemoDevice | null {
+    return this.#feed?.device ?? null;
+  }
+
+  #pumpFeed(feed: Feed): void {
+    if (!this.#running || this.#feed !== feed) return;
+    if (feed.drawing) {
+      feed.again = true;
+      return;
+    }
+    const device = feed.device;
+    if (feed.sentVersion === device.version && !device.animating && !feed.sentFading) return;
+    const interval = 1000 / (device.fading ? MIRROR_FPS : BUSY_FPS);
+    const wait = feed.lastSentAt + interval - performance.now();
+    if (wait > 0) {
+      clearTimeout(feed.timer);
+      feed.timer = setTimeout(() => this.#pumpFeed(feed), wait);
+      return;
+    }
+    feed.drawing = true;
+    feed.again = false;
+    const version = device.version;
+    const view = device.view();
+    const points = { ...view.layout.size };
+    const width = Math.min(feed.width, points.width);
+    const height = Math.max(1, Math.round(points.height * width / points.width));
+    this.#picture(view, width, height).then((picture) => {
+      feed.drawing = false;
+      if (this.#feed !== feed || !this.#running) {
+        (picture as { close?: () => void } | null)?.close?.();
+        return;
+      }
+      feed.sentVersion = version;
+      feed.sentFading = Boolean(view.transition);
+      feed.lastSentAt = performance.now();
+      feed.deliver({ device: device.spec, picture, points });
+      if (feed.again || device.version !== version || device.animating || feed.sentFading) {
+        clearTimeout(feed.timer);
+        feed.timer = setTimeout(() => this.#pumpFeed(feed), feed.again ? 0 : interval);
+      }
+    }, (error: unknown) => {
+      feed.drawing = false;
+      console.warn(error);
+    });
+  }
 
   /** The visitor touched or typed: the agent keeps away for a while. */
   visitorInput(): void {

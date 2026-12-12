@@ -134,8 +134,8 @@ What the devices do:
 - Network, Apps, Logs, UI elements, device settings and location answer from the demo's data;
   a booking appears in Network as `POST /bookings`.
 - What a drawing cannot do is declined with a sentence, as a real host declines: shutting a
-  device down, folding anything but the Duo, sending files, the hardware buttons, Text Size, the emulator's own
-  settings on the iPhone, launching other apps, and video-only streams.
+  device down, folding anything but the Duo, sending files, the hardware buttons, Text Size, the
+  emulator's own settings on the iPhone, launching other apps, and video-only streams.
 - An agent books the cabin in a loop of about 20 seconds through the page's real tool names
   (`describe_ui`, `tap`, `wait_for`, `screenshot`, `type_text`), shown in the Agent tab. Any
   input from the visitor pauses it for 30 seconds. With `prefers-reduced-motion: reduce` there
@@ -166,6 +166,8 @@ Messages from the parent, accepted only from `window.parent` on the same origin:
 | `{ source: 'tether-landing', running: false }` | Stops the agent and the frames. |
 | `{ source: 'tether-landing', running: true }` | Starts them again. |
 | `{ source: 'tether-landing', device, tap: { x, y } }` | A tap on that device's screen, in points from its top left corner as it is held. It counts as the visitor's input. Unknown devices and points off the screen are ignored. |
+| `{ source: 'tether-landing', mirror: device, width }` | Copies that device's screen to the parent (below), one device at a time: a second `mirror` replaces the first. `width`, optional, is the widest picture wanted in pixels, at most 620 (the default). An unknown device is ignored and leaves the copy as it was. |
+| `{ source: 'tether-landing', mirror: null }` | Stops copying. |
 
 Messages to the parent, posted to `location.origin` once per device as the demo starts and
 whenever a device's screen changes:
@@ -185,11 +187,31 @@ Reserve is at (191, 571), View trip, Done and Try again at (191, 605), Back at (
 heart at (347, 26). A tap from the parent reaches the Duo's display in use.
 `src/demo/screens.ts` has every control of every device.
 
+While a screen is copied, the parent gets a picture of it at once and then one whenever it
+changes, at most 30 a second (15 while a spinner turns, about 30 during a fade, none while it
+stands still):
+
+```js
+{ source: 'tether-demo', device: '00000000-0000-0000-0000-00000000A001', frame: ImageBitmap, points: { width: 402, height: 874 } }
+```
+
+`frame` is an `ImageBitmap`, transferred with the message, so the parent owns it and should
+`close()` it once drawn. It is the device's screen as it is held, one pixel per point up to
+`width`, scaled down to `width` beyond it. With the default that is 402 × 874 for the iPhone,
+393 × 851 for the Pixel upright and 620 × 286 in landscape (851 × 393 points), and 620 × 436 for
+the Duo's inner display (951 × 669 points) or 466 × 678 for its cover. `points` is the screen's size in points, the space a `tap` is given in, so a tap at
+`(x × points.width / frame.width, y × points.height / frame.height)` lands where the parent drew
+the click. A picture costs the demo one drawing of the screen and one `createImageBitmap` (a
+1.4 MB bitmap at 402 × 874, under a millisecond in Chrome on a recent Mac). Nothing is copied
+while the demo is stopped, by `running: false` or a hidden document, and the current picture is
+sent again when it starts. A browser without `createImageBitmap` is never sent a picture, and
+`mirror` does nothing there; the parent can test for the function itself before asking.
+
 ### Replacing the screens
 
-`src/demo/screens.ts` holds the devices and Lakeside's screens as data: for each device, way
-it is held and display, the screenshot of each screen in light and dark appearance, the rectangle of each
-control, which is where a tap reaches it and where the demo draws what changes on it (a busy
+`src/demo/screens.ts` holds the devices and Lakeside's screens as data: for each device, way it
+is held and display, the screenshot of each screen in light and dark appearance, the rectangle of
+each control, which is where a tap reaches it and where the demo draws what changes on it (a busy
 button, typed text, the heart), and where the screen's texts are. The screenshots are WebP files
 in `src/demo/screens/`, one pixel per point. A new screenshot of the same name and size replaces
 one with no other change; a control that moved needs only its rectangle changed. The flow itself

@@ -9,17 +9,26 @@
 //       a tap at that point of the device's screen, in points from its top left corner as it is
 //       held; as a tap made in the page, and it pauses the agent. Unknown devices and points off
 //       the screen are ignored.
+//   { source: 'tether-landing', mirror: '<id>', width?: <pixels> }
+//       copy that device's screen to the embedding page (below); one device at a time, a new one
+//       takes over, and an unknown device is ignored. `width` is the widest picture wanted.
+//   { source: 'tether-landing', mirror: null }    stop copying
 //
 // Messages to the embedding page, once per device as the demo starts and whenever a device's
 // screen changes:
 //
 //   { source: 'tether-demo', device: '<id>', model: '<model name>', screen: '<screen>' }
 //
-// with the screens of `SCREEN_NAMES` in `screens.ts`. The demo also stops by itself while its
-// document is hidden.
+// with the screens of `SCREEN_NAMES` in `screens.ts`, and while a device's screen is copied, one
+// at once and then one on every change of its picture (see `DemoHost.mirror`):
+//
+//   { source: 'tether-demo', device: '<id>', frame: <ImageBitmap>, points: { width, height } }
+//
+// with the bitmap transferred. Nothing is copied in a browser without `createImageBitmap`. The
+// demo also stops by itself, frames and copies alike, while its document is hidden.
 
 import { setKeyWanter } from './embed.ts';
-import { DemoHost, demoHost } from './host.ts';
+import { DemoHost, demoHost, type MirrorFrame } from './host.ts';
 import { requestedAppearance } from './storage.ts';
 import type { ScreenName } from './screens.ts';
 
@@ -28,6 +37,8 @@ export interface LandingMessage {
   running?: boolean;
   device?: string;
   tap?: { x: number; y: number };
+  mirror?: string | null;
+  width?: number;
 }
 
 export interface DemoMessage {
@@ -37,17 +48,42 @@ export interface DemoMessage {
   screen: ScreenName;
 }
 
+/** A picture of the copied screen, for the embedding page. */
+export interface DemoFrameMessage {
+  source: 'tether-demo';
+  device: string;
+  frame: unknown;
+  points: { width: number; height: number };
+}
+
+/** The message for one picture of the copied screen. */
+export function frameMessage(frame: MirrorFrame): DemoFrameMessage {
+  return { source: 'tether-demo', device: frame.device.id, frame: frame.picture, points: frame.points };
+}
+
 /**
  * Applies one message from the embedding page. Returns what it did, for the tests: 'running',
- * 'tap', or null when the message was ignored.
+ * 'tap', 'mirror', or null when the message was ignored. Without `postFrame` (a browser that
+ * cannot make the pictures) no screen is copied.
  */
-export function applyLandingMessage(host: DemoHost, data: unknown, setLandingRunning: (running: boolean) => void): 'running' | 'tap' | null {
+export function applyLandingMessage(
+  host: DemoHost,
+  data: unknown,
+  setLandingRunning: (running: boolean) => void,
+  postFrame?: (frame: MirrorFrame) => void,
+): 'running' | 'tap' | 'mirror' | null {
   if (!data || typeof data !== 'object') return null;
   const message = data as Partial<LandingMessage>;
   if (message.source !== 'tether-landing') return null;
   if (typeof message.running === 'boolean') {
     setLandingRunning(message.running);
     return 'running';
+  }
+  if (message.mirror === null) return postFrame && host.mirror(null) ? 'mirror' : null;
+  if (typeof message.mirror === 'string') {
+    if (!postFrame) return null;
+    const width = typeof message.width === 'number' ? message.width : undefined;
+    return host.mirror(message.mirror, postFrame, width) ? 'mirror' : null;
   }
   if (typeof message.device === 'string' && message.tap && typeof message.tap === 'object') {
     const { x, y } = message.tap;
@@ -84,12 +120,22 @@ export function startHost(): DemoHost {
 
   const parent = window.parent !== window ? window.parent : null;
   if (parent) {
+    // Copies of a screen need `createImageBitmap`; without it the page is not sent any.
+    const canCopy = typeof createImageBitmap === 'function';
+    const postFrame = (frame: MirrorFrame) => {
+      const bitmap = frame.picture as ImageBitmap;
+      try {
+        parent.postMessage(frameMessage(frame), location.origin, [bitmap]);
+      } catch {
+        bitmap.close();
+      }
+    };
     window.addEventListener('message', (event) => {
       if (event.origin !== location.origin || event.source !== parent) return;
       applyLandingMessage(host, event.data, (running) => {
         landingRunning = running;
         update();
-      });
+      }, canCopy ? postFrame : undefined);
     });
     const post = (message: DemoMessage) => {
       try {
