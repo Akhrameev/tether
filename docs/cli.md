@@ -260,6 +260,23 @@ when shown and on Control-R, newest first. Return or a click on the selected rep
 how the process ended, then the crashed thread's frames. A report Tether cannot summarise shows
 its first lines as written. Esc goes back to the list.
 
+**App Actions** has the Mac tab's sections and labels, in its order, for what it acts on: Target
+App, Push Notification, Permissions, Status Bar and Keychain. An iOS or iPadOS simulator has all
+of them, Android has Permissions and the Status Bar, and a real iPhone and the other simulators
+have none; the Mac tab's Deep Link, Relaunch and Camera are not here. The rows work as in Device
+Settings. App lists the installed apps in the panel, yours first, with a row to type a bundle ID
+instead; it starts on your app that is running, else your first. A notification is made of Title
+and Body, or is the Payload typed or pasted as JSON, which may name its app under
+`Simulator Target Bundle`. Service (Permission on Android) is chosen from a list too, then Grant,
+Revoke or Reset acts on the app, and the decisions recorded for it are listed below where Tether
+can read them. Status Bar has Clean (9:41), the Mac's fields, Apply and Reset; the fields show
+what was chosen here, since no tool reads the override back. Tether asks before Reset Keychain…,
+every time.
+
+The tab calls `list_apps` when it opens, `list_app_permissions` for the chosen app (again after
+each change), and both on Control-R; the actions are `send_push_notification`,
+`set_app_permission`, `set_status_bar`, `clear_status_bar` and `reset_keychain`.
+
 In a minute with each tab open, the activity list gains nothing for Info, one `list_apps` for
 Apps (plus each action and the list read after it), about seven `read_logs` for Logs, and one
 `list_crash_reports` for a report section, plus one `read_crash_report` for each report opened.

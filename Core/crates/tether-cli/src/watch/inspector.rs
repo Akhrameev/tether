@@ -13,6 +13,7 @@
 //! again: what is waiting to be read for the old device is dropped and late answers for it are
 //! thrown away.
 
+mod actions;
 mod apps;
 mod calls;
 mod controls;
@@ -378,6 +379,7 @@ impl Inspector {
                 Box::new(info::Info::default()),
                 Box::new(apps::Apps::default()),
                 Box::new(reports::Reports::default()),
+                Box::new(actions::AppActions::default()),
             ],
         );
         inspector.open_on("Info");
