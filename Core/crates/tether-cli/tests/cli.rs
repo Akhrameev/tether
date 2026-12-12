@@ -2534,6 +2534,18 @@ fn remote_browser_prints_the_links_and_the_forward() {
     assert!(value.get("content").is_none());
     assert_eq!(browser.requests().len(), 2);
     assert!(browser.requests()[1].network);
+
+    // --tailscale: the tailnet links, the MagicDNS name first.
+    let ran = world.tether(&["remote", "browser", "--tailscale"]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert!(
+        ran.stdout.contains(
+            "Tailscale: https://test-mac.example-tailnet.ts.net:48634/#pair=428913\n           https://100.64.0.5:48634/#pair=428913\n"
+        ),
+        "{}",
+        ran.stdout
+    );
+    assert!(browser.requests()[2].tailscale && !browser.requests()[2].network);
 }
 
 #[test]

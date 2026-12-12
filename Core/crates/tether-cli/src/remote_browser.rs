@@ -26,6 +26,8 @@ use crate::tunnel::{self, QuickTunnel};
 pub struct Request {
     /// `--network`: also serve the page over HTTPS on the local network.
     pub network: bool,
+    /// `--tailscale`: also let machines on this Mac's Tailscale tailnet connect.
+    pub tailscale: bool,
     /// `--allow-host`, each name once.
     pub allow_hosts: Vec<String>,
     /// `--tunnel`: expose the browser page through a cloudflared quick tunnel until Control-C.
@@ -56,10 +58,17 @@ impl Request {
         }
         Ok(Self {
             network,
+            tailscale: false,
             allow_hosts,
             tunnel: false,
             public_origin: None,
         })
+    }
+
+    /// The same request, letting the Mac's tailnet in when `tailscale` is set (`--tailscale`).
+    pub fn with_tailscale(mut self, tailscale: bool) -> Self {
+        self.tailscale = tailscale;
+        self
     }
 
     /// Reads options for `tether remote browser`, including `--tunnel` and `--public-origin`.
@@ -100,6 +109,9 @@ impl Request {
         let mut args = Map::new();
         if self.network {
             args.insert("network".into(), json!(true));
+        }
+        if self.tailscale {
+            args.insert("tailscale".into(), json!(true));
         }
         let mut allow_hosts = self.allow_hosts.clone();
         if let Some(host) = extra_host {
@@ -406,6 +418,14 @@ pub fn lines(pairing: &Value, clock: &dyn Fn(&str) -> Option<String>) -> Vec<Str
     if let Some(problem) = text(pairing, "network_problem") {
         out.push(format!("Network:   not available: {problem}"));
     }
+    let tailnet = strings(links.and_then(|l| l.get("tailnet")));
+    for (index, link) in tailnet.iter().enumerate() {
+        let label = if index == 0 { "Tailscale:" } else { "" };
+        out.push(format!("{label:<10} {link}"));
+    }
+    if let Some(problem) = text(pairing, "tailnet_problem") {
+        out.push(format!("Tailscale: not available: {problem}"));
+    }
     if let Some(fingerprint) = text(pairing, "certificate_fingerprint") {
         out.push(format!(
             "Certificate SHA-256: {fingerprint}   (compare it with the browser's warning page)"
@@ -526,6 +546,39 @@ mod tests {
                 "Proxy:     mac.example.ts.net   (add #pair=428913 to the proxy's address)",
                 "Code:      428913   (expires in 45 seconds; 1 try)",
             ]
+        );
+    }
+
+    #[test]
+    fn the_lines_over_tailscale_add_each_tailnet_address_and_the_fingerprint() {
+        let mut value = pairing(false);
+        value["links"]["tailnet"] = json!([
+            "https://test-mac.example-tailnet.ts.net:48634/#pair=428913",
+            "https://100.64.0.5:48634/#pair=428913"
+        ]);
+        value["certificate_fingerprint"] = json!("AB CD EF 01");
+        assert_eq!(
+            lines(&value, &fixed_clock)[2..5],
+            [
+                "Tailscale: https://test-mac.example-tailnet.ts.net:48634/#pair=428913",
+                "           https://100.64.0.5:48634/#pair=428913",
+                "Certificate SHA-256: AB CD EF 01   (compare it with the browser's warning page)",
+            ]
+        );
+        let request = Request::new(false, &[]).unwrap().with_tailscale(true);
+        assert_eq!(
+            Value::Object(request.arguments()),
+            json!({"tailscale": true})
+        );
+
+        let mut lonely = pairing(false);
+        lonely["tailnet_problem"] = json!("Tailscale is not connected on this Mac");
+        let printed = lines(&lonely, &fixed_clock);
+        assert!(
+            printed.contains(
+                &"Tailscale: not available: Tailscale is not connected on this Mac".into()
+            ),
+            "{printed:?}"
         );
     }
 

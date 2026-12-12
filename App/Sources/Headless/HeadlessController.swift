@@ -169,6 +169,7 @@ final class HeadlessController {
         lines += access.networkPages.map { "On this network: \($0.absoluteString)" }
         if let fingerprint = access.certificateFingerprint { lines.append("Certificate SHA-256: \(fingerprint)") }
         if let problem = access.networkProblem { lines.append("On this network: not available: \(problem)") }
+        lines += access.tailnetPages.map { "Over Tailscale: \($0.absoluteString)" }
         if !access.allowedHosts.isEmpty { lines.append("Proxy host names: \(access.allowedHosts.joined(separator: ", "))") }
         lines.append(
             "For a pairing code, run \(pairingCommand)"
@@ -176,13 +177,20 @@ final class HeadlessController {
         )
         var fields: [String: HeadlessEvent.Value] = [
             "page": .string(page), "port": .int(Int(access.port)), "ssh_forward": .string(access.sshForward),
-            "network": .strings(access.networkPages.map(\.absoluteString)), "allowed_hosts": .strings(access.allowedHosts),
+            "network": .strings(access.networkPages.map(\.absoluteString)),
+            "tailnet": .strings(access.tailnetPages.map(\.absoluteString)), "allowed_hosts": .strings(access.allowedHosts),
             "remote_on_for_run": .bool(access.isOnForThisRun), "pairing_command": .string(pairingCommand),
             "pairing_asks_first": .bool(asksFirst),
         ]
         if let fingerprint = access.certificateFingerprint { fields["certificate_fingerprint"] = .string(fingerprint) }
         if let problem = access.networkProblem { fields["network_problem"] = .string(problem) }
+        if let problem = access.tailnetProblem { fields["tailnet_problem"] = .string(problem) }
         emit(.remote, lines.joined(separator: "\n          "), fields)
+        // Asked for and impossible, such as a Mac on no tailnet: an error of its own, so it is
+        // not missed among the lines above. The page on this Mac still works.
+        if let problem = access.tailnetProblem {
+            emit(.error, "Over Tailscale: not available: \(problem)", ["about": .string("remote_browser")])
+        }
     }
 
     /// `tether remote browser`, with `--socket` when this run serves another socket than Tether's own.

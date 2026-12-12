@@ -57,12 +57,14 @@ struct LaunchOptions: Equatable, Sendable {
 /// - `--headless-allow open_url,install_app`: run these tools without asking, for this run.
 /// - `--headless-no-notifications`: answers come only from the terminal.
 /// - `--headless-remote-browser`: turn remote control in a web browser on for this run, with
-///   `--headless-remote-network` (serve the page on the local network too) and
+///   `--headless-remote-network` (serve the page on the local network too),
+///   `--headless-remote-tailscale` (let the Mac's Tailscale tailnet in too) and
 ///   `--headless-remote-hosts a,b` (host names a proxy uses for the page).
 struct HeadlessOptions: Equatable, Sendable {
     /// `tether headless --remote-browser`: what to turn on for this run.
     struct RemoteBrowser: Equatable, Sendable {
         var network = false
+        var tailscale = false
         var allowedHosts: [String] = []
     }
 
@@ -74,6 +76,7 @@ struct HeadlessOptions: Equatable, Sendable {
     static let noNotificationsArgument = "--headless-no-notifications"
     static let remoteBrowserArgument = "--headless-remote-browser"
     static let remoteNetworkArgument = "--headless-remote-network"
+    static let remoteTailscaleArgument = "--headless-remote-tailscale"
     static let remoteHostsArgument = "--headless-remote-hosts"
     /// Inside the home folder: `Library/Logs/Tether/Headless.log` for the release, the running
     /// build's own folder otherwise.
@@ -113,6 +116,7 @@ struct HeadlessOptions: Equatable, Sendable {
         remoteBrowser = arguments.contains(Self.remoteBrowserArgument)
             ? RemoteBrowser(
                 network: arguments.contains(Self.remoteNetworkArgument),
+                tailscale: arguments.contains(Self.remoteTailscaleArgument),
                 allowedHosts: Self.list(after: Self.remoteHostsArgument, in: arguments)
             )
             : nil

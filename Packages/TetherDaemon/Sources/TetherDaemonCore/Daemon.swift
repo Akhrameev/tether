@@ -119,6 +119,10 @@ public enum Daemon {
             } else if options.web {
                 access = try await browser.start()
             }
+            // Asked for and reachable nowhere: say so and stop rather than serve only this Mac.
+            if options.tailscale, let problem = pairing?.tailnetProblem ?? access?.tailnetProblem {
+                throw DaemonOptionError(message: "--tailscale: \(problem). Connect Tailscale, or run without --tailscale.")
+            }
             try await server.start()
         } catch {
             await browser.stop()

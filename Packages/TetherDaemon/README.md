@@ -94,6 +94,7 @@ Set `TETHER_MCP_NO_LAUNCH=1` to disable auto-launch and require a daemon you sta
 | `--web`, `--remote-browser` | Serve the paired browser UI on loopback |
 | `--web-port <port>` | Browser UI port (default `48632`, `0` picks a free port; implies `--web`) |
 | `--network` | Also serve the browser page over HTTPS on the local network (implies `--web`) |
+| `--tailscale` | Also serve the browser page over HTTPS to machines on this Mac's Tailscale tailnet, under its MagicDNS name and tailnet address; exits with an error when the Mac is on no tailnet (implies `--web`) |
 | `--browser-network-capture` | Let paired browsers use the Network tab, which shows the credentials apps send (off by default) |
 | `--allow-host <list>` | Accept additional reverse-proxy hostnames, comma-separated or repeated (implies `--web`) |
 | `--pair` | Open a browser pairing code at startup and print its link (implies `--web`) |
@@ -111,6 +112,7 @@ tether serve                                          # http://localhost:48632/#
 tether serve --port 48635                             # custom port
 tether serve --web-root /path/to/tether/web            # static assets installed elsewhere
 tether serve --network                                # LAN HTTPS + self-signed cert fingerprint
+tether serve --tailscale                              # HTTPS on the Mac's tailnet, same certificate
 tether serve --browser-network-capture                # network capture in the page
 tether serve --tunnel                                 # cloudflared quick tunnel
 tether serve --public-origin https://sim.example.com  # existing HTTPS reverse proxy

@@ -53,7 +53,9 @@ final class HeadlessSession {
                 failed: { HeadlessSession.exitStatus = 3 },
                 startRemoteBrowser: { [weak remote = model.remote] options in
                     guard let remote else { throw RemoteRefusal("Tether is quitting.") }
-                    return try await remote.startBrowserAccessForThisRun(network: options.network, extraHosts: options.allowedHosts)
+                    return try await remote.startBrowserAccessForThisRun(
+                        network: options.network, tailscale: options.tailscale, extraHosts: options.allowedHosts
+                    )
                 }
             )
         )

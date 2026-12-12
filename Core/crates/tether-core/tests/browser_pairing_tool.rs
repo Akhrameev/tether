@@ -65,6 +65,7 @@ async fn allowed_it_opens_pairing_and_returns_the_links() {
         [BrowserPairingRequest {
             network: true,
             allow_hosts: vec!["mac.example.ts.net".into()],
+            ..Default::default()
         }]
     );
     let asked = h.approvals.asked.lock().unwrap().clone();

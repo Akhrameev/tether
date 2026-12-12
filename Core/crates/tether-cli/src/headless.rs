@@ -27,6 +27,7 @@ pub const NO_NOTIFICATIONS_ARGUMENT: &str = "--headless-no-notifications";
 /// Browser access to remote control for the run (`--remote-browser`), and its options.
 pub const REMOTE_BROWSER_ARGUMENT: &str = "--headless-remote-browser";
 pub const REMOTE_NETWORK_ARGUMENT: &str = "--headless-remote-network";
+pub const REMOTE_TAILSCALE_ARGUMENT: &str = "--headless-remote-tailscale";
 /// Followed by the host names, separated by commas.
 pub const REMOTE_HOSTS_ARGUMENT: &str = "--headless-remote-hosts";
 
@@ -138,6 +139,9 @@ fn plan_with_daemon(
             if remote.network {
                 args.push("--network".to_owned());
             }
+            if remote.tailscale {
+                args.push("--tailscale".to_owned());
+            }
             if !remote.allow_hosts.is_empty() {
                 args.extend(["--allow-host".to_owned(), remote.allow_hosts.join(",")]);
             }
@@ -161,6 +165,9 @@ fn plan_with_daemon(
             args.push(REMOTE_BROWSER_ARGUMENT.to_owned());
             if remote.network {
                 args.push(REMOTE_NETWORK_ARGUMENT.to_owned());
+            }
+            if remote.tailscale {
+                args.push(REMOTE_TAILSCALE_ARGUMENT.to_owned());
             }
             if !remote.allow_hosts.is_empty() {
                 args.extend([
@@ -589,6 +596,7 @@ mod tests {
                 device_set: None,
                 remote_browser: Some(crate::remote_browser::Request {
                     network: true,
+                    tailscale: true,
                     allow_hosts: vec!["mac.example.ts.net".into(), "proxy.example.com".into()],
                     tunnel: false,
                     public_origin: None,
@@ -604,6 +612,7 @@ mod tests {
                 "--headless",
                 "--headless-remote-browser",
                 "--headless-remote-network",
+                "--headless-remote-tailscale",
                 "--headless-remote-hosts",
                 "mac.example.ts.net,proxy.example.com"
             ]

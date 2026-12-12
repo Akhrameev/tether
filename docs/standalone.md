@@ -21,7 +21,7 @@ Or run the same package with Node.js, without installing it: `npx @ldakhoa1/teth
 host, and `npx @ldakhoa1/tether <command>` runs any other `tether` command.
 
 `tether serve` prints a pairing link for the browser page; add `--network` to open it from another
-computer or phone on the same network. The
+computer or phone on the same network, or `--tailscale` from one on the Mac's Tailscale tailnet. The
 [standalone installation guide](../Tools/tether-distribution/README.md) has the details and how a
 release is packaged. To build the same tools from source instead, follow the steps below; the
 commands after step 1 then run from `build/standalone/bin`.
@@ -55,11 +55,19 @@ tether serve                                          # browser page on :48632 +
 tether serve --demo                                   # try it with synthetic devices, no simulator needed
 tether serve --port 48635                             # custom browser port (0 picks a free port)
 tether serve --network                                # also serve over LAN HTTPS + print cert fingerprint
+tether serve --tailscale                              # also serve over HTTPS on the Mac's tailnet (MagicDNS name first)
 tether serve --browser-network-capture                # let paired browsers capture network traffic
 tether serve --tunnel                                 # expose browser page via cloudflared quick tunnel
 tether serve --public-origin https://sim.example.com  # use an existing HTTPS reverse proxy (e.g. Tailscale Serve)
 tether serve --http-port 48630                        # browser page + remote HTTP MCP bridge together
 ```
+
+With `--tailscale`, the page is also served over HTTPS to machines on the Mac's Tailscale tailnet,
+at `https://<name>.<tailnet>.ts.net:<port>/` (the Mac's MagicDNS name) and its `100.x.y.z` address,
+with the same certificate and fingerprint as `--network`. `tether serve --tailscale` stops with an
+error when Tailscale is not connected on the Mac, since the page would be reachable nowhere it was
+asked for. For a certificate browsers trust, put Tailscale Serve in front of the page instead and
+pass `--public-origin https://<name>.<tailnet>.ts.net`.
 
 Open the printed `http://localhost:48632/#pair=<code>` (or `Public: https://…/#pair=<code>` with
 `--tunnel`) in your browser to mirror and control devices while running `tether` commands in another

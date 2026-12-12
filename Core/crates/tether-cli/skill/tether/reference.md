@@ -73,11 +73,14 @@ Tether may offer more tools than this file lists.
   diagnostics zip of Help ▸ Export Diagnostics… and returns its path and sections. No approval, no
   window, nothing sent. Tether.app only.
 - `start_browser_pairing` (asks the person every time, unless named in --allow): `network`
-  (also serve the page over HTTPS on the local network), `allow_hosts` (names of a proxy on this
-  Mac that forwards to the page, such as a tailnet name). Turns remote control and browser access
-  on until Tether quits, without changing the saved settings, opens a pairing code and returns
-  JSON: the link on this Mac with the code in its fragment, the HTTPS links and certificate
-  fingerprint with `network`, an SSH forward command, the code, when it expires and how many tries
+  (also serve the page over HTTPS on the local network), `tailscale` (also let machines on this
+  Mac's Tailscale tailnet open the page over HTTPS and connect the iPhone app), `allow_hosts`
+  (names of a proxy on this Mac that forwards to the page, such as Tailscale Serve's name). Turns
+  remote control and browser access on until Tether quits, without changing the saved settings,
+  opens a pairing code and returns JSON: the link on this Mac with the code in its fragment, the
+  HTTPS links with `network` and with `tailscale` (the MagicDNS name first) and their certificate
+  fingerprint, why there are no tailnet links when the Mac is on no tailnet, an SSH forward
+  command, the code, when it expires and how many tries
   it takes. A code pairs one browser and lasts five minutes; calling again while it has time left
   returns the same code, and the call is refused while another pairing code (such as one for the
   iPhone app) is open. Only when the person asks for someone elsewhere to watch or drive a device.
@@ -392,7 +395,7 @@ folder; its browser page is offered capture only with `tether serve --browser-ne
 | `tether ask <message> [--reason r]` | `request_user` |
 | `tether save-screenshot [file \| folder]` (kept on the Mac running Tether) | `save_screenshot` |
 | `tether settings`, `tether settings set <key> <value>`, `tether diagnostics [--output folder]` | `get_tether_settings`, `set_tether_setting`, `export_diagnostics` |
-| `tether remote browser [--network] [--allow-host name] [--tunnel \| --public-origin <url>]` | `start_browser_pairing` |
+| `tether remote browser [--network] [--tailscale] [--allow-host name] [--tunnel \| --public-origin <url>]` | `start_browser_pairing` |
 | `tether record start --index`, `tether record stop`, `tether record status` | `start_recording`, `stop_recording`, `recording_status` |
 | `tether network start\|stop\|status\|clear`, `tether network requests [--url t] [--method m] [--status s] [--after id] [--limit n]`, `tether network request <id> [--body b] [--max-bytes n] [--curl]`, `tether network har [--path file]`, `tether network conditions [<preset>] [--latency ms] [--down kbps] [--up kbps] [--failure pct] [--offline] [--hosts a,b]` | `network_start`, `network_stop`, `network_status`, `network_clear`, `network_requests`, `network_request`, `network_export_har`, `network_set_conditions` |
 | `tether schemes <project>`, `tether build-run <project>` | `list_schemes`, `build_and_run` |
@@ -521,6 +524,7 @@ tether serve
 tether serve --port 48635
 tether serve --web-root /path/to/tether/web
 tether serve --network
+tether serve --tailscale
 tether serve --tunnel
 tether serve --public-origin https://sim.example.com
 tether serve --http-port 48630
@@ -542,8 +546,8 @@ tether remote browser --tunnel
 On a Mac nobody sits at (a build machine, a CI runner) running Tether.app, a workflow starts it like this:
 
 1. `tether headless --remote-browser --allow start_browser_pairing` (add `--network` to serve the
-   page over HTTPS on the local network, `--allow-host mac.example.ts.net` for a proxy on this
-   Mac). Browser access is on for the run only; Settings ▸ Remote does not change. When the page is
+   page over HTTPS on the local network, `--tailscale` to the Mac's Tailscale tailnet,
+   `--allow-host mac.example.ts.net` for a proxy on this Mac). Browser access is on for the run only; Settings ▸ Remote does not change. When the page is
    up, it prints a remote event with the page's address and an SSH forward, and no code (with
    `--json`, an object whose event is "remote", with the page, port, SSH forward, network links,
    certificate fingerprint and proxy names as fields). A page that cannot start, most often
@@ -556,8 +560,8 @@ On a Mac nobody sits at (a build machine, a CI runner) running Tether.app, a wor
    the page through a quick cloudflared tunnel until Control-C, or `--public-origin <url>` to allow
    an existing HTTPS reverse proxy and print its pairing link. `--json` prints the same
    data as one object. Post the link and the code where the person will see them.
-3. The person forwards the port and opens the link, or opens a network link (checking the
-   certificate fingerprint on the browser's warning page against the printed one), and the
+3. The person forwards the port and opens the link, or opens a network or tailnet link (checking
+   the certificate fingerprint on the browser's warning page against the printed one), and the
    browser pairs. A code lasts five minutes and a few tries and pairs one browser; running the
    command again before then prints the same code, and afterwards opens a new one. While another
    pairing code is open (the iPhone app's pairing sheet), it is refused and that code stays.

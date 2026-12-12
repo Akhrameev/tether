@@ -212,7 +212,9 @@ final class AgentAppRelay: AgentAppControl {
 extension AgentAppRelay: AgentBrowserControl {
     func startBrowserPairing(_ request: AgentBrowserPairingRequest) async throws -> AgentBrowserPairing {
         guard let model else { throw AgentAppRefusal("Tether is still starting; try again in a moment.") }
-        let pairing = try await model.remote.startBrowserPairing(network: request.network, extraHosts: request.allowHosts)
+        let pairing = try await model.remote.startBrowserPairing(
+            network: request.network, tailscale: request.tailscale, extraHosts: request.allowHosts
+        )
         return Self.agentPairing(pairing)
     }
 
@@ -224,8 +226,10 @@ extension AgentAppRelay: AgentBrowserControl {
             localLink: pairing.link,
             port: pairing.access.port,
             networkLinks: pairing.networkLinks,
+            tailnetLinks: pairing.tailnetLinks,
             certificateFingerprint: pairing.access.certificateFingerprint,
             networkProblem: pairing.access.networkProblem,
+            tailnetProblem: pairing.access.tailnetProblem,
             allowedHosts: pairing.access.allowedHosts,
             turnedOnRemote: pairing.access.isOnForThisRun
         )

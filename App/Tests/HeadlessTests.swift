@@ -400,11 +400,12 @@ struct HeadlessEventTests {
     @Test func remoteBrowserSaysWhereThePageIsAndPrintsNoCode() async throws {
         let page = URL(string: "http://localhost:48632/")!
         var asked: [HeadlessOptions.RemoteBrowser] = []
-        let remote = HeadlessOptions.RemoteBrowser(network: true, allowedHosts: ["mac.example.ts.net"])
+        let remote = HeadlessOptions.RemoteBrowser(network: true, tailscale: true, allowedHosts: ["mac.example.ts.net"])
         let harness = Harness(options: HeadlessOptions(remoteBrowser: remote)) { options in
             asked.append(options)
             return BrowserAccessForRun(
                 page: page, port: 48632, networkPages: [URL(string: "https://192.0.2.4:48634/")!],
+                tailnetPages: [URL(string: "https://test-mac.example-tailnet.ts.net:48634/")!, URL(string: "https://100.64.0.5:48634/")!],
                 certificateFingerprint: "AB CD", allowedHosts: ["mac.example.ts.net"], isOnForThisRun: true
             )
         }
@@ -415,6 +416,8 @@ struct HeadlessEventTests {
         #expect(event.message.hasPrefix("Remote control in a web browser is on until Tether quits: http://localhost:48632/"))
         #expect(event.message.contains("ssh -L 48632:localhost:48632 <this Mac>"))
         #expect(event.message.contains("On this network: https://192.0.2.4:48634/"))
+        #expect(event.message.contains("Over Tailscale: https://test-mac.example-tailnet.ts.net:48634/"))
+        #expect(event.message.contains("Over Tailscale: https://100.64.0.5:48634/"))
         #expect(event.message.contains("Certificate SHA-256: AB CD"))
         #expect(event.message.contains("Proxy host names: mac.example.ts.net"))
         #expect(event.message.contains("it asks here first, since start_browser_pairing is not in --allow"))
@@ -422,6 +425,8 @@ struct HeadlessEventTests {
         #expect(event.fields["page"] == .string("http://localhost:48632/"))
         #expect(event.fields["port"] == .int(48632))
         #expect(event.fields["network"] == .strings(["https://192.0.2.4:48634/"]))
+        #expect(event.fields["tailnet"] == .strings(["https://test-mac.example-tailnet.ts.net:48634/", "https://100.64.0.5:48634/"]))
+        #expect(harness.lines(.error).isEmpty)
         #expect(event.fields["certificate_fingerprint"] == .string("AB CD"))
         #expect(event.fields["remote_on_for_run"] == .bool(true))
         #expect(event.fields["pairing_command"] == .string("tether remote browser"))
@@ -468,6 +473,23 @@ struct HeadlessEventTests {
         #expect(event.message.hasSuffix("For a pairing code, run tether remote browser."))
         #expect(event.fields["pairing_asks_first"] == .bool(false))
         #expect(event.fields["network_problem"] == nil)
+    }
+
+    @Test func remoteBrowserOverTailscaleOnNoTailnetIsAnErrorBesideThePage() async throws {
+        let options = HeadlessOptions(allowedTools: ["start_browser_pairing"], remoteBrowser: .init(tailscale: true))
+        let harness = Harness(options: options) { _ in
+            BrowserAccessForRun(
+                page: URL(string: "http://localhost:48632/")!, port: 48632,
+                tailnetProblem: RemoteModel.notOnTailnet, isOnForThisRun: true
+            )
+        }
+        harness.controller.serverChanged(.running(clientCount: 0))
+        await waitUntil { !harness.lines(.error).isEmpty }
+        #expect(harness.lines(.error) == ["Over Tailscale: not available: Tailscale is not connected on this Mac"])
+        let event = try #require(harness.events.first { $0.kind == .remote })
+        #expect(event.fields["tailnet_problem"] == .string(RemoteModel.notOnTailnet))
+        #expect(event.fields["tailnet"] == .strings([]))
+        #expect(harness.output.quits == 0)
     }
 
     @Test func remoteBrowserOnAnotherSocketSaysTheSocketInThePairingCommand() async throws {
@@ -580,9 +602,11 @@ struct HeadlessLaunchTests {
     @Test func remoteBrowserArgumentsTurnItOnForTheRun() {
         let options = HeadlessOptions(arguments: [
             "Tether", "--headless", "--headless-remote-browser", "--headless-remote-network",
-            "--headless-remote-hosts", "mac.example.ts.net, proxy.example.com:8443",
+            "--headless-remote-tailscale", "--headless-remote-hosts", "mac.example.ts.net, proxy.example.com:8443",
         ])
-        #expect(options?.remoteBrowser == HeadlessOptions.RemoteBrowser(network: true, allowedHosts: ["mac.example.ts.net", "proxy.example.com:8443"]))
+        #expect(options?.remoteBrowser == HeadlessOptions.RemoteBrowser(
+            network: true, tailscale: true, allowedHosts: ["mac.example.ts.net", "proxy.example.com:8443"]
+        ))
         let plain = HeadlessOptions(arguments: ["Tether", "--headless", "--headless-remote-browser"])
         #expect(plain?.remoteBrowser == HeadlessOptions.RemoteBrowser())
         // The network and host options mean nothing without the browser option.

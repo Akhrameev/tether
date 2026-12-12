@@ -7,7 +7,8 @@ import TetherDaemonCore
     let plain = try DaemonOptions.parse([], environment: [:])
     #expect(!plain.web && !plain.network && !plain.pair && !plain.keychain)
     #expect(plain.webPort == Tether.identity.remoteBrowserPort)
-    for flag in ["--web", "--remote-browser", "--network", "--pair"] {
+    #expect(!plain.tailscale)
+    for flag in ["--web", "--remote-browser", "--network", "--tailscale", "--pair"] {
         #expect(try DaemonOptions.parse([flag], environment: [:]).web)
     }
     #expect(try DaemonOptions.parse(["--web-port", "0"], environment: [:]).web)
@@ -18,6 +19,9 @@ import TetherDaemonCore
         "--allow-host", "other.example", "--keychain",
     ], environment: [:])
     #expect(options.web && options.network && options.pair && options.keychain)
+    #expect(!options.tailscale)
+    let tailnet = try DaemonOptions.parse(["--tailscale"], environment: [:])
+    #expect(tailnet.web && tailnet.tailscale && !tailnet.network)
     #expect(options.webPort == 12345)
     #expect(options.allowedHosts == ["proxy.example", "one.example:8443", "other.example"])
     #expect(throws: DaemonOptionError.self) { try DaemonOptions.parse(["--web-port", "65536"], environment: [:]) }

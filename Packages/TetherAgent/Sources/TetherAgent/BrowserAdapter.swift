@@ -5,12 +5,16 @@ internal import TetherCoreFFI
 public struct AgentBrowserPairingRequest: Equatable, Sendable {
     /// Also serve the page over HTTPS on the local network, until Tether quits.
     public var network: Bool
+    /// Also let machines on this Mac's Tailscale tailnet connect, until Tether quits: browsers to
+    /// the page over HTTPS and the iPhone app.
+    public var tailscale: Bool
     /// Extra host names a proxy on this Mac uses for the page, until Tether quits. Added to the
     /// names the person keeps in Settings ▸ Remote.
     public var allowHosts: [String]
 
-    public init(network: Bool = false, allowHosts: [String] = []) {
+    public init(network: Bool = false, tailscale: Bool = false, allowHosts: [String] = []) {
         self.network = network
+        self.tailscale = tailscale
         self.allowHosts = allowHosts
     }
 }
@@ -27,10 +31,15 @@ public struct AgentBrowserPairing: Equatable, Sendable {
     public var port: UInt16
     /// The same link on each local network address, over HTTPS, while network access runs.
     public var networkLinks: [URL]
-    /// The fingerprint of the certificate the network links are served with.
+    /// The same link under the Mac's MagicDNS name and each tailnet IPv4 address, over HTTPS,
+    /// while Tailscale is allowed and the Mac is on a tailnet.
+    public var tailnetLinks: [URL]
+    /// The fingerprint of the certificate the network and tailnet links are served with.
     public var certificateFingerprint: String?
     /// Why network access is not running when it was asked for.
     public var networkProblem: String?
+    /// Why the page cannot be reached over Tailscale when that was asked for.
+    public var tailnetProblem: String?
     /// Every host name a proxy may use for the page: the person's and this run's.
     public var allowedHosts: [String]
     /// Whether remote control is on because of this run (this call, an earlier one or `tether
@@ -44,8 +53,10 @@ public struct AgentBrowserPairing: Equatable, Sendable {
         localLink: URL,
         port: UInt16,
         networkLinks: [URL] = [],
+        tailnetLinks: [URL] = [],
         certificateFingerprint: String? = nil,
         networkProblem: String? = nil,
+        tailnetProblem: String? = nil,
         allowedHosts: [String] = [],
         turnedOnRemote: Bool
     ) {
@@ -55,8 +66,10 @@ public struct AgentBrowserPairing: Equatable, Sendable {
         self.localLink = localLink
         self.port = port
         self.networkLinks = networkLinks
+        self.tailnetLinks = tailnetLinks
         self.certificateFingerprint = certificateFingerprint
         self.networkProblem = networkProblem
+        self.tailnetProblem = tailnetProblem
         self.allowedHosts = allowedHosts
         self.turnedOnRemote = turnedOnRemote
     }
@@ -82,7 +95,7 @@ final class BrowserAdapter: FfiBrowserHost {
     func startBrowserPairing(request: FfiBrowserPairingRequest) async throws -> FfiBrowserPairing {
         do {
             let pairing = try await control.startBrowserPairing(
-                AgentBrowserPairingRequest(network: request.network, allowHosts: request.allowHosts)
+                AgentBrowserPairingRequest(network: request.network, tailscale: request.tailscale, allowHosts: request.allowHosts)
             )
             return FfiBrowserPairing(
                 code: pairing.code,
@@ -91,8 +104,10 @@ final class BrowserAdapter: FfiBrowserHost {
                 localLink: pairing.localLink.absoluteString,
                 port: pairing.port,
                 networkLinks: pairing.networkLinks.map(\.absoluteString),
+                tailnetLinks: pairing.tailnetLinks.map(\.absoluteString),
                 certificateFingerprint: pairing.certificateFingerprint,
                 networkProblem: pairing.networkProblem,
+                tailnetProblem: pairing.tailnetProblem,
                 allowedHosts: pairing.allowedHosts,
                 turnedOnRemote: pairing.turnedOnRemote
             )

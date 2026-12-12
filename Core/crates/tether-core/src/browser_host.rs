@@ -15,6 +15,9 @@ use async_trait::async_trait;
 pub struct BrowserPairingRequest {
     /// Also serve the page over HTTPS to other machines on the local network, for this run.
     pub network: bool,
+    /// Also let machines on this Mac's Tailscale tailnet connect, for this run: browsers to the
+    /// page over HTTPS and the iPhone app.
+    pub tailscale: bool,
     /// Extra host names the page answers under for this run, for a proxy on this Mac that
     /// forwards to it (a reverse proxy or a tailnet name). Added to the person's own list.
     pub allow_hosts: Vec<String>,
@@ -38,12 +41,18 @@ pub struct BrowserPairing {
     /// The same link on each of this Mac's local network addresses, over HTTPS, while network
     /// access runs. Empty otherwise.
     pub network_links: Vec<String>,
-    /// The SHA-256 fingerprint of the certificate the network links are served with, to compare
-    /// with the browser's warning page.
+    /// The same link under this Mac's MagicDNS name and each tailnet IPv4 address, over HTTPS,
+    /// while Tailscale is allowed and the Mac is on a tailnet. Empty otherwise.
+    pub tailnet_links: Vec<String>,
+    /// The SHA-256 fingerprint of the certificate the network and tailnet links are served with,
+    /// to compare with the browser's warning page.
     pub certificate_fingerprint: Option<String>,
     /// Why network access is not running when it was asked for: it failed, or it is still
     /// starting. The links on this Mac work regardless.
     pub network_problem: Option<String>,
+    /// Why the page cannot be reached over Tailscale when that was asked for, such as a Mac on no
+    /// tailnet.
+    pub tailnet_problem: Option<String>,
     /// Every host name a proxy may use for the page: the person's own list and this run's.
     pub allowed_hosts: Vec<String>,
     /// Whether remote control is on because of this run (this call, an earlier one or
@@ -98,6 +107,7 @@ pub mod fake {
     /// The answer the fake gives for `request`, at a fixed time.
     pub fn pairing(request: &BrowserPairingRequest) -> BrowserPairing {
         let network = request.network;
+        let tailscale = request.tailscale;
         BrowserPairing {
             code: "428913".into(),
             expires_at: SystemTime::UNIX_EPOCH + Duration::from_secs(1_796_000_300),
@@ -112,8 +122,17 @@ pub mod fake {
             } else {
                 Vec::new()
             },
-            certificate_fingerprint: network.then(|| "AB CD EF 01".into()),
+            tailnet_links: if tailscale {
+                vec![
+                    "https://test-mac.example-tailnet.ts.net:48634/#pair=428913".into(),
+                    "https://100.64.0.5:48634/#pair=428913".into(),
+                ]
+            } else {
+                Vec::new()
+            },
+            certificate_fingerprint: (network || tailscale).then(|| "AB CD EF 01".into()),
             network_problem: None,
+            tailnet_problem: None,
             allowed_hosts: request.allow_hosts.clone(),
             turned_on_remote: true,
         }

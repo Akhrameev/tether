@@ -24,6 +24,7 @@ public struct DaemonOptions: Sendable {
     public private(set) var webRoot: URL?
     public private(set) var webAPIOnly = false
     public private(set) var network = false
+    public private(set) var tailscale = false
     public private(set) var browserNetworkCapture = false
     public private(set) var allowedHosts: [String] = []
     public private(set) var pair = false
@@ -48,6 +49,7 @@ public struct DaemonOptions: Sendable {
           --web-root <path>    Serve built browser assets from this directory
           --web-api-only       Serve /config.json and /ws for a separately hosted page
           --network            Also serve the page over HTTPS on the local network
+          --tailscale          Also serve the page over HTTPS on this Mac's Tailscale tailnet
           --browser-network-capture
                                Let paired browsers capture network traffic, which shows credentials
           --allow-host <list>  Accept additional reverse proxy hosts, comma-separated or repeated
@@ -111,6 +113,9 @@ public struct DaemonOptions: Sendable {
                 options.web = true
             case "--network":
                 options.network = true
+                options.web = true
+            case "--tailscale":
+                options.tailscale = true
                 options.web = true
             // Not a reason to start the page: it also covers one that start_browser_pairing starts.
             case "--browser-network-capture": options.browserNetworkCapture = true

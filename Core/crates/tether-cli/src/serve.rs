@@ -35,6 +35,8 @@ pub struct Request {
     pub android_only: bool,
     pub boot_avds: Vec<String>,
     pub network: bool,
+    /// `--tailscale`: also serve the page to machines on this Mac's Tailscale tailnet.
+    pub tailscale: bool,
     pub browser_network_capture: bool,
     pub allow_hosts: Vec<String>,
     pub tunnel: bool,
@@ -136,6 +138,7 @@ pub fn plan(
             || request.web_root.is_some()
             || request.web_api_only
             || request.network
+            || request.tailscale
             || !request.allow_hosts.is_empty()
             || request.tunnel
             || request.public_origin.is_some()
@@ -155,6 +158,9 @@ pub fn plan(
         }
         if request.network {
             arguments.push("--network".into());
+        }
+        if request.tailscale {
+            arguments.push("--tailscale".into());
         }
         if !request.allow_hosts.is_empty() {
             arguments.extend(["--allow-host".into(), request.allow_hosts.join(",")]);
@@ -662,6 +668,7 @@ mod tests {
                 android_only: false,
                 boot_avds: Vec::new(),
                 network: true,
+                tailscale: true,
                 allow_hosts: vec!["sim.example.com".into()],
                 tunnel: false,
                 public_origin: None,
@@ -694,6 +701,7 @@ mod tests {
                 "--web-port",
                 "48635",
                 "--network",
+                "--tailscale",
                 "--allow-host",
                 "sim.example.com",
                 "--json"

@@ -593,12 +593,14 @@ fn headless(p: &Parsed) -> Built {
         return Err("--timeout makes no sense here: headless runs until you quit it".into());
     }
     let remote_browser = if p.has("remote-browser") {
-        Some(crate::remote_browser::Request::new(
-            p.has("network"),
-            p.values("allow-host"),
-        )?)
-    } else if p.has("network") || !p.values("allow-host").is_empty() {
-        return Err("--network and --allow-host only apply with --remote-browser".into());
+        Some(
+            crate::remote_browser::Request::new(p.has("network"), p.values("allow-host"))?
+                .with_tailscale(p.has("tailscale")),
+        )
+    } else if p.has("network") || p.has("tailscale") || !p.values("allow-host").is_empty() {
+        return Err(
+            "--network, --tailscale and --allow-host only apply with --remote-browser".into(),
+        );
     } else {
         None
     };
@@ -624,7 +626,8 @@ fn remote(p: &Parsed) -> Built {
         p.values("allow-host"),
         p.has("tunnel"),
         p.value("public-origin"),
-    )?;
+    )?
+    .with_tailscale(p.has("tailscale"));
     Ok(Plan::of(Action::RemoteBrowser(request)).without_launch())
 }
 
@@ -683,12 +686,13 @@ fn serve(p: &Parsed) -> Built {
         || web_root.is_some()
         || web_api_only
         || p.has("network")
+        || p.has("tailscale")
         || !p.values("allow-host").is_empty()
         || p.has("tunnel")
         || p.value("public-origin").is_some();
     if !web && has_web_flags {
         return Err(
-            "browser options (--port, --web-root, --web-api-only, --network, --allow-host, --tunnel and --public-origin) cannot be used with --no-web"
+            "browser options (--port, --web-root, --web-api-only, --network, --tailscale, --allow-host, --tunnel and --public-origin) cannot be used with --no-web"
                 .into(),
         );
     }
@@ -714,6 +718,7 @@ fn serve(p: &Parsed) -> Built {
             p.has("tunnel"),
             p.value("public-origin"),
         )?
+        .with_tailscale(p.has("tailscale"))
     } else {
         crate::remote_browser::Request::default()
     };
@@ -729,6 +734,7 @@ fn serve(p: &Parsed) -> Built {
         android_only,
         boot_avds: p.values("boot-avd").to_vec(),
         network: browser.network,
+        tailscale: browser.tailscale,
         allow_hosts: browser.allow_hosts,
         tunnel: browser.tunnel,
         public_origin: browser.public_origin,
@@ -2830,7 +2836,7 @@ pub static COMMANDS: &[Cmd] = &[
         name: "headless",
         group: Group::Control,
         summary: "Run Tether in this terminal, with no window, Dock icon or menu bar item.",
-        usage: "[--allow all|<tool,tool…>] [--no-notifications] [--remote-browser [--network] [--allow-host <name>]…] [--json] [--verbose] [--socket <path>] [--device-set <path>]",
+        usage: "[--allow all|<tool,tool…>] [--no-notifications] [--remote-browser [--network] [--tailscale] [--allow-host <name>]…] [--json] [--verbose] [--socket <path>] [--device-set <path>]",
         options: &[
             Opt::value(
                 "device-set",
@@ -2854,6 +2860,10 @@ pub static COMMANDS: &[Cmd] = &[
                 "network",
                 "With --remote-browser: also serve the page over HTTPS on this Mac's local network.",
             ),
+            Opt::flag(
+                "tailscale",
+                "With --remote-browser: also let machines on this Mac's Tailscale tailnet open the page over HTTPS and connect the iPhone app.",
+            ),
             Opt::value(
                 "allow-host",
                 "name",
@@ -2872,7 +2882,7 @@ pub static COMMANDS: &[Cmd] = &[
         name: "serve",
         group: Group::Control,
         summary: "Run Tether's standalone CLI and browser web daemon without Tether.app.",
-        usage: "[--port <port>] [--no-web | --web-root <path> | --web-api-only] [--network] [--browser-network-capture] [--allow-host <name>]… [--tunnel | --public-origin <url>] [--http-port <port>] [--android-only | --device-set <path>] [--boot-avd <name>]… [--allow all|<tool,tool…>] [--state-dir <path>] [--demo] [--detached] [--json] [--socket <path>]",
+        usage: "[--port <port>] [--no-web | --web-root <path> | --web-api-only] [--network] [--tailscale] [--browser-network-capture] [--allow-host <name>]… [--tunnel | --public-origin <url>] [--http-port <port>] [--android-only | --device-set <path>] [--boot-avd <name>]… [--allow all|<tool,tool…>] [--state-dir <path>] [--demo] [--detached] [--json] [--socket <path>]",
         options: &[
             Opt::value(
                 "port",
@@ -2895,6 +2905,10 @@ pub static COMMANDS: &[Cmd] = &[
             Opt::flag(
                 "network",
                 "Also serve the browser page over HTTPS on this Mac's local network.",
+            ),
+            Opt::flag(
+                "tailscale",
+                "Also serve the browser page over HTTPS to machines on this Mac's Tailscale tailnet, under its MagicDNS name and tailnet address; fails when the Mac is on no tailnet.",
             ),
             Opt::flag(
                 "browser-network-capture",
@@ -2962,11 +2976,15 @@ pub static COMMANDS: &[Cmd] = &[
         name: "remote",
         group: Group::Control,
         summary: "Open browser pairing and print the links for a person elsewhere.",
-        usage: "browser [--network] [--allow-host <name>]… [--tunnel | --public-origin <url>] [--json]",
+        usage: "browser [--network] [--tailscale] [--allow-host <name>]… [--tunnel | --public-origin <url>] [--json]",
         options: &[
             Opt::flag(
                 "network",
                 "Also serve the page over HTTPS on this Mac's local network, until Tether quits.",
+            ),
+            Opt::flag(
+                "tailscale",
+                "Also let machines on this Mac's Tailscale tailnet open the page over HTTPS and connect the iPhone app, until Tether quits.",
             ),
             Opt::value(
                 "allow-host",
@@ -2984,9 +3002,10 @@ pub static COMMANDS: &[Cmd] = &[
             ),
         ],
         max_positionals: 1,
-        notes: "Turns remote control and browser access on until Tether quits when they are off (Settings ▸ Remote does not change), opens a pairing code and prints the link on this Mac with the code in it, an SSH forward to open it from another machine, the HTTPS links and certificate fingerprint with --network, the code and when it expires. --tunnel starts cloudflared on this Mac, allows its temporary trycloudflare.com host for this run, prints the public pairing link and holds the tunnel open until Control-C. --public-origin allows an existing HTTPS reverse proxy's host and prints its pairing link without starting cloudflared. A code lasts five minutes and a few tries, and pairs one browser; running the command again while it has time left prints the same code, and it is refused (exit 1) while another pairing code, such as one for the iPhone app, is open. The person at the Mac approves every time, unless `tether headless` runs with --allow start_browser_pairing; the command waits and exits 4 if they decline. --json prints the same data as one object (code, expires_at, expires_in_seconds, attempts_left, links.local, links.network, public_url, port, ssh_forward, certificate_fingerprint, allowed_hosts). Never starts Tether: it exits 3 when Tether is not running, and 1 when the page cannot be served, for example when another program has its port.",
+        notes: "Turns remote control and browser access on until Tether quits when they are off (Settings ▸ Remote does not change), opens a pairing code and prints the link on this Mac with the code in it, an SSH forward to open it from another machine, the HTTPS links and certificate fingerprint with --network, the tailnet links (the MagicDNS name first) with --tailscale, or why there are none, the code and when it expires. --tunnel starts cloudflared on this Mac, allows its temporary trycloudflare.com host for this run, prints the public pairing link and holds the tunnel open until Control-C. --public-origin allows an existing HTTPS reverse proxy's host and prints its pairing link without starting cloudflared. A code lasts five minutes and a few tries, and pairs one browser; running the command again while it has time left prints the same code, and it is refused (exit 1) while another pairing code, such as one for the iPhone app, is open. The person at the Mac approves every time, unless `tether headless` runs with --allow start_browser_pairing; the command waits and exits 4 if they decline. --json prints the same data as one object (code, expires_at, expires_in_seconds, attempts_left, links.local, links.network, links.tailnet, public_url, port, ssh_forward, certificate_fingerprint, network_problem, tailnet_problem, allowed_hosts). Never starts Tether: it exits 3 when Tether is not running, and 1 when the page cannot be served, for example when another program has its port.",
         example: "tether remote browser
   tether remote browser --network --json
+  tether remote browser --tailscale
   tether remote browser --tunnel
   tether remote browser --public-origin https://sim.example.com
   tether remote browser --allow-host mac.example.ts.net",
@@ -4578,6 +4597,7 @@ mod tests {
             .action,
             Action::RemoteBrowser(crate::remote_browser::Request {
                 network: true,
+                tailscale: false,
                 allow_hosts: vec!["mac.example.ts.net".into(), "proxy.example.com:8443".into()],
                 tunnel: false,
                 public_origin: None,
@@ -4587,6 +4607,7 @@ mod tests {
             built("remote", &["browser", "--tunnel"]).unwrap().action,
             Action::RemoteBrowser(crate::remote_browser::Request {
                 network: false,
+                tailscale: false,
                 allow_hosts: Vec::new(),
                 tunnel: true,
                 public_origin: None,
@@ -4601,6 +4622,7 @@ mod tests {
             .action,
             Action::RemoteBrowser(crate::remote_browser::Request {
                 network: false,
+                tailscale: false,
                 allow_hosts: vec!["sim.example.com".into()],
                 tunnel: false,
                 public_origin: Some(
@@ -4729,6 +4751,7 @@ mod tests {
                 android_only: false,
                 boot_avds: Vec::new(),
                 network: false,
+                tailscale: false,
                 allow_hosts: Vec::new(),
                 tunnel: false,
                 public_origin: None,
@@ -4763,6 +4786,7 @@ mod tests {
                 android_only: false,
                 boot_avds: Vec::new(),
                 network: true,
+                tailscale: false,
                 allow_hosts: vec!["sim.example.com".into()],
                 tunnel: false,
                 public_origin: Some(
@@ -4834,6 +4858,7 @@ mod tests {
                 device_set: None,
                 remote_browser: Some(crate::remote_browser::Request {
                     network: true,
+                    tailscale: false,
                     allow_hosts: vec!["mac.example.ts.net".into()],
                     tunnel: false,
                     public_origin: None,
@@ -4860,6 +4885,37 @@ mod tests {
             .contains("is not a host name")
         );
         assert!(built("headless", &["now"]).is_err());
+    }
+
+    #[test]
+    fn tailscale_is_a_flag_of_remote_browser_serve_and_headless() {
+        let Action::RemoteBrowser(remote) =
+            built("remote", &["browser", "--tailscale"]).unwrap().action
+        else {
+            panic!("not remote browser");
+        };
+        assert!(remote.tailscale && !remote.network);
+        let Action::Serve(serve) = built("serve", &["--tailscale"]).unwrap().action else {
+            panic!("not serve");
+        };
+        assert!(serve.tailscale && serve.web);
+        assert!(
+            built("serve", &["--no-web", "--tailscale"])
+                .unwrap_err()
+                .contains("--tailscale")
+        );
+        let Action::Headless(headless) = built("headless", &["--remote-browser", "--tailscale"])
+            .unwrap()
+            .action
+        else {
+            panic!("not headless");
+        };
+        assert!(headless.remote_browser.unwrap().tailscale);
+        assert!(
+            built("headless", &["--tailscale"])
+                .unwrap_err()
+                .contains("only apply with --remote-browser")
+        );
     }
 
     #[test]

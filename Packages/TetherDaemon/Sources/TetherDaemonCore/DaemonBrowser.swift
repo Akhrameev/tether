@@ -9,9 +9,15 @@ final class DaemonBrowser: AgentBrowserControl {
     struct Access: Sendable {
         let page: URL
         let networkPages: [URL]
+        var tailnetPages: [URL] = []
         let fingerprint: String?
         let networkProblem: String?
+        var tailnetProblem: String?
     }
+
+    /// Said when Tailscale was asked for and the Mac is on no tailnet.
+    nonisolated static let notOnTailnet = "Tailscale is not connected on this Mac"
+
 
     /// What a browser is told while capture is off. The page recognizes the option's name.
     nonisolated static let captureTurnedOff =
@@ -69,6 +75,7 @@ final class DaemonBrowser: AgentBrowserControl {
             host.setBrowserAllowedHosts((host.browserAllowedHosts + added.names).map(\.description))
         }
         if request.network, !host.allowsBrowserNetwork { host.setAllowsBrowserNetwork(true) }
+        if request.tailscale, !host.allowsTailscale { host.setAllowsTailscale(true) }
         let access = try await access(using: host)
         try Task.checkCancellation()
         let pairing = try openPairing(on: host)
@@ -77,7 +84,9 @@ final class DaemonBrowser: AgentBrowserControl {
             localLink: Self.link(access.page, code: pairing.code),
             port: try browserPort(access.page),
             networkLinks: access.networkPages.map { Self.link($0, code: pairing.code) },
+            tailnetLinks: access.tailnetPages.map { Self.link($0, code: pairing.code) },
             certificateFingerprint: access.fingerprint, networkProblem: access.networkProblem,
+            tailnetProblem: access.tailnetProblem,
             allowedHosts: host.browserAllowedHosts.map(\.description), turnedOnRemote: true
         )
     }
@@ -91,7 +100,7 @@ final class DaemonBrowser: AgentBrowserControl {
             webRoot: options.webRoot ?? options.standaloneWebRoot,
             webAPIOnly: options.webAPIOnly,
             browserAllowedHosts: options.allowedHosts, allowsBrowserNetwork: options.network,
-            toolRunner: AgentToolRunner(server: agent), agents: agents
+            allowsTailscale: options.tailscale, toolRunner: AgentToolRunner(server: agent), agents: agents
         )
         // Off unless asked for: captured traffic shows a paired browser the credentials apps send.
         host.setBrowserNetworkCaptureRefusal(Self.captureTurnedOff)
@@ -121,24 +130,39 @@ final class DaemonBrowser: AgentBrowserControl {
         case .off, .starting: throw RemoteServerError.browserAccessOff
         }
 
-        if host.allowsBrowserNetwork {
-            let deadline = ContinuousClock.now + .seconds(15)
-            while true {
-                guard !closed else { throw CancellationError() }
-                switch host.browserNetworkStatus {
-                case .running(let endpoints):
-                    return Access(page: page, networkPages: endpoints.pageURLs, fingerprint: endpoints.certificateFingerprint, networkProblem: nil)
-                case .failed(let message):
-                    return Access(page: page, networkPages: [], fingerprint: nil, networkProblem: message)
-                case .off, .starting:
-                    if .now >= deadline {
-                        return Access(page: page, networkPages: [], fingerprint: nil, networkProblem: "HTTPS did not start in time.")
-                    }
+        let local = host.allowsBrowserNetwork
+        let tailscale = host.allowsTailscale
+        guard local || tailscale else { return Access(page: page, networkPages: [], fingerprint: nil, networkProblem: nil) }
+        let deadline = ContinuousClock.now + .seconds(15)
+        while true {
+            guard !closed else { throw CancellationError() }
+            let problem: String
+            switch host.browserNetworkStatus {
+            case .running(let endpoints):
+                // Allowing Tailscale restarts the server: wait for its tailnet addresses unless
+                // the Mac is on no tailnet.
+                if tailscale, endpoints.tailnetPageURLs.isEmpty, host.tailnetNames.isAvailable, .now < deadline {
                     try await Task.sleep(for: .milliseconds(50))
+                    continue
                 }
+                return Access(
+                    page: page, networkPages: endpoints.pageURLs, tailnetPages: endpoints.tailnetPageURLs,
+                    fingerprint: endpoints.certificateFingerprint, networkProblem: nil,
+                    tailnetProblem: tailscale && endpoints.tailnetPageURLs.isEmpty ? Self.notOnTailnet : nil
+                )
+            case .failed(let message): problem = message
+            case .off, .starting:
+                guard .now >= deadline else {
+                    try await Task.sleep(for: .milliseconds(50))
+                    continue
+                }
+                problem = "HTTPS did not start in time."
             }
+            return Access(
+                page: page, networkPages: [], fingerprint: nil,
+                networkProblem: local ? problem : nil, tailnetProblem: tailscale ? problem : nil
+            )
         }
-        return Access(page: page, networkPages: [], fingerprint: nil, networkProblem: nil)
     }
 
     private func openPairing(on host: RemoteControlServer) throws -> (code: String, expires: Date, attempts: Int) {
@@ -180,12 +204,14 @@ final class DaemonBrowser: AgentBrowserControl {
             "port": String(pairing.port),
         ])
         reportNetwork(pairing.networkLinks, fingerprint: pairing.certificateFingerprint, problem: pairing.networkProblem, output: output)
+        reportTailnet(pairing.tailnetLinks, fingerprint: pairing.certificateFingerprint, problem: pairing.tailnetProblem, output: output)
     }
 
     nonisolated static func reportAccess(_ access: Access, apiOnly: Bool, output: DaemonOutput) {
         let service = apiOnly ? "Browser endpoints" : "Browser UI"
         output.emit("web", "\(service) listening at \(access.page).", fields: ["url": access.page.absoluteString])
         reportNetwork(access.networkPages, fingerprint: access.fingerprint, problem: access.networkProblem, output: output)
+        reportTailnet(access.tailnetPages, fingerprint: access.fingerprint, problem: access.tailnetProblem, output: output)
     }
 
     private nonisolated static func reportNetwork(_ pages: [URL], fingerprint: String?, problem: String?, output: DaemonOutput) {
@@ -195,6 +221,16 @@ final class DaemonBrowser: AgentBrowserControl {
             var fields = ["url": page.absoluteString]
             fields["certificate_fingerprint"] = fingerprint
             output.emit("network", "Browser HTTPS at \(page).\(suffix)", fields: fields)
+        }
+    }
+
+    private nonisolated static func reportTailnet(_ pages: [URL], fingerprint: String?, problem: String?, output: DaemonOutput) {
+        if let problem { output.emit("error", "Browser HTTPS over Tailscale: \(problem)") }
+        for page in pages {
+            let suffix = fingerprint.map { " Certificate SHA-256 fingerprint \($0)." } ?? ""
+            var fields = ["url": page.absoluteString]
+            fields["certificate_fingerprint"] = fingerprint
+            output.emit("tailnet", "Browser HTTPS over Tailscale at \(page).\(suffix)", fields: fields)
         }
     }
 }

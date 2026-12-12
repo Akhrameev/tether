@@ -16,6 +16,8 @@ use tether_core::browser_host::{BrowserHost, BrowserPairing, BrowserPairingReque
 pub struct FfiBrowserPairingRequest {
     /// Also serve the page over HTTPS on the local network, for this run.
     pub network: bool,
+    /// Also let machines on this Mac's Tailscale tailnet connect, for this run.
+    pub tailscale: bool,
     /// Extra host names for a proxy on this Mac, for this run.
     pub allow_hosts: Vec<String>,
 }
@@ -29,8 +31,10 @@ pub struct FfiBrowserPairing {
     pub local_link: String,
     pub port: u16,
     pub network_links: Vec<String>,
+    pub tailnet_links: Vec<String>,
     pub certificate_fingerprint: Option<String>,
     pub network_problem: Option<String>,
+    pub tailnet_problem: Option<String>,
     pub allowed_hosts: Vec<String>,
     pub turned_on_remote: bool,
 }
@@ -75,6 +79,7 @@ impl BrowserHost for BrowserHostAdapter {
             .0
             .start_browser_pairing(FfiBrowserPairingRequest {
                 network: request.network,
+                tailscale: request.tailscale,
                 allow_hosts: request.allow_hosts,
             })
             .await
@@ -86,8 +91,10 @@ impl BrowserHost for BrowserHostAdapter {
             local_link: pairing.local_link,
             port: pairing.port,
             network_links: pairing.network_links,
+            tailnet_links: pairing.tailnet_links,
             certificate_fingerprint: pairing.certificate_fingerprint,
             network_problem: pairing.network_problem,
+            tailnet_problem: pairing.tailnet_problem,
             allowed_hosts: pairing.allowed_hosts,
             turned_on_remote: pairing.turned_on_remote,
         })
@@ -126,8 +133,10 @@ mod tests {
                 local_link: "http://localhost:48632/#pair=123456".into(),
                 port: 48632,
                 network_links: vec!["https://192.0.2.4:48634/#pair=123456".into()],
+                tailnet_links: vec!["https://100.64.0.5:48634/#pair=123456".into()],
                 certificate_fingerprint: Some("AB CD".into()),
                 network_problem: None,
+                tailnet_problem: None,
                 allowed_hosts: vec!["mac.example.ts.net".into()],
                 turned_on_remote: false,
             })
@@ -141,6 +150,7 @@ mod tests {
         let pairing = adapter
             .start_browser_pairing(BrowserPairingRequest {
                 network: true,
+                tailscale: true,
                 allow_hosts: vec!["mac.example.ts.net".into()],
             })
             .await
@@ -151,12 +161,17 @@ mod tests {
             pairing.network_links,
             ["https://192.0.2.4:48634/#pair=123456"]
         );
+        assert_eq!(
+            pairing.tailnet_links,
+            ["https://100.64.0.5:48634/#pair=123456"]
+        );
         assert_eq!(pairing.certificate_fingerprint.as_deref(), Some("AB CD"));
         assert!(!pairing.turned_on_remote);
         assert_eq!(
             *recorder.requests.lock().unwrap(),
             [FfiBrowserPairingRequest {
                 network: true,
+                tailscale: true,
                 allow_hosts: vec!["mac.example.ts.net".into()],
             }]
         );
