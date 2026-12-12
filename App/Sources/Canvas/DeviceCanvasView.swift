@@ -226,6 +226,7 @@ struct DeviceCanvasSurface: NSViewRepresentable {
     func makeNSView(context: Context) -> DeviceCanvasNSView {
         let view = DeviceCanvasNSView(model: canvas)
         view.onSelect = { [weak canvas] id in canvas?.select(id) }
+        view.onDeselect = { [weak canvas] in canvas?.deselect() }
         view.onReleaseKeyboard = { [weak window] in window?.capturesKeyboard = false }
         view.onDropDesignImage = { [weak window] url in window?.designTools.loadComparison(from: url) }
         return view

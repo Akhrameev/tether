@@ -38,6 +38,8 @@ final class DeviceCanvasNSView: NSView {
     let model: DeviceCanvasModel
     /// Called with a device the person clicked, or dropped apps on.
     var onSelect: (DeviceID) -> Void = { _ in }
+    /// Called with a click on the canvas's empty space, which selects nothing.
+    var onDeselect: () -> Void = {}
     /// Called when the selected device's view lets the keyboard go (it stopped being the first
     /// responder), to turn Capture Keyboard off.
     var onReleaseKeyboard: () -> Void = {}
@@ -60,7 +62,8 @@ final class DeviceCanvasNSView: NSView {
     private var gestureOnCanvas = false
 
     private enum Drag {
-        case pan(last: CGPoint)
+        /// `isClick` holds while the pointer has not moved: a click on empty space, not a pan.
+        case pan(last: CGPoint, isClick: Bool)
         case move(DeviceID, last: CGPoint)
         /// Resizing by the corner; `offset` is from the pointer to the drawing's corner.
         case resize(DeviceID, offset: CGVector)
@@ -321,7 +324,7 @@ final class DeviceCanvasNSView: NSView {
     override func mouseDown(with event: NSEvent) {
         let location = convert(event.locationInWindow, from: nil)
         if event.modifierFlags.contains([.option, .command]) {
-            drag = .pan(last: location)
+            drag = .pan(last: location, isClick: false)
             NSCursor.closedHand.push()
             return
         }
@@ -338,15 +341,16 @@ final class DeviceCanvasNSView: NSView {
             NSCursor.closedHand.push()
             return
         }
-        drag = .pan(last: location)
+        drag = .pan(last: location, isClick: true)
+        NSCursor.closedHand.push()
     }
 
     override func mouseDragged(with event: NSEvent) {
         let location = convert(event.locationInWindow, from: nil)
         switch drag {
-        case .pan(let last):
+        case .pan(let last, _):
             model.pan(by: CGVector(dx: location.x - last.x, dy: location.y - last.y))
-            drag = .pan(last: location)
+            drag = .pan(last: location, isClick: false)
         case .move(let id, let last):
             let zoom = model.viewport.zoom
             model.move(id, by: CGVector(dx: (location.x - last.x) / zoom, dy: (location.y - last.y) / zoom))
@@ -366,7 +370,54 @@ final class DeviceCanvasNSView: NSView {
         default: break
         }
         if drag != nil { model.endInteraction() }
+        if case .pan(_, isClick: true) = drag {
+            // The device that was selected stops taking the keyboard with the selection.
+            window?.makeFirstResponder(self)
+            onDeselect()
+        }
         drag = nil
+    }
+
+    // MARK: Context menus
+
+    /// A right-click on a device's name offers to take it off the canvas, and one on the empty
+    /// space offers what the bar under the canvas does. A right-click on a device itself is the
+    /// device's: a long press where it lands.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let location = convert(event.locationInWindow, from: nil)
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if let id = order.reversed().first(where: { items[$0]?.label.frame.contains(location) == true }) {
+            menu.addItem(CanvasMenuItem("Remove from Canvas") { [model] in model.remove(id) })
+            return menu
+        }
+        let candidates = model.candidates
+        let add = NSMenuItem(title: "Add Device", action: nil, keyEquivalent: "")
+        let devices = NSMenu()
+        devices.autoenablesItems = false
+        if !candidates.running.isEmpty {
+            devices.addItem(.sectionHeader(title: "Running"))
+            for device in candidates.running {
+                devices.addItem(CanvasMenuItem(device.name) { [model] in model.add(device.id) })
+            }
+        }
+        if !candidates.stopped.isEmpty {
+            devices.addItem(.sectionHeader(title: "Start and Add"))
+            for device in candidates.stopped {
+                devices.addItem(CanvasMenuItem(device.name) { [model] in model.startAndAdd(device.id) })
+            }
+        }
+        add.submenu = devices
+        add.isEnabled = devices.numberOfItems > 0
+        menu.addItem(add)
+        let hasDevices = !content.members.isEmpty
+        let arrange = CanvasMenuItem("Arrange Devices") { [model] in model.arrange() }
+        arrange.isEnabled = hasDevices
+        menu.addItem(arrange)
+        let fit = CanvasMenuItem("Zoom to Fit") { [model] in model.zoomToFit() }
+        fit.isEnabled = hasDevices
+        menu.addItem(fit)
+        return menu
     }
 
     // MARK: Keyboard
@@ -713,4 +764,20 @@ final class CanvasResizeGrip: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// A menu item that runs a closure when chosen.
+private final class CanvasMenuItem: NSMenuItem {
+    private let run: () -> Void
+
+    init(_ title: String, run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(choose), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    @objc private func choose() { run() }
 }

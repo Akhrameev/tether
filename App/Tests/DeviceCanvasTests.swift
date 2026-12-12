@@ -172,6 +172,27 @@ struct DeviceCanvasModelTests {
         #expect(canvas.viewport == viewport)
     }
 
+    @Test func clickingTheEmptySpaceSelectsNothingAndKeepsTheCanvas() {
+        let (devices, canvas) = make()
+        canvas.add("a")
+        canvas.add("b")
+        canvas.deselect()
+        #expect(devices.selection == nil)
+        canvas.selectionChanged(to: nil)
+        #expect(canvas.isShown)
+        #expect(canvas.members == ["a", "b"])
+        // A new device list does not select a device again.
+        devices.apply(Self.list)
+        canvas.devicesChanged(from: Self.list, to: Self.list, previousSelection: nil)
+        #expect(devices.selection == nil)
+        canvas.select("a")
+        #expect(devices.selection == "a")
+        // Leaving the canvas with nothing selected shows its first device.
+        canvas.deselect()
+        canvas.hide()
+        #expect(devices.selection == "a")
+    }
+
     @Test func offersRunningDevicesThenStoppedOnesToStart() {
         let (_, canvas) = make()
         canvas.add("a")

@@ -76,9 +76,10 @@ compact window have no canvas.
   menu add more: a running device is added as it is, and a stopped simulator or emulator chosen
   from + is started and added. A device dragged from the sidebar onto the canvas is added where
   it is dropped. A device on the list that is not running shows Start. Remove from Canvas takes
-  one off, and so does Delete after a click on the device's name (a click on the device itself
-  gives it the keyboard, and Delete is then typed on it); a device that no longer exists drops
-  off by itself.
+  one off: it is in the same menus and in the one a right-click on the device's name opens.
+  Delete does the same after a click on the name (a click on the device itself gives it the
+  keyboard, and Delete is then typed on it). A device that no longer exists drops off by itself.
+  A right-click on the empty space offers Add Device, Arrange Devices and Zoom to Fit.
 - **Layout.** Arrange (beside +, or View > Arrange Devices) puts the devices in one row at their
   relative physical sizes with even gaps. Drag a device's name to move it; drag the handle at the
   selected device's corner to resize it, keeping its proportions. Turning or folding a device
@@ -88,9 +89,10 @@ compact window have no canvas.
   the selected one. Pinch or scroll with Command held to zoom about the pointer; scroll or drag the
   background to pan, or hold Option–Command and drag from anywhere. Over a device, scrolling,
   pinching and the Digital Crown go to the device.
-- **Selection.** Clicking a device selects it (and is a touch on it); clicking the background keeps
-  the selection. Selecting a device on the canvas in the sidebar selects and reveals it there,
-  and selecting one that is not on the canvas leaves the canvas. The keyboard, paste and copy,
+- **Selection.** Clicking a device selects it (and is a touch on it), and clicking the empty space
+  selects nothing; dragging there pans and keeps the selection. Selecting a device on the canvas
+  in the sidebar selects and reveals it there, and selecting one that is not on the canvas leaves
+  the canvas. The keyboard, paste and copy,
   Capture Keyboard, Type Text, dropped files, the design overlays, the inspector, the bar under
   the canvas and the notices all belong to the selected device, which is drawn with an accent
   outline and name.

@@ -133,6 +133,8 @@ final class DeviceCanvasModel {
         isRestoring = false
         needsSeed = false
         save()
+        // Left with nothing selected, the window shows the canvas's first device alone.
+        if devices.selection == nil, let first = shownDevices.first { devices.selection = first.id }
     }
 
     /// The window title's second line: "4 devices · Apple Watch Ultra".
@@ -212,6 +214,14 @@ final class DeviceCanvasModel {
     func select(_ id: DeviceID) {
         isRestoring = false
         if devices.selection != id { devices.selection = id }
+    }
+
+    /// A click on the canvas's empty space: no device is selected until one is clicked. The
+    /// devices stay where they are and keep running.
+    func deselect() {
+        guard isShown, devices.selection != nil else { return }
+        isRestoring = false
+        devices.clearSelection()
     }
 
     /// Follows a change of selection, wherever it came from: a device on the canvas is brought

@@ -38,6 +38,12 @@ final class DeviceListModel {
     }
     /// Keeps the selection empty when the list changes, until something is selected.
     private var pinsEmptySelection = false
+
+    /// Selects nothing, and keeps it that way as the list changes until a device is chosen.
+    func clearSelection() {
+        selection = nil
+        pinsEmptySelection = true
+    }
     /// A device to select by name once it is listed, from a launch argument.
     private var pendingSelectionName: String?
     var errorMessage: String?
