@@ -380,14 +380,15 @@ enum LakesideContent {
         func centre(_ identifier: String, _ fallback: CGPoint) -> String {
             let rect = elements.first { $0.identifier == identifier }?.rect
             let point = rect.map { CGPoint(x: $0.midX, y: $0.midY) } ?? fallback
-            return "(\(number(point.x)), \(number(point.y)))"
+            // An agent taps at whole points.
+            return "(\(Int(point.x.rounded())), \(Int(point.y.rounded())))"
         }
         let calls: [(tool: String, summary: String, seconds: Double, outcome: AgentActivity.Outcome)] = [
             ("launch_app", "Launch \(Lakeside.bundleID)", 1.4, .succeeded),
             ("describe_ui", "Read UI tree", 0.3, .succeeded),
-            ("tap", "Tap \(centre("save_favorite", CGPoint(x: 367.5, y: 88.5)))", 0.2, .succeeded),
+            ("tap", "Tap \(centre("save_favorite", CGPoint(x: 368, y: 88)))", 0.2, .succeeded),
             ("network_start", "Start network capture", 0.6, .succeeded),
-            ("tap", "Tap \(centre("reserve", CGPoint(x: 201, y: 767.5)))", 0.2, .succeeded),
+            ("tap", "Tap \(centre("reserve", CGPoint(x: 201, y: 768)))", 0.2, .succeeded),
             ("wait_for", "Wait for \"You’re booked!\"", 0.9, .succeeded),
             ("network_requests", "List network requests", 0.1, .succeeded),
             ("logs", "Read logs", 0.4, .succeeded),
@@ -400,11 +401,5 @@ enum LakesideContent {
                 client: agent, tool: call.tool, summary: call.summary, deviceID: deviceID, startedAt: at,
                 finishedAt: at.addingTimeInterval(call.seconds), outcome: call.outcome)
         }
-    }
-
-    /// A point's coordinate as Tether's core writes it: whole when it is, else one decimal.
-    private static func number(_ value: CGFloat) -> String {
-        let rounded = value.rounded()
-        return abs(value - rounded) < 0.05 ? String(Int(rounded)) : String(format: "%.1f", Double(value))
     }
 }

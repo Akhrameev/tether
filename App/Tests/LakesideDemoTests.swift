@@ -150,7 +150,7 @@ struct LakesideDemoTests {
         #expect(activity.allSatisfy { $0.deviceID == Lakeside.iPhoneID && $0.outcome == .succeeded })
         // Reserve is tapped at its centre, written as Tether's core writes a point.
         let reserve = try #require(LakesideScreens.main.layout(of: .iPhone).elements.first { $0.identifier == "reserve" })
-        #expect(activity.contains { $0.summary == "Tap (\(Int(reserve.rect.midX)), \(String(format: "%.1f", reserve.rect.midY)))" })
+        #expect(activity.contains { $0.summary == "Tap (\(Int(reserve.rect.midX.rounded())), \(Int(reserve.rect.midY.rounded())))" })
     }
 
     @Test func theViewInspectorShowsLakesidesListing() async throws {
