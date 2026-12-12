@@ -240,11 +240,11 @@ const PIXEL = '00000000-0000-0000-0000-00000000A003';
 export const DEVICES: readonly DeviceSpec[] = [
   {
     id: IPHONE,
-    name: 'iPhone 17 Pro',
-    modelName: 'iPhone 17 Pro',
+    name: 'iPhone 17',
+    modelName: 'iPhone 17',
     kind: 'simulator',
     platform: 'ios',
-    osVersion: '26.2',
+    osVersion: '26.3',
     scale: 1,
     bundleId: 'com.example.LakesideDemo',
     process: 'LakesideDemo',

@@ -121,7 +121,7 @@ test('opens on the listing, with the iPhone listed first and both devices booted
   client.send({ type: 'subscribeDevices' });
   const devices = client.events.find((event) => event.type === 'devices').devices;
   assert.deepEqual(devices.map((device: Event) => [device.id, device.modelName, device.state]), [
-    [IPHONE_ID, 'iPhone 17 Pro', 'booted'],
+    [IPHONE_ID, 'iPhone 17', 'booted'],
     [PIXEL_ID, 'Pixel 9', 'booted'],
   ]);
   for (const device of host.devices) assert.equal(device.app.state.screen, 'listing');
@@ -466,7 +466,7 @@ test('the page’s Connection, with the demo’s protocol and transport, connect
     assert.equal(connection.state.name, 'connected');
     assert.equal(connection.config?.hostName, 'Demo Mac');
     assert.equal(connection.protocolVersion, 7);
-    assert.deepEqual(event.devices.map((device: Event) => device.modelName), ['iPhone 17 Pro', 'Pixel 9']);
+    assert.deepEqual(event.devices.map((device: Event) => device.modelName), ['iPhone 17', 'Pixel 9']);
     const reply = await connection.request((requestId) => ({ type: 'shutdown', requestId, deviceId: IPHONE_ID }))
       .then(() => 'answered', (error: Error) => error.message);
     assert.match(reply, /stays on/);

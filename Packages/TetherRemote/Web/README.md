@@ -104,7 +104,7 @@ in demo mode a Vite plugin hands the page `src/demo/protocol.ts` and `src/demo/t
 place of `src/lib/protocol.ts` and `src/lib/transport.ts` (`src/demo/seam.check.ts` makes the
 type checker hold them to the same exports). Behind them an in-page host, `src/demo/host.ts`,
 answers the page's messages as Tether's host would: a host called "Demo Mac" with an iPhone 17
-Pro simulator and a Pixel 9 emulator, both running Lakeside, the sample app in
+simulator and a Pixel 9 emulator, both running Lakeside, the sample app in
 `Tools/LakesideDemo`. The normal build contains none of it.
 
 ```sh
@@ -156,7 +156,7 @@ Messages to the parent, posted to `location.origin` once per device as the demo 
 whenever a device's screen changes:
 
 ```js
-{ source: 'tether-demo', device: '00000000-0000-0000-0000-00000000A001', model: 'iPhone 17 Pro', screen: 'listing' }
+{ source: 'tether-demo', device: '00000000-0000-0000-0000-00000000A001', model: 'iPhone 17', screen: 'listing' }
 ```
 
 `screen` is one of `signin`, `signing-in`, `stays`, `listing`, `reserving`, `booked`, `trip` and
