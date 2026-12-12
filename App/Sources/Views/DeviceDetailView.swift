@@ -134,7 +134,9 @@ struct DeviceWindowView: View {
             InspectorView(deviceID: deviceID, window: window)
                 .inspectorColumnWidth(WindowLayout.inspectorWidth)
                 .toolbar {
-                    InspectorTabsToolbar(window: window)
+                    if window.showsInspector {
+                        InspectorTabsToolbar(window: window)
+                    }
                 }
         }
         .focusedSceneValue(\.commandTarget, CommandTarget(deviceID: deviceID, window: window))

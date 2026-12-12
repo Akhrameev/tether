@@ -44,7 +44,11 @@ struct MainView: View {
             InspectorView(deviceID: device?.id, window: window)
                 .inspectorColumnWidth(WindowLayout.inspectorWidth)
                 .toolbar {
-                    InspectorTabsToolbar(window: window)
+                    // The system keeps an inspector's toolbar items in the title bar after the
+                    // inspector closes, so the tabs go with it here.
+                    if window.showsInspector, device != nil {
+                        InspectorTabsToolbar(window: window)
+                    }
                 }
         }
         .focusedSceneValue(\.commandTarget, CommandTarget(deviceID: device?.id, window: window))
