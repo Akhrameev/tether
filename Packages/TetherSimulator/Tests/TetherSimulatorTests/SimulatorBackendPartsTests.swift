@@ -47,6 +47,32 @@ struct AppBundleInfoTests {
         #expect(info.supportedPlatforms == ["iPhoneSimulator"])
         await #expect(throws: DeviceError.self) { try await AppBundleInfo.read(at: app.deletingLastPathComponent().appending(path: "x.zip")) }
     }
+
+    /// Xcode builds a binary Info.plist, so an `.ipa` must be read as bytes.
+    @Test func readsABinaryInfoPlistInAnIPA() async throws {
+        let folder = temporaryDirectory()
+        let app = folder.appending(path: "Payload/Demo.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(
+            fromPropertyList: [
+                "CFBundleIdentifier": "a.b", "CFBundleSupportedPlatforms": ["iPhoneSimulator"],
+                // Long enough that its length is stored in bytes that are not text.
+                "CFBundleName": String(repeating: "n", count: 200),
+            ], format: .binary, options: 0
+        ).write(to: app.appending(path: "Info.plist"))
+        let ipa = folder.appending(path: "Demo.ipa")
+        let zip = Process()
+        zip.executableURL = URL(filePath: "/usr/bin/zip")
+        zip.currentDirectoryURL = folder
+        zip.arguments = ["-qr", ipa.path, "Payload"]
+        try zip.run()
+        zip.waitUntilExit()
+        #expect(zip.terminationStatus == 0)
+
+        let info = try await AppBundleInfo.read(at: ipa)
+        #expect(info.bundleID == "a.b")
+        #expect(info.supportedPlatforms == ["iPhoneSimulator"])
+    }
 }
 
 struct AppIconTests {

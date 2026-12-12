@@ -74,7 +74,8 @@ struct AppBundleInfo: Sendable, Equatable {
         guard extract.succeeded else {
             throw DeviceError.operationFailed("Could not read \(entry) from \(url.lastPathComponent): \(extract.failureMessage)")
         }
-        return Data(extract.standardOutput.utf8)
+        // The bytes as they are: Xcode writes a binary plist, which text decoding would spoil.
+        return extract.standardOutputData
     }
 
     /// The app's own Info.plist among an archive's entries (not one of a nested extension).
