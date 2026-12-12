@@ -90,6 +90,8 @@ interface CanvasPanelProps {
   mediaInputRef: Ref<HTMLInputElement>;
   createInput: (mirror: Mirror, stage: HTMLDivElement, touches: TouchStore) => InputController;
   onSelect: (id: string) => void;
+  /** A click on the empty space, which selects nothing. */
+  onDeselect: () => void;
   onOpenAlone: (id: string) => void;
   /** `at` is the canvas point a device dragged from the sidebar was dropped on. */
   onAdd: (device: Device, start: boolean, at?: Point) => void;
@@ -267,11 +269,16 @@ export function CanvasPanel(props: CanvasPanelProps) {
 
   // Dragging the background pans; two fingers on it pan and pinch.
   const pointers = useRef(new Map<number, { x: number; y: number }>());
+  /** Where the press that may turn out to be a click began; null once it is a pan or a pinch. */
+  const click = useRef<{ pointer: number; x: number; y: number } | null>(null);
   const onBackgroundDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.target !== surfaceRef.current && event.target !== worldRef.current) return;
     if (event.pointerType === 'mouse' && event.button !== 0 && event.button !== 1) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
+    click.current = pointers.current.size || event.button !== 0
+      ? null
+      : { pointer: event.pointerId, x: event.clientX, y: event.clientY };
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
   };
   const onBackgroundMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -279,6 +286,8 @@ export function CanvasPanel(props: CanvasPanelProps) {
     if (!last) return;
     const others = [...pointers.current.entries()].filter(([id]) => id !== event.pointerId);
     const now = { x: event.clientX, y: event.clientY };
+    const began = click.current;
+    if (began && Math.hypot(now.x - began.x, now.y - began.y) >= 3) click.current = null;
     if (others.length === 1) {
       // Two fingers: the midpoint pans, the spread zooms about it.
       const other = others[0][1];
@@ -295,7 +304,13 @@ export function CanvasPanel(props: CanvasPanelProps) {
     pointers.current.set(event.pointerId, now);
   };
   const onBackgroundUp = (event: ReactPointerEvent<HTMLDivElement>) => {
-    pointers.current.delete(event.pointerId);
+    const clicked = event.type === 'pointerup' && click.current?.pointer === event.pointerId;
+    if (pointers.current.delete(event.pointerId)) click.current = null;
+    if (!clicked) return;
+    // The device that was selected stops taking the keyboard with the selection.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && surfaceRef.current?.contains(focused)) focused.blur();
+    props.onDeselect();
   };
 
   /** A device moved or resized by hand: the view stays where it is instead of refitting. */

@@ -47,8 +47,8 @@ shows, which devices are on it and where, separately for each Mac it pairs with.
 - Scroll or drag the background to pan, and pinch or ⌘-scroll (Control-scroll) to zoom; the
   title bar's zoom buttons zoom the canvas, and Zoom to Fit shows every device. Scrolling or
   pinching over a device goes to the device, as a touch does.
-- Clicking a device selects it, and the inspector, the toolbar and the keyboard follow the
-  selected device: screenshots, recording, the web element picker and the View Inspector act on
+- Clicking a device selects it and clicking the empty space selects nothing. The inspector, the
+  toolbar and the keyboard follow the selected device: screenshots, recording, the web element picker and the View Inspector act on
   it. The Design Tools need the device shown alone. Choosing a device on the canvas in the
   sidebar brings it into view; choosing another one shows it alone.
 - The selected device streams at up to 60 frames a second and the others at 30, each sized for

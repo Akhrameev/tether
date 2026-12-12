@@ -583,7 +583,10 @@ export function App() {
   }, [gridActive, syncMirror, focusStage]);
 
   /** Chooses the selected device, as the page remembers it, and nothing else. */
+  /** A click on the canvas's empty space selected nothing: no device is selected for it meanwhile. */
+  const canvasDeselectedRef = useRef(false);
   const chooseSelection = useCallback((id: string) => {
+    canvasDeselectedRef.current = false;
     selectedIdRef.current = id;
     setSelectedId(id);
     try {
@@ -616,15 +619,28 @@ export function App() {
     // The canvas's devices dispose their mirrors during layout cleanup before the single one starts.
     if (canvas.active || !canvasActiveRef.current) return;
     canvasActiveRef.current = false;
+    // Left with nothing selected, the page shows the canvas's first device alone.
+    if (selectedIdRef.current === null && canvasMembersRef.current.length) chooseSelection(canvasMembersRef.current[0].id);
     syncMirror();
     publishMirror();
     if (focusStageOnReturn.current) focusStage();
     focusStageOnReturn.current = false;
-  }, [canvas.active, syncMirror, publishMirror, focusStage]);
+  }, [canvas.active, syncMirror, publishMirror, focusStage, chooseSelection]);
 
-  // On the canvas the selection is always one of its devices, while it has any.
+  /** Selects nothing on the canvas, until a device is clicked or chosen in the sidebar. */
+  const clearCanvasSelection = useCallback(() => {
+    if (!canvasActiveRef.current || selectedIdRef.current === null) return;
+    canvasDeselectedRef.current = true;
+    selectedIdRef.current = null;
+    setSelectedId(null);
+    setCapturesKeyboard(false);
+  }, []);
+
+  // On the canvas the selection is one of its devices, while it has any, unless a click on the
+  // empty space selected nothing.
   useEffect(() => {
     if (!canvasActive || !canvas.members.length) return;
+    if (selectedId === null && canvasDeselectedRef.current) return;
     const next = selectionOnEntering(canvas.members, selectedId);
     if (next && next !== selectedId) chooseSelection(next);
   }, [canvasActive, canvas.members, selectedId, chooseSelection]);
@@ -1990,6 +2006,7 @@ export function App() {
               mediaInputRef={mediaInputRef}
               createInput={createCanvasInput}
               onSelect={chooseSelection}
+              onDeselect={clearCanvasSelection}
               onOpenAlone={openAlone}
               onAdd={(device, start, at) => addToCanvasRef.current(device, start, at)}
               onRemove={(id) => removeFromCanvasRef.current(id)}
