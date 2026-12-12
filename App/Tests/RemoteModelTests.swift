@@ -537,3 +537,123 @@ struct RemoteForThisRunTests {
         #expect(model.forThisRunText == "On until Tether quits, for browser pairing from an agent or the tether command: mac.example.ts.net.")
     }
 }
+
+/// The Allow over Tailscale switch: its own permission beside the local network's.
+@MainActor
+struct RemoteTailscaleTests {
+    private let port = Tether.identity.remoteBrowserSecurePort
+
+    @Test func offByDefaultThenServesTheTailnetAddressesAndIsRemembered() async {
+        let defaults = scratchDefaults()
+        let fake = FakeRemoteControl(tailnet: FakeRemoteControl.demoTailnet)
+        let model = RemoteModel(service: fake, store: defaults)
+        model.load()
+        #expect(!model.allowsTailscale)
+        #expect(!fake.allowsTailscale)
+        #expect(model.browserTailscaleText == "Devices on your tailnet open the page over HTTPS and connect the iPhone app")
+
+        model.setAllowsTailscale(true)
+        #expect(fake.allowsTailscale)
+        #expect(defaults.bool(forKey: Preferences.remoteTailscaleEnabled))
+        #expect(model.browserTailscaleText == "Starts when remote control is on")
+
+        model.setEnabled(true)
+        #expect(await eventually { model.browserNetwork.isRunning })
+        #expect(model.tailnet == FakeRemoteControl.demoTailnet)
+        // The MagicDNS name first, then the address; the local network stays off.
+        #expect(model.browserTailscaleText == "https://demo-mac.example-tailnet.ts.net:\(port)/")
+        #expect(model.browserTailscaleOtherAddresses == ["https://100.64.0.4:\(port)/"])
+        #expect(model.browserNetworkText == "Other devices on this network open the page over HTTPS")
+        #expect(model.browserNetworkFingerprint == FakeRemoteControl.networkAccess.certificateFingerprint)
+
+        // The next launch gives the choice to the server before it starts.
+        let nextService = FakeRemoteControl()
+        _ = RemoteModel(service: nextService, store: defaults)
+        #expect(nextService.allowsTailscale)
+
+        model.setAllowsTailscale(false)
+        #expect(!fake.allowsTailscale)
+        #expect(defaults.object(forKey: Preferences.remoteTailscaleEnabled) == nil)
+        #expect(await eventually { model.browserNetwork == .off })
+        #expect(model.browserTailscaleOtherAddresses.isEmpty)
+    }
+
+    @Test func bothSwitchesServeBothSetsOfAddressesFromOnePage() async {
+        let model = RemoteModel(service: FakeRemoteControl(tailnet: FakeRemoteControl.demoTailnet), store: nil)
+        model.setAllowsBrowserNetwork(true)
+        model.setAllowsTailscale(true)
+        model.setEnabled(true)
+        #expect(await eventually { model.browserNetwork.isRunning })
+        #expect(model.browserNetworkText == "https://demo-mac.local:\(port)/")
+        #expect(model.browserTailscaleText == "https://demo-mac.example-tailnet.ts.net:\(port)/")
+
+        // Turning Tailscale off leaves the local network's page.
+        model.setAllowsTailscale(false)
+        #expect(await eventually { model.browserTailscaleText == "Devices on your tailnet open the page over HTTPS and connect the iPhone app" })
+        #expect(model.browserNetworkText == "https://demo-mac.local:\(port)/")
+    }
+
+    @Test func aMacOnNoTailnetSaysSo() async {
+        let model = RemoteModel(service: FakeRemoteControl(), store: nil)
+        model.setEnabled(true)
+        #expect(await eventually { model.status.isRunning })
+        #expect(model.browserTailscaleText == "Devices on your tailnet open the page over HTTPS and connect the iPhone app. Tailscale is not connected on this Mac.")
+
+        model.setAllowsTailscale(true)
+        #expect(await eventually { model.browserNetwork.isRunning })
+        #expect(model.browserTailscaleText == RemoteModel.notOnTailnet)
+        #expect(model.browserTailscaleOtherAddresses.isEmpty)
+    }
+
+    @Test func aReplacedCertificateIsShown() async {
+        let model = RemoteModel(service: FakeRemoteControl(), store: nil)
+        model.setAllowsBrowserNetwork(true)
+        model.setEnabled(true)
+        #expect(await eventually { model.browserNetwork.isRunning })
+        #expect(model.browserNetworkCertificateChange == nil)
+
+        let renamed = RemoteModel(service: FakeRemoteControl(certificateReplaced: true), store: nil)
+        renamed.setAllowsBrowserNetwork(true)
+        renamed.setEnabled(true)
+        #expect(await eventually { renamed.browserNetwork.isRunning })
+        #expect(renamed.browserNetworkCertificateChange?.contains("compare the new fingerprint") == true)
+    }
+
+    @Test func pairingOverTailscaleIsForTheRunAndGivesTailnetLinks() async throws {
+        let defaults = scratchDefaults()
+        let fake = FakeRemoteControl.demo()
+        let model = RemoteModel(service: fake, store: defaults)
+        let pairing = try await model.startBrowserPairing(tailscale: true)
+
+        #expect(pairing.access.networkPages.isEmpty)
+        #expect(pairing.access.tailnetPages.map(\.absoluteString) == [
+            "https://demo-mac.example-tailnet.ts.net:\(port)/", "https://100.64.0.4:\(port)/",
+        ])
+        #expect(pairing.tailnetLinks.map(\.absoluteString) == pairing.access.tailnetPages.map { "\($0.absoluteString)#pair=\(FakeRemoteControl.demoCode)" })
+        #expect(pairing.access.tailnetProblem == nil)
+        #expect(pairing.access.networkProblem == nil)
+        #expect(pairing.access.certificateFingerprint != nil)
+
+        #expect(model.servesTailscale)
+        #expect(!model.allowsTailscale)
+        #expect(model.tailscaleForThisRun)
+        #expect(fake.allowsTailscale)
+        #expect(defaults.object(forKey: Preferences.remoteTailscaleEnabled) == nil)
+        #expect(model.forThisRunText == "On until Tether quits, for browser pairing from an agent or the tether command: remote control and connections over Tailscale.")
+
+        // The person's choice replaces this run's.
+        model.setAllowsTailscale(false)
+        #expect(!model.tailscaleForThisRun)
+        #expect(!fake.allowsTailscale)
+        #expect(defaults.object(forKey: Preferences.remoteTailscaleEnabled) == nil)
+    }
+
+    @Test func askingForTailscaleOnNoTailnetIsAProblemBesideThePageThatWorks() async throws {
+        let model = RemoteModel(service: FakeRemoteControl(), store: nil)
+        let access = try await model.startBrowserAccessForThisRun(tailscale: true)
+        #expect(access.page == FakeRemoteControl.browserPage)
+        #expect(access.tailnetPages.isEmpty)
+        #expect(access.tailnetProblem == RemoteModel.notOnTailnet)
+        #expect(access.networkProblem == nil)
+    }
+}

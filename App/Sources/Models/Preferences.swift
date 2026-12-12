@@ -38,6 +38,7 @@ enum Preferences {
     /// network (Settings ▸ Remote ▸ Allow on This Network). Kept only in the live app, like
     /// `remoteControlEnabled`.
     static let remoteBrowserNetworkEnabled = "RemoteBrowserNetworkEnabled"
+    static let remoteTailscaleEnabled = "RemoteTailscaleEnabled"
     /// Bool, default true: a paired browser may call the debugging tools (the element tree, the
     /// app list, launching and quitting apps, recent logs) from its side panel (Settings ▸ Remote
     /// ▸ Allow Debugging Tools in the Browser). Kept only in the live app, like

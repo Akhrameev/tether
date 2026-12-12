@@ -57,6 +57,16 @@ protocol RemoteControlService: AnyObject, Sendable {
     /// and is kept for a server made later.
     func setAllowsBrowserNetwork(_ allowed: Bool)
 
+    /// Allows or stops connections from this Mac's Tailscale tailnet: the iPhone app's, and the
+    /// browser page's over HTTPS while browser access runs. Applies at once, running or not, and
+    /// is kept for a server made later.
+    func setAllowsTailscale(_ allowed: Bool)
+    /// This Mac's tailnet addresses and MagicDNS name, read while the server runs (empty while it
+    /// is stopped).
+    var tailnetNames: TailnetNames { get }
+    /// The tailnet names now, then every change.
+    func tailnetUpdates() -> AsyncStream<TailnetNames>
+
     /// Allows or stops a paired browser calling the debugging tools. Applies at once, running or
     /// not, and is kept for a server made later; a call already running finishes.
     func setAllowsBrowserTools(_ allowed: Bool)
@@ -80,6 +90,7 @@ final class LiveRemoteControl: RemoteControlService {
     private let allowedHosts = Mutex<[String]>([])
     /// Whether the page is served on the local network too, for the server once it is made.
     private let allowsNetwork = Mutex(false)
+    private let allowsTailscale = Mutex(false)
     /// Whether a paired browser may call the debugging tools, for the server once it is made.
     private let allowsTools = Mutex(true)
     private let allowsCapture = Mutex(false)
@@ -95,8 +106,8 @@ final class LiveRemoteControl: RemoteControlService {
     ) {
         self.init { allowedHosts, allowsNetwork in
             try RemoteControlServer(
-                registry: registry, store: store, browserPort: RemoteControlServer.defaultBrowserPort, browserAllowedHosts: allowedHosts,
-                allowsBrowserNetwork: allowsNetwork, toolRunner: toolRunner, agents: agents
+                registry: registry, store: store, port: RemoteControlServer.defaultPort, browserPort: RemoteControlServer.defaultBrowserPort,
+                browserAllowedHosts: allowedHosts, allowsBrowserNetwork: allowsNetwork, toolRunner: toolRunner, agents: agents
             )
         }
     }
@@ -114,6 +125,7 @@ final class LiveRemoteControl: RemoteControlService {
         try server.withLock { server in
             if let server { return server }
             let made = try make(allowedHosts.withLock { $0 }, allowsNetwork.withLock { $0 })
+            made.setAllowsTailscale(allowsTailscale.withLock { $0 })
             made.setAllowsBrowserTools(allowsTools.withLock { $0 })
             made.setAllowsBrowserNetworkCapture(allowsCapture.withLock { $0 })
             made.setDeviceOrder(deviceOrder.withLock { $0 })
@@ -184,6 +196,20 @@ final class LiveRemoteControl: RemoteControlService {
         }
     }
 
+    func setAllowsTailscale(_ allowed: Bool) {
+        // Under the server's lock, as for the host names.
+        server.withLock { server in
+            allowsTailscale.withLock { $0 = allowed }
+            server?.setAllowsTailscale(allowed)
+        }
+    }
+
+    var tailnetNames: TailnetNames { current?.tailnetNames ?? TailnetNames() }
+
+    func tailnetUpdates() -> AsyncStream<TailnetNames> {
+        current?.tailnetUpdates() ?? Self.just(TailnetNames())
+    }
+
     func setAllowsBrowserTools(_ allowed: Bool) {
         // Under the server's lock, as for the host names.
         server.withLock { server in
@@ -226,10 +252,28 @@ final class FakeRemoteControl: RemoteControlService {
     /// How the local network reaches the page in the demo: an invented Mac name and address, and
     /// a made-up certificate fingerprint.
     static var networkAccess: BrowserNetworkAccess {
+        networkAccess(local: true, tailnet: nil)
+    }
+
+    /// The network page's addresses for the permissions given, noting a replaced certificate
+    /// when this fake was made to.
+    private func networkAccess(local: Bool, tailnet: TailnetNames?) -> BrowserNetworkAccess {
+        var access = Self.networkAccess(local: local, tailnet: tailnet)
+        if certificateReplaced { access.replacedFingerprint = String(repeating: "00 ", count: 31) + "00" }
+        return access
+    }
+
+    /// The demo Mac's invented tailnet: a MagicDNS name under an example tailnet, and an address.
+    static let demoTailnet = TailnetNames(addresses: ["100.64.0.4"], magicDNSName: "demo-mac.example-tailnet.ts.net")
+
+    /// The network page's addresses in the demo, for the permissions given.
+    static func networkAccess(local: Bool, tailnet: TailnetNames?) -> BrowserNetworkAccess {
         let port = Tether.identity.remoteBrowserSecurePort
+        let tailnetHosts = tailnet.map { [$0.magicDNSName].compactMap(\.self) + $0.addresses } ?? []
         return BrowserNetworkAccess(
             port: port,
-            pageURLs: [URL(string: "https://demo-mac.local:\(port)/")!, URL(string: "https://192.0.2.4:\(port)/")!],
+            pageURLs: local ? [URL(string: "https://demo-mac.local:\(port)/")!, URL(string: "https://192.0.2.4:\(port)/")!] : [],
+            tailnetPageURLs: tailnetHosts.compactMap { URL(string: "https://\($0):\(port)/") },
             certificateFingerprint: (0..<32).map { String(format: "%02X", ($0 * 37 + 11) % 256) }.joined(separator: " ")
         )
     }
@@ -240,6 +284,7 @@ final class FakeRemoteControl: RemoteControlService {
         var connected: [String]
         var allowedHosts: [String] = []
         var allowsNetwork = false
+        var allowsTailscale = false
         var allowsTools = true
         var allowsCapture = false
         var deviceOrder: RemoteDeviceOrder?
@@ -251,12 +296,17 @@ final class FakeRemoteControl: RemoteControlService {
     private let startError: String?
     private let browserError: String?
     private let networkError: String?
+    /// Whether the network page's certificate replaced an earlier one, as after a rename.
+    private let certificateReplaced: Bool
     private let hostName: String
     private let statusBroadcaster = Broadcaster<RemoteServerStatus>(delivery: .everyValue, replaysLatest: true, initial: .stopped)
     private let pairingBroadcaster = Broadcaster<RemotePairingState>(delivery: .everyValue, replaysLatest: true, initial: .closed)
     private let clientsBroadcaster: Broadcaster<[PairedClient]>
     private let browserBroadcaster = Broadcaster<BrowserAccessStatus>(delivery: .everyValue, replaysLatest: true, initial: .off)
     private let networkBroadcaster = Broadcaster<BrowserNetworkStatus>(delivery: .everyValue, replaysLatest: true, initial: .off)
+    private let tailnetBroadcaster = Broadcaster<TailnetNames>(delivery: .latestOnly, replaysLatest: true, initial: TailnetNames())
+    /// The tailnet the fake Mac is on while it runs.
+    private let tailnet: TailnetNames
 
     /// - Parameters:
     ///   - clients: the devices already paired.
@@ -267,6 +317,8 @@ final class FakeRemoteControl: RemoteControlService {
     ///     the server itself running, as the real one does.
     ///   - networkError: makes serving the page on the local network fail with this message,
     ///     leaving browser access on this Mac running.
+    ///   - tailnet: the tailnet the Mac is on while the server runs; none by default.
+    ///   - certificateReplaced: the network page reports that its certificate replaced another.
     init(
         clients: [PairedClient] = [],
         connected: [String] = [],
@@ -274,15 +326,19 @@ final class FakeRemoteControl: RemoteControlService {
         loadError: String? = nil,
         startError: String? = nil,
         browserError: String? = nil,
-        networkError: String? = nil
+        networkError: String? = nil,
+        tailnet: TailnetNames = TailnetNames(),
+        certificateReplaced: Bool = false
     ) {
         state = Mutex(State(connected: connected))
+        self.tailnet = tailnet
         clientsBroadcaster = Broadcaster(delivery: .latestOnly, replaysLatest: true, initial: clients)
         self.hostName = hostName
         self.loadError = loadError
         self.startError = startError
         self.browserError = browserError
         self.networkError = networkError
+        self.certificateReplaced = certificateReplaced
     }
 
     /// Two paired devices with invented names, one of them connected while the server runs.
@@ -298,7 +354,7 @@ final class FakeRemoteControl: RemoteControlService {
                 pairedAt: now.addingTimeInterval(-2 * day)
             ),
         ]
-        return FakeRemoteControl(clients: clients, connected: ["Studio iPad"])
+        return FakeRemoteControl(clients: clients, connected: ["Studio iPad"], tailnet: demoTailnet)
     }
 
     struct Failure: LocalizedError {
@@ -324,19 +380,20 @@ final class FakeRemoteControl: RemoteControlService {
             return state.connected.sorted()
         }
         statusBroadcaster.send(.running(port: Self.demoPort, connected: connected))
+        tailnetBroadcaster.send(tailnet)
         browserBroadcaster.send(browserError.map { .failed($0) } ?? .running(pageURL: Self.browserPage))
         updateNetwork()
     }
 
-    /// The local network status for the switch and browser access now.
+    /// The network page's status for the switches and browser access now.
     private func updateNetwork() {
-        let allowed = state.withLock { $0.allowsNetwork }
-        let status: BrowserNetworkStatus = if !allowed || !browserStatus.isRunning {
+        let (local, tailscale) = state.withLock { ($0.allowsNetwork, $0.allowsTailscale) }
+        let status: BrowserNetworkStatus = if !(local || tailscale) || !browserStatus.isRunning {
             .off
         } else if let networkError {
             .failed(networkError)
         } else {
-            .running(Self.networkAccess)
+            .running(networkAccess(local: local, tailnet: tailscale ? tailnetNames : nil))
         }
         if networkBroadcaster.latest != status { networkBroadcaster.send(status) }
     }
@@ -349,6 +406,7 @@ final class FakeRemoteControl: RemoteControlService {
         guard wasListening else { return }
         pairingBroadcaster.send(.closed)
         statusBroadcaster.send(.stopped)
+        tailnetBroadcaster.send(TailnetNames())
         browserBroadcaster.send(.off)
         updateNetwork()
     }
@@ -406,6 +464,17 @@ final class FakeRemoteControl: RemoteControlService {
         state.withLock { $0.allowsNetwork = allowed }
         updateNetwork()
     }
+
+    /// The value last given to `setAllowsTailscale`.
+    var allowsTailscale: Bool { state.withLock { $0.allowsTailscale } }
+
+    func setAllowsTailscale(_ allowed: Bool) {
+        state.withLock { $0.allowsTailscale = allowed }
+        updateNetwork()
+    }
+
+    var tailnetNames: TailnetNames { tailnetBroadcaster.latest ?? TailnetNames() }
+    func tailnetUpdates() -> AsyncStream<TailnetNames> { tailnetBroadcaster.stream() }
 
     /// The value last given to `setAllowsBrowserTools`.
     var allowsBrowserTools: Bool { state.withLock { $0.allowsTools } }

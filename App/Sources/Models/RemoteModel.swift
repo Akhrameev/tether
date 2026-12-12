@@ -27,8 +27,15 @@ final class RemoteModel {
     /// Whether the page is also served over HTTPS to other machines on the local network. Off
     /// until the person turns it on; remembered in the live app and given to the service at once.
     private(set) var allowsBrowserNetwork: Bool
-    /// How serving the page on the local network stands; follows the service like `browser`.
+    /// How serving the page on the network stands, for the local network and the tailnet alike;
+    /// follows the service like `browser`.
     private(set) var browserNetwork: BrowserNetworkStatus = .off
+    /// Whether machines on this Mac's Tailscale tailnet may connect: the iPhone app, and browsers
+    /// to the page over HTTPS. Off until the person turns it on; remembered in the live app and
+    /// given to the service at once.
+    private(set) var allowsTailscale: Bool
+    /// This Mac's tailnet addresses and MagicDNS name, read while remote control runs.
+    private(set) var tailnet = TailnetNames()
     /// Whether a paired browser may call the debugging tools from its side panel. On until the
     /// person turns it off; remembered in the live app and given to the service at once.
     private(set) var allowsBrowserTools: Bool
@@ -54,6 +61,8 @@ final class RemoteModel {
     private(set) var isOnForThisRun = false
     /// The page is served on the local network because of this run, not the person's switch.
     private(set) var browserNetworkForThisRun = false
+    /// The tailnet may connect because of this run, not the person's switch.
+    private(set) var tailscaleForThisRun = false
     /// Host names added for this run, after the person's.
     private(set) var browserHostsForThisRun: [String] = []
     /// The code `startBrowserPairing` opened last and when it expires, so a second call returns
@@ -84,6 +93,7 @@ final class RemoteModel {
         isEnabled = store?.object(forKey: Preferences.remoteControlEnabled) as? Bool ?? enabled
         browserAllowedHostsText = store?.string(forKey: Preferences.remoteBrowserAllowedHosts) ?? ""
         allowsBrowserNetwork = store?.bool(forKey: Preferences.remoteBrowserNetworkEnabled) ?? false
+        allowsTailscale = store?.bool(forKey: Preferences.remoteTailscaleEnabled) ?? false
         allowsBrowserTools = store?.object(forKey: Preferences.remoteBrowserToolsEnabled) as? Bool ?? true
         allowsBrowserNetworkCapture = store?.object(forKey: Preferences.remoteBrowserNetworkCaptureEnabled) as? Bool ?? true
         status = .stopped
@@ -92,6 +102,7 @@ final class RemoteModel {
         // Before the server starts, so it starts with them.
         browserAllowedHosts = service.setBrowserAllowedHosts(BrowserHostList.entries(in: browserAllowedHostsText))
         service.setAllowsBrowserNetwork(allowsBrowserNetwork)
+        service.setAllowsTailscale(allowsTailscale)
         service.setAllowsBrowserTools(allowsBrowserTools)
         service.setAllowsBrowserNetworkCapture(allowsBrowserNetworkCapture)
     }
@@ -122,8 +133,10 @@ final class RemoteModel {
         clients = service.pairedClients
         browser = service.browserStatus
         browserNetwork = service.browserNetworkStatus
+        tailnet = service.tailnetNames
         let browserUpdates = service.browserStatusUpdates()
         let networkUpdates = service.browserNetworkStatusUpdates()
+        let tailnetUpdates = service.tailnetUpdates()
         let statusUpdates = service.statusUpdates()
         let pairingUpdates = service.pairingUpdates()
         let clientUpdates = service.pairedClientUpdates()
@@ -135,6 +148,9 @@ final class RemoteModel {
         })
         tasks.append(Task { [weak self] in
             for await network in networkUpdates { self?.browserNetwork = network }
+        })
+        tasks.append(Task { [weak self] in
+            for await tailnet in tailnetUpdates { self?.tailnet = tailnet }
         })
         tasks.append(Task { [weak self] in
             for await pairing in pairingUpdates { self?.apply(pairing) }
@@ -222,6 +238,25 @@ final class RemoteModel {
         if servesBrowserNetwork != wasServing { service.setAllowsBrowserNetwork(allowed) }
     }
 
+    /// Whether the tailnet may connect: the person's switch, or this run.
+    var servesTailscale: Bool { allowsTailscale || tailscaleForThisRun }
+
+    /// Allows or stops connections from the tailnet, remembers the choice and applies it at once.
+    /// The person's choice replaces this run's.
+    func setAllowsTailscale(_ allowed: Bool) {
+        let wasServing = servesTailscale
+        tailscaleForThisRun = false
+        if allowed != allowsTailscale {
+            allowsTailscale = allowed
+            if allowed {
+                store?.set(true, forKey: Preferences.remoteTailscaleEnabled)
+            } else {
+                store?.removeObject(forKey: Preferences.remoteTailscaleEnabled)
+            }
+        }
+        if servesTailscale != wasServing { service.setAllowsTailscale(allowed) }
+    }
+
     /// Allows or stops a paired browser calling the debugging tools, remembers the choice and
     /// applies it at once. Only the change from the default (on) is kept.
     func setAllowsBrowserTools(_ allowed: Bool) {
@@ -265,11 +300,12 @@ final class RemoteModel {
 
     /// Turns remote control and browser access on until Tether quits, without saving it in the
     /// person's settings, for `tether headless --remote-browser` and `startBrowserPairing`.
-    /// `network` also serves the page over HTTPS on the local network; `extraHosts` are added to
-    /// the person's host names. Waits for the page (and the network page) to start. Throws a
-    /// sentence when the page cannot run, for example when its port is taken; a network page that
-    /// cannot run is `networkProblem` instead, since the page on this Mac still works.
-    func startBrowserAccessForThisRun(network: Bool = false, extraHosts: [String] = []) async throws -> BrowserAccessForRun {
+    /// `network` also serves the page over HTTPS on the local network, `tailscale` on the Mac's
+    /// tailnet; `extraHosts` are added to the person's host names. Waits for the page (and the
+    /// network page) to start. Throws a sentence when the page cannot run, for example when its
+    /// port is taken; a network page that cannot run is `networkProblem` instead, and a Mac on no
+    /// tailnet `tailnetProblem`, since the page on this Mac still works.
+    func startBrowserAccessForThisRun(network: Bool = false, tailscale: Bool = false, extraHosts: [String] = []) async throws -> BrowserAccessForRun {
         let added = BrowserHostList(parsing: extraHosts)
         if let bad = added.invalid.first {
             throw RemoteRefusal("\u{201C}\(bad)\u{201D} is not a host name: give the proxy's name, such as mac.example.ts.net, without a scheme or path.")
@@ -288,6 +324,10 @@ final class RemoteModel {
         if network, !servesBrowserNetwork {
             browserNetworkForThisRun = true
             service.setAllowsBrowserNetwork(true)
+        }
+        if tailscale, !servesTailscale {
+            tailscaleForThisRun = true
+            service.setAllowsTailscale(true)
         }
         var turnedOn = false
         if !isEnabled {
@@ -330,22 +370,34 @@ final class RemoteModel {
         }
 
         var networkPages: [URL] = []
+        var tailnetPages: [URL] = []
         var fingerprint: String?
         var networkProblem: String?
-        if servesBrowserNetwork {
-            // Making the certificate the first time can take a few seconds.
+        var tailnetProblem: String?
+        let servesNetwork = servesBrowserNetwork
+        let servesTailnet = servesTailscale
+        if servesNetwork || servesTailnet {
+            // Making the certificate the first time can take a few seconds, and the page server
+            // starts again when Tailscale was just allowed.
             await waitFor(seconds: 15) { switch service.browserNetworkStatus {
-                case .running, .failed: true
+                case .running(let access): !servesTailnet || !access.tailnetPageURLs.isEmpty || !service.tailnetNames.isAvailable
+                case .failed: true
                 case .off, .starting: false
                 }
             }
+            var problem: String?
             switch service.browserNetworkStatus {
             case .running(let access):
                 networkPages = access.pageURLs
+                tailnetPages = access.tailnetPageURLs
                 fingerprint = access.certificateFingerprint
-            case .failed(let message): networkProblem = message
-            case .starting: networkProblem = "it is still starting; ask again in a moment"
-            case .off: networkProblem = "it did not start"
+            case .failed(let message): problem = message
+            case .starting: problem = "it is still starting; ask again in a moment"
+            case .off: problem = "it did not start"
+            }
+            if servesNetwork { networkProblem = problem }
+            if servesTailnet {
+                tailnetProblem = problem ?? (tailnetPages.isEmpty ? Self.notOnTailnet : nil)
             }
         }
         var hosts: [String] = []
@@ -356,8 +408,10 @@ final class RemoteModel {
             page: page,
             port: page.port.flatMap { UInt16(exactly: $0) } ?? Tether.identity.remoteBrowserPort,
             networkPages: networkPages,
+            tailnetPages: tailnetPages,
             certificateFingerprint: fingerprint,
             networkProblem: networkProblem,
+            tailnetProblem: tailnetProblem,
             allowedHosts: hosts,
             isOnForThisRun: isOnForThisRun
         )
@@ -369,11 +423,11 @@ final class RemoteModel {
     /// time left, that one comes back again, and while another code is open (the pairing sheet's
     /// for the iPhone app, or one from Settings ▸ Remote) the call is refused with a sentence and
     /// turns nothing on.
-    func startBrowserPairing(network: Bool = false, extraHosts: [String] = []) async throws -> BrowserPairingForRun {
+    func startBrowserPairing(network: Bool = false, tailscale: Bool = false, extraHosts: [String] = []) async throws -> BrowserPairingForRun {
         // Before turning anything on, and again after: the sheet may have opened while the page
         // started.
         _ = try openBrowserPairing()
-        let access = try await startBrowserAccessForThisRun(network: network, extraHosts: extraHosts)
+        let access = try await startBrowserAccessForThisRun(network: network, tailscale: tailscale, extraHosts: extraHosts)
         if let open = try openBrowserPairing() {
             var components = URLComponents(url: access.page, resolvingAgainstBaseURL: false)
             components?.fragment = "pair=\(open.code)"
@@ -424,6 +478,7 @@ final class RemoteModel {
         var parts: [String] = []
         if isOnForThisRun { parts.append("remote control") }
         if browserNetworkForThisRun { parts.append("the page on this network") }
+        if tailscaleForThisRun { parts.append("connections over Tailscale") }
         if !browserHostsForThisRun.isEmpty { parts.append(browserHostsForThisRun.joined(separator: ", ")) }
         guard !parts.isEmpty else { return nil }
         return "On until Tether quits, for browser pairing from an agent or the tether command: \(parts.formatted(.list(type: .and)))."
@@ -502,7 +557,7 @@ final class RemoteModel {
             if case .failed = browser { return "Not available: the browser page is not running" }
             return "Starting…"
         case .starting: return "Starting…"
-        case .running(let access): return access.pageURL?.absoluteString ?? "Running on port \(access.port)"
+        case .running(let access): return access.pageURLs.first?.absoluteString ?? "Running on port \(access.port)"
         case .failed(let message): return "Not available: \(message)"
         }
     }
@@ -514,10 +569,47 @@ final class RemoteModel {
         return access.pageURLs.dropFirst().map(\.absoluteString)
     }
 
-    /// While the page is served on the local network: its certificate's SHA-256 fingerprint.
+    /// How a Mac on no tailnet is described.
+    static let notOnTailnet = "Tailscale is not connected on this Mac"
+
+    /// The second line of the Allow over Tailscale switch: what it does while off, the page's
+    /// address on the tailnet while it runs, else what it waits for or why not.
+    var browserTailscaleText: String {
+        let described = "Devices on your tailnet open the page over HTTPS and connect the iPhone app"
+        // The tailnet is read only while remote control runs.
+        let onNoTailnet = status.isRunning && !tailnet.isAvailable
+        guard servesTailscale else { return onNoTailnet ? "\(described). \(Self.notOnTailnet)." : described }
+        if !isEnabled { return "Starts when remote control is on" }
+        if onNoTailnet { return Self.notOnTailnet }
+        switch browserNetwork {
+        case .running(let access):
+            if let page = access.tailnetPageURL { return page.absoluteString }
+            return status.isRunning ? Self.notOnTailnet : "Starting…"
+        case .off:
+            if case .failed = browser { return "Not available: the browser page is not running" }
+            return "Starting…"
+        case .starting: return "Starting…"
+        case .failed(let message): return "Not available: \(message)"
+        }
+    }
+
+    /// While the page is served on the tailnet: the addresses after the first.
+    var browserTailscaleOtherAddresses: [String] {
+        guard servesTailscale, case .running(let access) = browserNetwork else { return [] }
+        return access.tailnetPageURLs.dropFirst().map(\.absoluteString)
+    }
+
+    /// While the page is served on the network: its certificate's SHA-256 fingerprint.
     var browserNetworkFingerprint: String? {
         guard case .running(let access) = browserNetwork else { return nil }
         return access.certificateFingerprint
+    }
+
+    /// While the page is served with a certificate that replaced an earlier one in this run: a
+    /// sentence saying so, since browsers that accepted the old one warn again.
+    var browserNetworkCertificateChange: String? {
+        guard case .running(let access) = browserNetwork, access.replacedFingerprint != nil else { return nil }
+        return "The certificate changed to name this Mac\u{2019}s current names. Browsers that accepted the old one warn again: compare the new fingerprint."
     }
 
     /// The names of the devices connected now.
@@ -581,9 +673,15 @@ struct BrowserAccessForRun: Equatable, Sendable {
     var port: UInt16
     /// The page over HTTPS on each local network address, while that runs.
     var networkPages: [URL] = []
+    /// The page over HTTPS under the MagicDNS name and each tailnet IPv4 address, while Tailscale
+    /// is allowed and the Mac is on a tailnet.
+    var tailnetPages: [URL] = []
     var certificateFingerprint: String?
     /// Why the network page is not running when it was asked for.
     var networkProblem: String?
+    /// Why the page cannot be reached over Tailscale when that was asked for, such as a Mac on no
+    /// tailnet.
+    var tailnetProblem: String?
     /// Every host name a proxy may use for the page: the person's and this run's.
     var allowedHosts: [String] = []
     /// Remote control is on for this run only, not by the person's switch.
@@ -603,12 +701,15 @@ struct BrowserPairingForRun: Equatable, Sendable {
     var link: URL
 
     /// The network pages with the code in them.
-    var networkLinks: [URL] {
-        access.networkPages.compactMap { page in
-            var components = URLComponents(url: page, resolvingAgainstBaseURL: false)
-            components?.fragment = "pair=\(code)"
-            return components?.url
-        }
+    var networkLinks: [URL] { access.networkPages.compactMap(withCode) }
+
+    /// The tailnet pages with the code in them.
+    var tailnetLinks: [URL] { access.tailnetPages.compactMap(withCode) }
+
+    private func withCode(_ page: URL) -> URL? {
+        var components = URLComponents(url: page, resolvingAgainstBaseURL: false)
+        components?.fragment = "pair=\(code)"
+        return components?.url
     }
 }
 

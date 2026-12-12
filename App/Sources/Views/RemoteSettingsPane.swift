@@ -63,7 +63,7 @@ struct RemoteSettingsPane: View {
                         .textSelection(.enabled)
                 }
             } footer: {
-                Text("Open in Browser mirrors and controls this Mac’s devices in a browser. A browser pairs itself the first time it is opened from here; elsewhere it asks for a code. With Allow on This Network, other devices on this network open the address shown over HTTPS, with a certificate Tether made for itself: their browser warns about it the first time, so check that the fingerprint on its warning page matches the one here before you continue. Without it, Tether serves the page to this Mac only, and other machines can open it through an SSH forward, or through a proxy such as Tailscale Serve that forwards to localhost:\(String(Tether.identity.remoteBrowserPort)). List the proxy’s name under Also Allow These Addresses. Browser debugging calls appear in the activity list under the browser’s name. The browser can also change supported settings on the selected device.")
+                Text("Open in Browser mirrors and controls this Mac’s devices in a browser. A browser pairs itself the first time it is opened from here; elsewhere it asks for a code. Other devices open the address shown over HTTPS with a certificate Tether made for itself: their browser warns about it the first time, so check that the fingerprint on its warning page matches the one here. For a certificate browsers trust, use Tailscale Serve forwarding to localhost:\(String(Tether.identity.remoteBrowserPort)) and list its name under Also Allow These Addresses. Browser debugging calls appear in the activity list under the browser’s name. The browser can also change supported settings on the selected device.")
                     .font(.caption)
                     .foregroundStyle(.theme.secondaryText)
             }
@@ -117,8 +117,8 @@ struct RemoteSettingsPane: View {
     }
 }
 
-/// The Allow on This Network switch and, while the page is served on the local network, the
-/// certificate's fingerprint to compare with the browser's warning page.
+/// The Allow on This Network and Allow over Tailscale switches and, while the page is served on
+/// the network, the certificate's fingerprint to compare with the browser's warning page.
 private struct NetworkAccessRows: View {
     let remote: RemoteModel
 
@@ -134,6 +134,22 @@ private struct NetworkAccessRows: View {
             }
         }
         .tint(ThemeStyle(.accent))
+        Toggle(isOn: Binding(get: { remote.servesTailscale }, set: { remote.setAllowsTailscale($0) })) {
+            Text("Allow over Tailscale")
+            Text(remote.browserTailscaleText)
+                .textSelection(.enabled)
+            let others = remote.browserTailscaleOtherAddresses
+            if !others.isEmpty {
+                Text("Also \(others.formatted(.list(type: .or)))")
+                    .textSelection(.enabled)
+            }
+        }
+        .tint(ThemeStyle(.accent))
+        .accessibilityIdentifier("allowOverTailscale")
+        if let change = remote.browserNetworkCertificateChange {
+            Label(change, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.theme.secondaryText)
+        }
         if let fingerprint = remote.browserNetworkFingerprint {
             LabeledContent {
                 Text(fingerprint)

@@ -348,6 +348,9 @@ public final class RemoteControlServer: Sendable {
     /// Browser access failing does not make this throw; it shows in `browserStatus`.
     public func start() async throws {
         try await startNetworkListener()
+        // Read before anything is reported while the tailnet may connect, so the first page
+        // addresses and pairing links have its names.
+        if allowsTailscale { await refreshTailnet() }
         startTailnetMonitor()
         // Again when browser access failed before: `start()` retries it.
         if let requestedBrowserPort, isListening {

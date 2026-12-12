@@ -133,11 +133,20 @@ browser still pairs with a code.
   certificate Tether makes for itself and keeps. The browser warns about that certificate the
   first time: compare the SHA-256 fingerprint it shows with the one in Settings ▸ Remote before
   going on.
+- **The Mac's Tailscale tailnet**: with Settings ▸ Remote ▸ Allow over Tailscale on, machines on
+  the same tailnet open the page at `https://<name>.<tailnet>.ts.net:<port>/` (the Mac's MagicDNS
+  name) or its `100.x.y.z` address, over HTTPS with the same certificate. This switch is separate
+  from Allow on This Network: either one serves the page, and a connection from the tailnet is
+  only accepted while this one is on and only when it arrives on the Mac's own tailnet address.
+  Tether reads the MagicDNS name from the system, or from the `tailscale` command when the system
+  has none, and adds it to the certificate; when the certificate is made again for a new name,
+  Settings says so, and browsers that accepted the old one warn again.
 - **An SSH forward**: `ssh -L 9000:localhost:<port> your-mac`, then `http://localhost:9000/` on
   the other machine.
 - **A tunnel**: `tether remote browser --tunnel`, or `tether serve --tunnel` without the Mac app.
 - **An HTTPS reverse proxy** on the Mac that forwards to `localhost:<port>`, such as Tailscale
-  Serve, with its name added under Settings ▸ Remote ▸ Also Allow These Addresses.
+  Serve, with its name added under Settings ▸ Remote ▸ Also Allow These Addresses. This is the
+  way to a certificate browsers trust without a warning.
 - **A development server**: [`Tools/tether-middleware`](../Tools/tether-middleware/README.md)
   mounts the page on one.
 
