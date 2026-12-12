@@ -596,6 +596,12 @@ pub fn install_path(text: &str, android: bool, home: Option<&str>) -> Result<Str
     Ok(path.to_owned())
 }
 
+/// The one path in what was typed or pasted: quoted, escaped, a `file://` URL, or as it is with
+/// spaces in it. Empty when nothing was.
+pub fn typed_path(text: &str) -> String {
+    decoded(&words(text.trim()).join(" "))
+}
+
 fn has_extension(path: &str, android: bool) -> bool {
     let path = path.trim_end_matches('/').to_lowercase();
     if android {

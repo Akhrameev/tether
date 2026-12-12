@@ -16,9 +16,11 @@
 mod actions;
 mod agent;
 mod apps;
+mod build;
 mod calls;
 mod controls;
 mod info;
+mod long;
 mod network;
 mod reports;
 mod settings;
@@ -38,6 +40,7 @@ use calls::Answer;
 #[cfg(test)]
 pub use calls::tests::text as result_text;
 pub use calls::{Ask, Back, Fetcher, Reply, TabCalls};
+pub use long::Lanes;
 
 /// What the mirror is doing, for the Info tab.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -134,6 +137,8 @@ pub struct Effects {
     pub copy: Option<(String, String)>,
     /// The device list should be asked for again.
     pub devices: bool,
+    /// The call that runs for minutes should stop.
+    pub stop: bool,
 }
 
 impl Effects {
@@ -192,6 +197,11 @@ pub trait Tab {
     fn hint(&self, context: &Context) -> String;
     /// A field of its own is being typed into: it takes every key first.
     fn editing(&self) -> bool {
+        false
+    }
+    /// Whether the answers to what it does (not to what it reads) still reach it once another
+    /// device is followed, for what goes on regardless, as a build does.
+    fn outlives_device(&self) -> bool {
         false
     }
 }
@@ -383,6 +393,7 @@ impl Inspector {
                 Box::new(apps::Apps::default()),
                 Box::new(reports::Reports::default()),
                 Box::new(network::Network::default()),
+                Box::new(build::Build::default()),
                 Box::new(actions::AppActions::default()),
                 Box::new(agent::Agent::default()),
             ],
@@ -446,6 +457,9 @@ impl Inspector {
             ask.device = self.device.clone();
             all_sent &= self.calls.send(ask);
         }
+        if effects.stop && !self.calls.cancel() {
+            effects.say("This connection cannot stop a build: it runs to its end on the Mac.");
+        }
         all_sent
     }
 
@@ -481,7 +495,11 @@ impl Inspector {
     /// An answer: to its tab when it is for the device followed now. An action's answer for an
     /// earlier device is still said; a read's is dropped.
     pub fn answer(&mut self, reply: Reply, context: &Context, effects: &mut Effects) {
-        if reply.epoch != self.epoch || reply.tab >= self.tabs.len() {
+        let kept = self
+            .tabs
+            .get(reply.tab)
+            .is_some_and(|tab| !reply.read && tab.outlives_device());
+        if reply.tab >= self.tabs.len() || (reply.epoch != self.epoch && !kept) {
             if !reply.read {
                 match reply.answer {
                     Answer::Done(result) => {

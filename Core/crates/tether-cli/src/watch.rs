@@ -1133,6 +1133,7 @@ pub fn run(request: &Request, mut options: Options, device: Option<&str>) -> i32
     control_options.no_launch = true;
     let frame_options = control_options.clone();
     let inspector_options = control_options.clone();
+    let build_options = control_options.clone();
     let connect: Connect = Box::new(move || Session::open(&frame_options));
 
     let end = tty::Terminal::open()
@@ -1168,6 +1169,12 @@ pub fn run(request: &Request, mut options: Options, device: Option<&str>) -> i32
                 terminal.waker()?,
             );
             let mut interaction = Interaction::new(&mut controls, tool_names(&tools), pixels);
+            let calls = inspector::Lanes::new(
+                Box::new(calls),
+                inspector::Lanes::session(build_options),
+                terminal.waker()?,
+                terminal.waker()?,
+            );
             interaction.set_inspector(inspector::Inspector::new(Box::new(calls)));
             Ok(view(
                 &mut terminal,

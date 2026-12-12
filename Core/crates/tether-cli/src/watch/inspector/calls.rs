@@ -114,6 +114,8 @@ pub enum Back {
     Reply(Reply),
     /// Tether asks the person about a call; the answer goes back on the sender.
     Question(Question, Sender<Option<Answered>>),
+    /// The same about a build, which has a connection of its own to ask on.
+    BuildQuestion(Question, Sender<Option<Answered>>),
 }
 
 /// Where the inspector's calls go.
@@ -124,6 +126,10 @@ pub trait TabCalls {
     fn take(&mut self) -> Option<Back>;
     /// Drops the reads still waiting: their device is no longer watched.
     fn drop_reads(&mut self);
+    /// Stops the call that runs for minutes; `false` when this connection cannot.
+    fn cancel(&mut self) -> bool {
+        true
+    }
 }
 
 /// What makes the calls: a connection, or a fake in tests.
@@ -261,12 +267,27 @@ pub fn arguments(ask: &Ask, tool: &Value, now: Instant) -> Map<String, Value> {
     arguments
 }
 
-fn run(caller: &mut dyn Caller, ask: &Ask, now: Instant) -> Answer {
+pub(super) fn run(caller: &mut dyn Caller, ask: &Ask, now: Instant) -> Answer {
     let Some(tool) = caller.offers(ask.tool) else {
         return Answer::Missing(ask.tool);
     };
     let arguments = arguments(ask, tool, now);
     answer(caller.call(ask.tool, arguments))
+}
+
+/// As [`run`], but a failure keeps all of its text, not only the line that fits the status row: a
+/// build's says which lines failed and where its log is.
+pub(super) fn run_whole(caller: &mut dyn Caller, ask: &Ask, now: Instant) -> Answer {
+    let Some(tool) = caller.offers(ask.tool) else {
+        return Answer::Missing(ask.tool);
+    };
+    let arguments = arguments(ask, tool, now);
+    let result = caller.call(ask.tool, arguments);
+    let whole = result.as_ref().ok().map(all_text);
+    match (answer(result), whole) {
+        (Answer::Failed(first), Some(whole)) if whole.starts_with(&first) => Answer::Failed(whole),
+        (answer, _) => answer,
+    }
 }
 
 /// What a tool's result comes to.
@@ -467,7 +488,7 @@ pub mod tests {
         while replies.len() < count && Instant::now() < until {
             match fetcher.take() {
                 Some(Back::Reply(reply)) => replies.push(reply),
-                Some(Back::Question(..)) => panic!("no questions here"),
+                Some(Back::Question(..) | Back::BuildQuestion(..)) => panic!("no questions here"),
                 None => std::thread::sleep(Duration::from_millis(5)),
             }
         }

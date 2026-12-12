@@ -68,6 +68,15 @@ impl Client {
         }
     }
 
+    /// A second handle on the socket, for another thread to hang up with while a call waits:
+    /// Tether cancels a call whose connection closes. `None` over HTTP.
+    pub fn hang_up_handle(&self) -> Option<UnixStream> {
+        match &self.transport {
+            Transport::Socket(socket) => socket.stream.try_clone().ok(),
+            Transport::Http(_) => None,
+        }
+    }
+
     /// Whether the server may ask this command's person ([`Client::set_asker`]).
     pub fn can_ask(&self) -> bool {
         self.asker.is_some()

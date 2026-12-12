@@ -228,6 +228,11 @@ impl Session {
         self.client.is_remote()
     }
 
+    /// See [`Client::hang_up_handle`].
+    pub fn hang_up_handle(&self) -> Option<std::os::unix::net::UnixStream> {
+        self.client.hang_up_handle()
+    }
+
     pub fn tool(&self, name: &str) -> Option<&Value> {
         self.tools
             .iter()

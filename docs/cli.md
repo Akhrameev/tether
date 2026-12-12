@@ -289,6 +289,23 @@ its status, method, endpoint, duration and the bytes sent and received, newest f
 come from the simulator's log (`read_logs`), read every 10 seconds from Start Capture, and the
 last 2,000 are kept.
 
+**Build & Run** is the Mac's Build tab. `p`, or a paste, sets the project: the path of an
+`.xcodeproj`, an `.xcworkspace` or a Gradle folder on the Mac that runs Tether, kept while the view
+runs. `m` lists its schemes (modules for Gradle) with `list_schemes`, Automatic among them, `c`
+changes between Debug and Release, and `b` builds, installs and launches on the device shown with
+`build_and_run`, which Tether asks about first. The tool answers only when it is done, so a running
+build shows the time it has taken rather than its output; `s` stops it, and so does quitting.
+It goes on over a connection of its own while you use other tabs or another device. A failure shows
+the step it stopped at, its first eight error lines and where the full log is; `l` copies that
+path, or the log's path of the chosen recent build, through the terminal. Over `--url` a build
+cannot be stopped from here.
+
+Below, **Build History** (not for Android devices) shows what `build_history` has of the Mac's
+builds, from Xcode, xcodebuild and Build & Run: the number, total and median time, clean against
+incremental, failures, each scheme's count and median, and the 20 most recent. `t` goes through the
+periods (Today, 7 Days, 30 Days and All) and `f` keeps one scheme. It is read when the tab opens,
+after a build, when a choice changes and on Control-R.
+
 **App Actions** has the Mac tab's sections and labels, in its order, for what it acts on: Target
 App, Push Notification, Permissions, Status Bar and Keychain. An iOS or iPadOS simulator has all
 of them, Android has Permissions and the Status Bar, and a real iPhone and the other simulators

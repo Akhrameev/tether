@@ -128,6 +128,7 @@ enum Local {
 enum Asker {
     Controls,
     Inspector,
+    Build,
 }
 
 type Asked = (Asker, Question, Sender<Option<Reply>>);
@@ -1333,6 +1334,9 @@ impl<'a> Interaction<'a> {
             match back {
                 Back::Question(question, answer) => {
                     self.ask((Asker::Inspector, question, answer), screen);
+                }
+                Back::BuildQuestion(question, answer) => {
+                    self.ask((Asker::Build, question, answer), screen);
                 }
                 Back::Reply(reply) => {
                     let tab = reply.tab;
