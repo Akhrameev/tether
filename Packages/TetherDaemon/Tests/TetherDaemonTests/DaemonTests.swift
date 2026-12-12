@@ -55,7 +55,10 @@ final class TestDaemon {
     private let log: URL
     private let process = Process()
 
-    init(arguments: [String] = []) throws {
+    /// - Parameters:
+    ///   - demo: serve the fake devices; pass false only with a `--state-dir` of the test's own.
+    ///   - environment: added to the daemon's environment.
+    init(arguments: [String] = [], demo: Bool = true, environment: [String: String] = [:]) throws {
         directory = URL(filePath: "/tmp/td-\(UUID().uuidString)")
         socket = directory.appending(path: "mcp.sock")
         log = directory.appending(path: "events")
@@ -67,7 +70,8 @@ final class TestDaemon {
             process.standardOutput = stream
             process.executableURL = Bundle(for: BundleMarker.self).bundleURL.deletingLastPathComponent()
                 .appending(path: "tether-daemon")
-            process.arguments = ["--demo", "--detached", "--json", "--socket", socket.path] + arguments
+            process.arguments = (demo ? ["--demo"] : []) + ["--detached", "--json", "--socket", socket.path] + arguments
+            process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
             try process.run()
         } catch {
             try? FileManager.default.removeItem(at: directory)
@@ -83,8 +87,8 @@ final class TestDaemon {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    func event(_ name: String) async throws -> [String: String] {
-        let deadline = ContinuousClock.now + .seconds(15)
+    func event(_ name: String, timeout: Duration = .seconds(15)) async throws -> [String: String] {
+        let deadline = ContinuousClock.now + timeout
         var content = ""
         repeat {
             content = try String(contentsOf: log, encoding: .utf8)
@@ -97,6 +101,9 @@ final class TestDaemon {
         } while .now < deadline
         throw TestFailure("Missing \(name) event in daemon output: \(content)")
     }
+
+    /// Everything the daemon wrote to its standard output so far.
+    var output: String { (try? String(contentsOf: log, encoding: .utf8)) ?? "" }
 
     func stop() async throws {
         process.terminate()

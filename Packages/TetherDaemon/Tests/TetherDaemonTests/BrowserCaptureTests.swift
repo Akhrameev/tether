@@ -159,7 +159,7 @@ private let iPhone = "FAKE-IPHONE"
 }
 
 /// Pairs with the daemon over its WebSocket as the page does.
-private func pairedBrowser(_ daemon: TestDaemon) async throws -> RemoteSession {
+func pairedBrowser(_ daemon: TestDaemon) async throws -> RemoteSession {
     let pairing = try await daemon.event("pairing")
     let port = try #require(pairing["port"].flatMap(UInt16.init))
     let code = try #require(pairing["code"])

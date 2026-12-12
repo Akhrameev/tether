@@ -39,9 +39,11 @@ Use `make install-cli` to install `tether` and `tether-mcp` in `~/.local/bin` an
 and helpers under `~/.local/share/tether/bin`. For an existing build, run
 `Scripts/install-standalone.sh --from /path/to/standalone`. Add `~/.local/bin` to your PATH.
 
-`build/standalone/bin/` contains the daemon, CLI tools and device helpers. The static browser
-assets are in `build/standalone/web/`. Keep those directories next to each other for automatic
-discovery, or point `tether serve --web-root <path>` at the assets after moving them.
+`build/standalone/bin/` contains the daemon, CLI tools and device helpers, and
+`build/standalone/driver/` the test runner's project for [real iPhones and
+iPads](#real-iphones-and-ipads). The static browser assets are in `build/standalone/web/`. Keep
+those directories next to each other for automatic discovery, or point `tether serve --web-root
+<path>` at the assets after moving them.
 [Daemon guide](../Packages/TetherDaemon/README.md)
 
 ## 2. Run the browser UI and CLI together (one command)
@@ -162,6 +164,41 @@ An agent's or a command's change asks in the daemon's terminal first, as in the 
 browser reads and changes the same two settings without being asked, since pairing it was the
 consent. The settings only the person changes in the app (Safety, Automation, remote access and
 the like) cannot be changed from either.
+
+## Real iPhones and iPads
+
+`tether serve` lists the iPhones and iPads paired with the Mac beside the simulators and emulators,
+for the browser page, the `tether` command and agents. A device must have Developer Mode on and be
+unlocked.
+
+Mirroring needs nothing more. Over USB the live screen stream, about 60 frames a second, is behind
+camera access, and macOS gives that to the app the host runs in (Terminal, for instance), not to
+`tether` itself. Run `tether serve` in a terminal once and allow the prompt. A host started without
+a terminal, or one whose app was refused, mirrors with screenshots, which is much slower, and says
+so once when it starts; allow the app in System Settings ▸ Privacy & Security ▸ Camera and start the
+host again.
+
+A device is only mirrored until you set up control of it. Touching it, typing and reading its screen
+as text need Tether's test runner on the device, built with Xcode and signed with your Apple
+developer team, as the Mac app's Set Up Control… does. Name the device to install it on that device
+alone:
+
+```sh
+tether control on "Test iPhone" --team ABCDE12345   # build, install and start the runner
+tether control off "Test iPhone"                    # remove it, and stop controlling the device
+```
+
+- The team comes from `--team`, or from `TETHER_DEVELOPMENT_TEAM` where `tether serve` runs.
+  `--bundle-prefix` changes the runner's bundle identifier prefix (`dev.tether.driver.<team>` by
+  default). Both are remembered, with the devices that have control, in `DeviceControl.json` in the
+  host's state folder.
+- The host asks in its terminal every time, even when started with `--allow all`. The first build
+  takes a few minutes, so raise the command's `--timeout` if it gives up first.
+- The runner's project comes with the tools, in `driver/` beside `bin/`; the host builds a copy of
+  it in its state folder.
+- Until control is set up, a touch on the browser page shows why nothing happened, and `tether` and
+  agents get the same reason: run `tether control on <device>`. Agents have the matching tools,
+  `set_up_device_control` and `remove_device_control`, which they use only when you ask.
 
 ## Host Android emulators and connected devices
 

@@ -4,6 +4,7 @@ import TetherAndroid
 import TetherCore
 import TetherCoreTesting
 import TetherLookin
+import TetherPhysical
 import TetherPrompts
 import TetherRecording
 import TetherRemoteHost
@@ -43,7 +44,10 @@ public enum Daemon {
 
         // The few of Tether's settings that mean something without the app (`DaemonAppControl`).
         let settings = DaemonAppControl(file: state.appending(path: "Settings.json"))
-        let registry = DeviceRegistry(backends: backends(for: options, state: state, settings: settings))
+        let physical = options.demo || options.androidOnly
+            ? nil : DaemonPhysicalDevices(state: state, options: options, interactive: interactive)
+        let registry = DeviceRegistry(backends: backends(for: options, state: state, settings: settings, physical: physical))
+        if let physical { settings.attach(physical, registry: registry) }
         // The standalone host's own capture proxy. Its certificate and ports stay in the state
         // folder, so they are never the app's.
         var network: ProxyNetworkCaptureService?
@@ -103,7 +107,18 @@ public enum Daemon {
         await temporary.deleteLeftovers(using: registry)
         // Noted whether or not a browser is listening, so what the CLI boots counts too.
         let updates = registry.deviceUpdates()
-        let noting = Task { for await devices in updates { await recency.note(devices) } }
+        let noting = Task {
+            var toldAboutCamera = false
+            for await devices in updates {
+                await recency.note(devices)
+                // Said once, when the first real device on USB shows up without camera access.
+                if physical != nil, !toldAboutCamera, DaemonPhysicalDevices.hasDeviceOnUSB(devices),
+                   let notice = DaemonPhysicalDevices.cameraNotice(ScreenCaptureSources.authorization, interactive: interactive) {
+                    toldAboutCamera = true
+                    output.emit("camera", notice)
+                }
+            }
+        }
         defer { noting.cancel() }
         // Made before the browser page can start, so a browser that pairs later still gets the
         // calls agents made before it.
@@ -190,7 +205,9 @@ public enum Daemon {
         output.emit("stopped", "Tether daemon stopped.")
     }
 
-    private static func backends(for options: DaemonOptions, state: URL, settings: DaemonAppControl) -> [any DeviceBackend] {
+    private static func backends(
+        for options: DaemonOptions, state: URL, settings: DaemonAppControl, physical: DaemonPhysicalDevices?
+    ) -> [any DeviceBackend] {
         if options.demo {
             if options.androidOnly || !options.bootAVDs.isEmpty {
                 let avds = [
@@ -205,11 +222,13 @@ public enum Daemon {
         }
         let android: [any DeviceBackend] = [AndroidBackend(), AndroidPhysicalBackend()]
         if options.androidOnly { return android }
+        // Simulators listed as real devices for a test would clash with their simulator rows.
+        if !options.physicalSimulators.isEmpty, let physical { return [physical.backend] }
         let simulators = SimulatorBackend(
             deviceSetPath: options.deviceSet, networkRouteDirectory: state.appending(path: "NetworkRouting"),
             bootsSlim: { settings.slimSimulators }
         )
-        return [simulators] + android
+        return [simulators] + (physical.map { [$0.backend] } ?? []) + android
     }
 
     private static func avdsToBoot(_ names: [String], in registry: DeviceRegistry) async throws -> [DeviceDescriptor] {

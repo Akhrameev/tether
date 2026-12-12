@@ -29,6 +29,9 @@ public struct DaemonOptions: Sendable {
     public private(set) var allowedHosts: [String] = []
     public private(set) var pair = false
     public private(set) var keychain = false
+    /// For tests: list these simulators (by UDID) through the real-device backend, which drives
+    /// them as it drives a phone, and serve nothing else.
+    public private(set) var physicalSimulators: [String] = []
 
     public static let usage = """
         usage: tether-daemon [options]
@@ -55,6 +58,9 @@ public struct DaemonOptions: Sendable {
           --allow-host <list>  Accept additional reverse proxy hosts, comma-separated or repeated
           --pair               Open a browser pairing code at startup
           --keychain           Store remote keys and pairings in Keychain
+          --physical-simulator <udid>
+                               For testing: serve only this simulator, through the real-device
+                               backend (repeatable)
           --help, -h           Show this help
 
         At a terminal, answer pending approvals with y (once), a (this run), n (deny), or quit.
@@ -132,6 +138,7 @@ public struct DaemonOptions: Sendable {
                 options.pair = true
                 options.web = true
             case "--keychain": options.keychain = true
+            case "--physical-simulator": options.physicalSimulators.append(try value())
             case "--json": options.json = true
             case "--help", "-h": options.help = true
             default: throw DaemonOptionError(message: "Unknown option \(flag).")
@@ -144,6 +151,9 @@ public struct DaemonOptions: Sendable {
         }
         if options.webAPIOnly, options.webRoot != nil {
             throw DaemonOptionError(message: "--web-root and --web-api-only cannot be used together.")
+        }
+        if !options.physicalSimulators.isEmpty, options.demo || options.androidOnly {
+            throw DaemonOptionError(message: "--physical-simulator cannot be used with --demo or --android-only.")
         }
         if options.androidOnly, hasDeviceSetArgument {
             throw DaemonOptionError(message: "--device-set applies to iOS simulators and cannot be used with --android-only.")

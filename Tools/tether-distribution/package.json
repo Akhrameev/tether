@@ -13,5 +13,5 @@
   "bin": {
     "tether": "tether.sh"
   },
-  "files": ["tether.sh", "bin/", "web/", "NOTICE", "RUST-NOTICES.txt"]
+  "files": ["tether.sh", "bin/", "driver/", "web/", "NOTICE", "RUST-NOTICES.txt"]
 }

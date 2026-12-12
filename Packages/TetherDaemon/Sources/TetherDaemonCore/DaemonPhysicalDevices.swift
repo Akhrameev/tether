@@ -1,0 +1,139 @@
+import AVFoundation
+import Foundation
+import TetherAgent
+import TetherCore
+import TetherPhysical
+
+/// Real iPhones and iPads in the standalone host: the physical-device backend, who consented to
+/// control, and where the test runner's project comes from.
+///
+/// - Mirroring needs nothing more than the device paired with this Mac. Over USB the live stream
+///   is behind camera access, which macOS gives the app the daemon runs under (the terminal, or
+///   whatever started `tether serve`), not the daemon itself; without it the mirror is a series of
+///   screenshots, and the daemon says so once (`cameraNotice`).
+/// - Control installs Tether's test runner on the device, signed with the person's team, only on
+///   a device named to `tether control on` (`set_up_device_control`); the choice is kept in
+///   `DeviceControl.json` in the state folder, with the team, and `tether control off` takes it
+///   away again. Simulators listed through this backend for tests need no consent.
+final class DaemonPhysicalDevices: Sendable {
+    let backend: PhysicalDeviceBackend
+    let consent: DeviceControlConsent
+    /// Where the runner's project is built from, or nil to use the one beside the sources.
+    let project: DriverProjectCopy?
+
+    /// What a device without consent tells an agent or the browser page.
+    static let setupHint =
+        "control is not set up: run `tether control on <device>` to install Tether's test runner on it, signed with your developer team"
+
+    init(state: URL, options: DaemonOptions, interactive: Bool, project: DriverProjectCopy? = DaemonPhysicalDevices.carriedProject()) {
+        let consent = DeviceControlConsent(
+            storage: DeviceControlFile(url: state.appending(path: "DeviceControl.json")), setupHint: Self.setupHint
+        )
+        let project = project.map {
+            DriverProjectCopy(source: $0.source, destination: state.appending(path: "DriverProject", directoryHint: .isDirectory), version: $0.version)
+        }
+        self.consent = consent
+        self.project = project
+        let simulators = options.physicalSimulators
+        backend = PhysicalDeviceBackend(options: PhysicalBackendOptions(
+            includeSimulators: !simulators.isEmpty,
+            onlyUDIDs: simulators.isEmpty ? nil : Set(simulators),
+            driverPolicy: .consented(consent),
+            // Read when a session opens on a device with consent; copies the project then.
+            driverConfiguration: { consent.configuration(projectURL: try? project?.prepare()) },
+            mirror: .automatic,
+            // The prompt is the terminal's, so only a daemon someone is watching shows it.
+            asksForCameraAccess: interactive
+        ))
+    }
+
+    // MARK: Setting up and removing control
+
+    /// `set_up_device_control` (`tether control on`): remembers the team and prefix given, grants
+    /// consent for this one device, then builds, installs, starts and checks the runner through
+    /// the steps the app's Set Up Control… takes (`DeviceControlSetup`). A failure takes the
+    /// consent back. The person has already approved.
+    func setUpControl(
+        of id: DeviceID, team: String?, bundlePrefix: String?, in registry: DeviceRegistry,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) async throws -> String {
+        let device = try await listed(id, in: registry)
+        if let team { consent.teamID = team }
+        if let bundlePrefix { consent.customBundlePrefix = bundlePrefix }
+        let isSimulator = await backend.isSimulator(id)
+        if !isSimulator, consent.configuration(projectURL: nil, environment: environment).developmentTeam == nil {
+            throw AgentAppRefusal(
+                "Signing Tether's test runner needs your Apple developer team: run `tether control on \"\(device.name)\" --team <team ID>` (Xcode shows the ID under Signing & Capabilities), or set \(DriverConfiguration.teamVariable) where tether serve runs."
+            )
+        }
+        guard let udid = await backend.hardwareUDID(for: id) else {
+            throw AgentAppRefusal("Tether can't find \(device.name): connect it, unlock it and try again.")
+        }
+        consent.grant(udid: udid, deviceID: id)
+        do {
+            try await DeviceControlSetup.setUp(device, in: registry)
+        } catch {
+            consent.revoke(udid: udid, deviceID: id)
+            await DeviceControlSetup.reset(device, in: registry)
+            throw AgentAppRefusal("Could not set up control of \(device.name): \(error.localizedDescription)")
+        }
+        return "Tether can now control \(device.name): touches, typing, buttons and describe_ui work there for agents, the tether command and the browser page. The choice is kept in the standalone state folder; `tether control off \"\(device.name)\"` removes it."
+    }
+
+    /// `remove_device_control` (`tether control off`): forgets the consent, stops the runner and
+    /// uninstalls it from the device. The mirror keeps working.
+    func removeControl(of id: DeviceID, in registry: DeviceRegistry) async throws -> String {
+        let device = try await listed(id, in: registry)
+        let udid = await backend.hardwareUDID(for: id)
+        consent.revoke(udid: udid, deviceID: id)
+        do {
+            try await DeviceControlSetup.remove(
+                device, in: registry, backend: backend, configuration: consent.configuration(projectURL: try? project?.prepare())
+            )
+        } catch {
+            return "Tether won't control \(device.name) any more, but could not remove the test runner from it: \(error.localizedDescription) Delete the app named TetherDriverUITests-Runner on the device."
+        }
+        return "Tether no longer controls \(device.name) and removed its test runner from it; the mirror keeps working."
+    }
+
+    /// The device as this backend lists it now.
+    private func listed(_ id: DeviceID, in registry: DeviceRegistry) async throws -> DeviceDescriptor {
+        guard let device = await registry.refresh().first(where: { $0.id == id && $0.backendID == backend.id }) else {
+            throw AgentAppRefusal("Tether does not list that device as a real iPhone or iPad now: connect it, unlock it and try again.")
+        }
+        return device
+    }
+
+    /// The runner's project the standalone tools carry, in `driver/` beside their `bin` folder,
+    /// or nil when there is none (a build from source uses the project beside the sources).
+    static func carriedProject(executable: URL? = Bundle.main.executableURL) -> DriverProjectCopy? {
+        guard let bin = executable?.resolvingSymlinksInPath().deletingLastPathComponent(), bin.lastPathComponent == "bin" else {
+            return nil
+        }
+        let source = bin.deletingLastPathComponent().appending(path: "driver", directoryHint: .isDirectory)
+        guard DriverProjectCopy.isProjectFolder(source) else { return nil }
+        return DriverProjectCopy(source: source, destination: source, version: DriverProjectCopy.fingerprint(of: source))
+    }
+
+    /// One sentence for the daemon's output when a real device on USB will be mirrored with
+    /// screenshots because the app the daemon runs under has no camera access; nil when it has.
+    static func cameraNotice(_ status: AVAuthorizationStatus, interactive: Bool) -> String? {
+        let fix = "allow camera access for the app tether serve runs in (System Settings ▸ Privacy & Security ▸ Camera), then restart it"
+        switch status {
+        case .authorized: return nil
+        case .notDetermined where interactive:
+            return "The live mirror of an iPhone or iPad on USB needs camera access; answer the macOS prompt, or the mirror uses screenshots."
+        case .notDetermined:
+            return "The mirror of an iPhone or iPad on USB uses screenshots: the live stream needs camera access, which macOS asks about only when tether serve runs in a terminal; run it there once and allow it."
+        case .denied, .restricted:
+            return "The mirror of an iPhone or iPad on USB uses screenshots: \(fix)."
+        @unknown default:
+            return "The mirror of an iPhone or iPad on USB uses screenshots: \(fix)."
+        }
+    }
+
+    /// Whether `devices` has a real device on USB, which is when the camera matters.
+    static func hasDeviceOnUSB(_ devices: [DeviceDescriptor]) -> Bool {
+        devices.contains { $0.kind == .physical && $0.connection == .usb && $0.isBooted && $0.backendID == PhysicalMapping.backendID }
+    }
+}

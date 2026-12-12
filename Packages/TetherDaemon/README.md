@@ -1,6 +1,6 @@
 # TetherDaemon (`tether-daemon`)
 
-`tether-daemon` runs Tether's MCP server, device controllers (iOS simulators, Android emulators and connected devices), rolling frame buffer and indexed screen recording directly from the terminal without `Tether.app`.
+`tether-daemon` runs Tether's MCP server, device controllers (iOS simulators, real iPhones and iPads, Android emulators and connected devices), rolling frame buffer and indexed screen recording directly from the terminal without `Tether.app`.
 
 See [standalone distribution](../../Tools/tether-distribution/README.md) for the Homebrew and npm
 packages with the browser assets included.
@@ -10,7 +10,8 @@ packages with the browser assets included.
 From the repository root:
 
 ```sh
-make standalone           # binaries in build/standalone/bin/ and assets in build/standalone/web/
+make standalone           # binaries in build/standalone/bin/, the test runner's project in
+                          # build/standalone/driver/ and assets in build/standalone/web/
 make standalone-cli       # binaries only
 make standalone-web       # browser assets only
 make standalone DEBUG=1   # faster debug build
@@ -69,6 +70,20 @@ Use `tether devices` to find the installed AVD IDs. Repeat `--boot-avd` to start
 They boot in the background while the CLI and browser connect. Authorized Android devices
 connected through ADB appear automatically. The daemon finds `TetherAndroidAgent.dex` beside the
 binaries, or at the path specified by `TETHER_ANDROID_AGENT_DEX`.
+
+## Real iPhones and iPads
+
+Paired iPhones and iPads are listed and mirrored (live over USB when the app the daemon runs in has
+camera access, screenshots otherwise). They are controlled only after `tether control on <device>
+--team <team ID>` installs Tether's test runner on that device, built from the project in
+`driver/` beside `bin/` (a copy in the state folder is what builds). The devices, team and bundle
+prefix are kept in `DeviceControl.json` in the state folder; `tether control off <device>` takes
+the runner away again. [Tether without the Mac app](../../docs/standalone.md#real-iphones-and-ipads)
+has the details.
+
+`--physical-simulator <udid>` (repeatable) serves only that simulator, through the real-device
+backend, for testing that path without a phone: it is mirrored with screenshots and controlled
+through the same runner, without consent. It cannot be combined with `--demo` or `--android-only`.
 
 ## Auto-launch with `tether` and `tether-mcp`
 

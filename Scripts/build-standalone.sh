@@ -1,5 +1,6 @@
 #!/bin/bash
-# Build independent bin/ and web/ distributions in build/standalone.
+# Build independent bin/ (with driver/, the test runner's project) and web/ distributions in
+# build/standalone.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -59,6 +60,15 @@ if [[ "$mode" != --web-only ]]; then
             ditto "$bundle" "$staging/bin/$name"
         fi
     done
+
+    # The test runner's Xcode project, which tether serve builds (from a copy in its state folder)
+    # to control a real iPhone or iPad named to `tether control on`. Laid out as in the package,
+    # because the project reaches ../Sources/TetherPhysical/Driver/DriverWire.swift.
+    physical=Packages/TetherPhysical
+    mkdir -p "$staging/driver/Driver" "$staging/driver/Sources/TetherPhysical/Driver"
+    rsync -a --exclude xcuserdata --exclude build --exclude .DS_Store --exclude .gitignore \
+        "$physical/Driver/" "$staging/driver/Driver/"
+    cp "$physical/Sources/TetherPhysical/Driver/DriverWire.swift" "$staging/driver/Sources/TetherPhysical/Driver/"
 fi
 
 if [[ "$mode" != --cli-only && -d "$web_source" ]]; then
@@ -67,7 +77,7 @@ if [[ "$mode" != --cli-only && -d "$web_source" ]]; then
 fi
 
 # Replace only the parts that were requested and built successfully.
-for part in bin web; do
+for part in bin driver web; do
     if [[ -d "$staging/$part" ]]; then
         rm -rf "build/standalone/$part"
         mv "$staging/$part" build/standalone/

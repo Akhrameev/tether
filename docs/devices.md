@@ -7,7 +7,7 @@ sections below it say how simulators, emulators and foldables are managed.
 | | iOS simulator | Real iPhone or iPad | Android emulator | Real Android device |
 | --- | --- | --- | --- | --- |
 | Mirror, screenshots | Yes | Yes | Yes (gRPC or 60 fps H.264) | Yes (60 fps H.264 agent over ADB) |
-| Touch, keys, buttons, the screen as text | Yes | After Set Up Control… (below) | Yes (multi-touch, fingerprint sensor) | Yes (multi-touch) |
+| Touch, keys, buttons, the screen as text | Yes | After Set Up Control…, or `tether control on` without the Mac app (below) | Yes (multi-touch, fingerprint sensor) | Yes (multi-touch) |
 | CLI from another machine | Via `tether tunnel` | Via `tether tunnel` | Via `tether tunnel` | Via `tether tunnel` |
 | Apps and crash reports | Yes | Yes | Yes | Yes |
 | Logs | Yes | Not yet | Yes | Yes |
@@ -23,7 +23,7 @@ sections below it say how simulators, emulators and foldables are managed.
 | App actions | Push, rich permissions (TCC, notifications, location) & listing, status bar, keychain, CA debug overlays, memory warning, media import, Unicode paste | No | Permissions, status bar (Demo Mode), memory warning, media import, Unicode paste | Permissions, status bar (Demo Mode), memory warning, media import, Unicode paste |
 | Camera feed | Yes (image, video, Mac camera, animated placeholder, preview mirroring, movie recording) | No | No | No |
 | Web view tools and Web Inspector | Yes | No | No | No |
-| View Inspector | Views and constraints of apps Tether relaunches for inspection, or that include LookinServer; accessibility elements of others; in the browser page, apps that include LookinServer and accessibility elements | Accessibility elements, after Set Up Control… | Accessibility elements | Accessibility elements |
+| View Inspector | Views and constraints of apps Tether relaunches for inspection, or that include LookinServer; accessibility elements of others; in the browser page, apps that include LookinServer and accessibility elements | Accessibility elements, once control is set up | Accessibility elements | Accessibility elements |
 | An app's files | Yes | No | Debuggable apps | Debuggable apps |
 
 ## Real iPhones and iPads
@@ -39,6 +39,12 @@ control starts.
 Over USB its mirror is the live screen stream macOS offers for connected iPhones and iPads, about
 60 frames a second, which macOS puts behind camera access and asks about once. Over Wi-Fi, or
 without that access, the mirror is a series of screenshots and much slower.
+
+Without the Mac app, `tether serve` lists, mirrors and controls real iPhones and iPads the same way
+(see [Tether without the Mac app](standalone.md#real-iphones-and-ipads)). It only mirrors them until
+you name a device to `tether control on`, which installs the runner on that device alone; `tether
+control off` takes it away again. Camera access for the live USB mirror belongs to the app the
+host runs in, such as Terminal.
 
 When a device refuses input, the Mac app writes why to the system log (category `RemoteInput` for
 the browser page and the iPhone app), and the browser page and the iPhone app show the reason once,

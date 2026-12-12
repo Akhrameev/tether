@@ -32,6 +32,10 @@ for name in index.html THIRD-PARTY-LICENSES.txt; do
         exit 1
     fi
 done
+if [[ ! -f "$source/driver/Driver/TetherDriver.xcodeproj/project.pbxproj" ]]; then
+    echo "Missing $source/driver, the test runner's project. Run make standalone first." >&2
+    exit 1
+fi
 serve_help="$("$source/bin/tether" help serve)"
 if [[ "$serve_help" != *--web-root* ]]; then
     echo 'The standalone CLI is missing browser support. Run make standalone in the browser-enabled checkout.' >&2
@@ -58,7 +62,7 @@ cp "$root/Tools/tether-distribution/"{package.json,tether.sh} "$root/LICENSE" \
     "$root/Packages/TetherSimulator/NOTICE" "$package/"
 node "$root/Tools/tether-distribution/rust-notices.mjs" "$root/Core/Cargo.toml" > "$package/RUST-NOTICES.txt"
 chmod +x "$package/tether.sh"
-cp -R "$source/bin" "$source/web" "$package/"
+cp -R "$source/bin" "$source/driver" "$source/web" "$package/"
 (
     cd "$package"
     npm pkg set "version=$version"
@@ -79,7 +83,7 @@ class Tether < Formula
   depends_on macos: :tahoe
 
   def install
-    libexec.install "bin", "web"
+    libexec.install "bin", "driver", "web"
     bin.install_symlink libexec/"bin/tether", libexec/"bin/tether-mcp"
     pkgshare.install "LICENSE", "NOTICE", "RUST-NOTICES.txt"
   end
@@ -89,6 +93,7 @@ class Tether < Formula
     assert_match "--web-root", shell_output("#{bin}/tether help serve")
     assert_path_exists libexec/"web/index.html"
     assert_path_exists libexec/"web/THIRD-PARTY-LICENSES.txt"
+    assert_path_exists libexec/"driver/Driver/TetherDriver.xcodeproj/project.pbxproj"
   end
 end
 FORMULA

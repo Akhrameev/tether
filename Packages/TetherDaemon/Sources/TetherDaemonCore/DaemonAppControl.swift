@@ -1,6 +1,7 @@
 import Foundation
 import Synchronization
 import TetherAgent
+import TetherCore
 import TetherRecording
 
 /// Tether's own settings in the standalone host, for `get_tether_settings`, `set_tether_setting`,
@@ -20,6 +21,10 @@ import TetherRecording
 /// Values are kept in `Settings.json` in the host's state folder, written whole and atomically,
 /// and read when the host starts; a missing or unreadable file means the defaults, which are
 /// the app's. Diagnostics export is not offered: it collects Tether.app's own logs and state.
+///
+/// It also sets up control of a real iPhone or iPad for `set_up_device_control` and
+/// `remove_device_control` (`tether control on` and `off`), through `DaemonPhysicalDevices`,
+/// which keeps the choices in `DeviceControl.json`.
 public final class DaemonAppControl: AgentAppControl {
     /// A setting this host offers: the key the tools use.
     enum Key: String, CaseIterable {
@@ -60,6 +65,9 @@ public final class DaemonAppControl: AgentAppControl {
 
     private let file: URL
     private let values: Mutex<Values>
+    /// Real iPhones and iPads and the registry that lists them, for setting up control; nil when
+    /// the host has none (`--demo`, `--android-only`).
+    private let devices = Mutex<(physical: DaemonPhysicalDevices, registry: DeviceRegistry)?>(nil)
 
     /// - Parameter file: where the values are kept, `Settings.json` in the state folder.
     public init(file: URL) {
@@ -120,6 +128,31 @@ public final class DaemonAppControl: AgentAppControl {
     public func exportDiagnostics(into folder: URL) async throws -> AgentDiagnosticsExport {
         // Not offered (`exportsDiagnostics`), so the core never asks; refuse if it ever does.
         throw AgentAppRefusal("Exporting diagnostics needs Tether.app: Help ▸ Export Diagnostics… there.")
+    }
+
+    /// Lets the host set up control of the real devices `physical` lists in `registry`.
+    func attach(_ physical: DaemonPhysicalDevices, registry: DeviceRegistry) {
+        devices.withLock { $0 = (physical, registry) }
+    }
+
+    public var offersDeviceControl: Bool { devices.withLock { $0 != nil } }
+
+    public func setUpDeviceControl(deviceID: String, team: String?, bundlePrefix: String?) async throws -> String {
+        let (physical, registry) = try attached()
+        return try await physical.setUpControl(of: DeviceID(rawValue: deviceID), team: team, bundlePrefix: bundlePrefix, in: registry)
+    }
+
+    public func removeDeviceControl(deviceID: String) async throws -> String {
+        let (physical, registry) = try attached()
+        return try await physical.removeControl(of: DeviceID(rawValue: deviceID), in: registry)
+    }
+
+    private func attached() throws -> (DaemonPhysicalDevices, DeviceRegistry) {
+        guard let devices = devices.withLock({ $0 }) else {
+            // Not offered then (`offersDeviceControl`), so the core never asks.
+            throw AgentAppRefusal("This standalone host serves no real devices.")
+        }
+        return devices
     }
 
     /// Writes `next` to the file, whole and atomically.

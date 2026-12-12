@@ -55,5 +55,12 @@ for name in "${commands[@]}"; do
     entry="$prefix/bin/$name"
     if [[ ! -L "$entry" ]]; then ln -s "$data/bin/$name" "$entry"; fi
 done
+# The test runner's project, which the daemon looks for beside its bin folder to control a real
+# iPhone or iPad. A build without it leaves any older copy alone.
+if [[ -d "$source/driver" ]]; then
+    ditto "$source/driver" "$stage/driver"
+    rm -rf "$data/driver"
+    mv "$stage/driver" "$data/driver"
+fi
 
 printf 'Installed tether and tether-mcp in %s/bin\n' "$prefix"
