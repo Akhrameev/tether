@@ -80,13 +80,17 @@ final class DeviceCanvasNSView: NSView {
         grip.isHidden = true
         setAccessibilityRole(.group)
         setAccessibilityLabel("Device Canvas")
+        // A sidebar row dragged here; see `View.draggableToDeviceCanvas`.
+        registerForDraggedTypes([.string])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { false }
+    /// The canvas takes the keyboard when a device's name is clicked, so that Delete then takes
+    /// the selected device off the canvas; a click on a device gives the keyboard to the device.
+    override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     // MARK: Content
@@ -329,6 +333,7 @@ final class DeviceCanvasNSView: NSView {
             return
         }
         if let id = order.reversed().first(where: { items[$0]?.label.frame.contains(location) == true }) {
+            window?.makeFirstResponder(self)
             drag = .move(id, last: location)
             NSCursor.closedHand.push()
             return
@@ -362,6 +367,44 @@ final class DeviceCanvasNSView: NSView {
         }
         if drag != nil { model.endInteraction() }
         drag = nil
+    }
+
+    // MARK: Keyboard
+
+    /// Delete takes the selected device off the canvas. It gets here only while the canvas has
+    /// the keyboard (after a click on a device's name); a device that has it types it.
+    override func keyDown(with event: NSEvent) {
+        let isPlain = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+        let isDelete = event.specialKey == .delete || event.specialKey == .deleteForward
+        guard isPlain, isDelete, let id = content.selection, model.contains(id) else {
+            super.keyDown(with: event)
+            return
+        }
+        model.remove(id)
+    }
+
+    // MARK: Devices dragged from the sidebar
+
+    /// The device a drag from the sidebar carries, when it is one that is not on the canvas yet.
+    private func draggedDevice(_ info: any NSDraggingInfo) -> DeviceID? {
+        guard let text = info.draggingPasteboard.string(forType: .string) else { return nil }
+        let id = DeviceID(text)
+        return model.devices.device(id) != nil && !model.contains(id) ? id : nil
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggedDevice(sender) != nil ? .copy : []
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggedDevice(sender) != nil ? .copy : []
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let id = draggedDevice(sender) else { return false }
+        let location = convert(sender.draggingLocation, from: nil)
+        model.add(id, centeredAt: model.viewport.canvasPoint(forView: location))
+        return true
     }
 
     override func resetCursorRects() {

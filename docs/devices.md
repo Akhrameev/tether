@@ -74,8 +74,11 @@ compact window have no canvas.
   it takes the devices that are running, up to four. The + button under the canvas, the View
   menu's Add Device to Canvas, and Add to Canvas in a sidebar row's context menu or the Device
   menu add more: a running device is added as it is, and a stopped simulator or emulator chosen
-  from + is started and added. A device on the list that is not running shows Start. Remove from
-  Canvas takes one off; a device that no longer exists drops off by itself.
+  from + is started and added. A device dragged from the sidebar onto the canvas is added where
+  it is dropped. A device on the list that is not running shows Start. Remove from Canvas takes
+  one off, and so does Delete after a click on the device's name (a click on the device itself
+  gives it the keyboard, and Delete is then typed on it); a device that no longer exists drops
+  off by itself.
 - **Layout.** Arrange (beside +, or View > Arrange Devices) puts the devices in one row at their
   relative physical sizes with even gaps. Drag a device's name to move it; drag the handle at the
   selected device's corner to resize it, keeping its proportions. Turning or folding a device

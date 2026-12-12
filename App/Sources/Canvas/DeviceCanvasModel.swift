@@ -147,12 +147,17 @@ final class DeviceCanvasModel {
 
     /// Puts a device on the canvas, to the right of the others, shows the canvas and selects
     /// it. A device already there is only selected.
-    func add(_ id: DeviceID) {
+    ///
+    /// With `center` (canvas points) a new device is put there instead, as when it is dropped on
+    /// the canvas, and the viewport stays where it is.
+    func add(_ id: DeviceID, centeredAt center: CGPoint? = nil) {
         guard devices.device(id) != nil else { return }
-        if !members.contains(id) {
+        let isNew = !members.contains(id)
+        if isNew {
             let frames = members.compactMap(frame(of:))
             let scale = members.compactMap { placements[$0]?.scale }.last ?? 1
-            placements[id] = DeviceCanvasLayout.placementForNewDevice(of: drawingSize(of: id), beside: frames, scale: scale)
+            placements[id] = center.map { DeviceCanvasPlacement(center: $0, scale: scale) }
+                ?? DeviceCanvasLayout.placementForNewDevice(of: drawingSize(of: id), beside: frames, scale: scale)
             members.append(id)
             needsSeed = false
             save()
@@ -164,7 +169,7 @@ final class DeviceCanvasModel {
         }
         isRestoring = false
         devices.selection = id
-        reveal(id)
+        if !(isNew && center != nil) { reveal(id) }
     }
 
     /// Starts a stopped simulator or emulator and puts it on the canvas.

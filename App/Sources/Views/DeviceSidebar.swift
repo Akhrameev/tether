@@ -35,7 +35,7 @@ struct DeviceSidebar: View {
                 Section(DeviceGroup.devices.title, isExpanded: expansion(DeviceGroup.devices.sectionKey)) {
                     if let physical = sections.first(where: { $0.group == .devices }) {
                         ForEach(physical.devices) { device in
-                            DeviceRow(device: device).tag(device.id)
+                            DeviceRow(device: device).tag(device.id).draggableToDeviceCanvas(device)
                         }
                     } else {
                         NoDevicesRow().tag(DeviceID.noDevicesRow)
@@ -48,7 +48,7 @@ struct DeviceSidebar: View {
                         && section.devices.count > Self.simulatorLimit
                     let shown = limited ? Array(section.devices.prefix(Self.simulatorLimit)) : section.devices
                     ForEach(shown) { device in
-                        DeviceRow(device: device).tag(device.id)
+                        DeviceRow(device: device).tag(device.id).draggableToDeviceCanvas(device)
                     }
                     if limited {
                         Button("Show \(section.devices.count - Self.simulatorLimit) More") { showsAllSimulators = true }
@@ -62,7 +62,7 @@ struct DeviceSidebar: View {
             if !arrangement.unavailable.isEmpty {
                 Section("Unavailable", isExpanded: expansion(SidebarArrangement.unavailableKey)) {
                     ForEach(arrangement.unavailable) { device in
-                        DeviceRow(device: device).tag(device.id)
+                        DeviceRow(device: device).tag(device.id).draggableToDeviceCanvas(device)
                     }
                 }
             }
@@ -720,6 +720,20 @@ struct EmptyDevicesView: View {
             }
         } actions: {
             Button("Try Again") { Task { await model.devices.reload() } }
+        }
+    }
+}
+
+extension View {
+    /// Lets a sidebar row be dragged onto the device canvas, which adds the device where it is
+    /// dropped. The drag carries the device's identifier as plain text.
+    func draggableToDeviceCanvas(_ device: DeviceDescriptor) -> some View {
+        onDrag {
+            NSItemProvider(object: device.id.rawValue as NSString)
+        } preview: {
+            Label(device.name, systemImage: device.platform.symbolName)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
         }
     }
 }

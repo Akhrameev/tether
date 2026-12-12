@@ -159,6 +159,19 @@ struct DeviceCanvasModelTests {
         #expect(canvas.members == ["a", "b"])
     }
 
+    @Test func aDeviceDroppedOnTheCanvasGoesWhereItWasDropped() throws {
+        let (devices, canvas) = make()
+        canvas.add("a")
+        let viewport = canvas.viewport
+        canvas.add("b", centeredAt: CGPoint(x: 900, y: -300))
+        #expect(canvas.members == ["a", "b"])
+        #expect(devices.selection == "b")
+        let b = try #require(canvas.frame(of: "b"))
+        #expect(CGPoint(x: b.midX, y: b.midY) == CGPoint(x: 900, y: -300))
+        // The canvas does not move under the pointer that dropped it.
+        #expect(canvas.viewport == viewport)
+    }
+
     @Test func offersRunningDevicesThenStoppedOnesToStart() {
         let (_, canvas) = make()
         canvas.add("a")
