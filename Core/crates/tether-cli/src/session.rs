@@ -253,6 +253,16 @@ impl Session {
         } else if ASKS_FIRST.contains(&name) {
             eprintln!("Asking for approval…");
         }
+        self.call_quietly(name, arguments)
+    }
+
+    /// [`Session::call`] without the line it prints while a question is asked, for a view that
+    /// owns the terminal and shows the question itself.
+    pub fn call_quietly(
+        &mut self,
+        name: &str,
+        arguments: Map<String, Value>,
+    ) -> Result<Value, Failure> {
         let timeout = self.timeout;
         self.client
             .request(

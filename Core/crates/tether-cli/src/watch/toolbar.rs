@@ -34,6 +34,8 @@ pub enum Action {
     Fingerprint,
     /// Shows or hides the sidebar of devices.
     Devices,
+    /// Shows or hides the inspector.
+    Inspector,
     /// Keys typed go to the device until it is turned off again.
     Keyboard,
     /// Lists every key in the status row.
@@ -74,13 +76,15 @@ pub fn clock(seconds: u64) -> String {
 
 /// The buttons for `device`, whose screen is `family`'s, in the Mac toolbar's order, after the one
 /// for the devices. `has` says whether this Tether offers a tool; `recording` turns
-/// Record into its clock. A device the frames say nothing about (an older Tether) gets what any
-/// simulator has.
+/// Record into its clock; `inspector` adds the button that shows the inspector, last before `?`
+/// as on the Mac. A device the frames say nothing about (an older Tether) gets what any simulator
+/// has.
 pub fn buttons(
     device: &Device,
     family: Family,
     has: &dyn Fn(&str) -> bool,
     recording: bool,
+    inspector: bool,
 ) -> Vec<Button> {
     let android = device.is_android();
     let watch = device.is_watch();
@@ -167,6 +171,9 @@ pub fn buttons(
         !watch && has("type_text") && has("press_key"),
         button(Action::Keyboard, 'k', "Keyboard", "Keys"),
     );
+    if inspector {
+        out.push(button(Action::Inspector, 'I', "Inspector", "Insp"));
+    }
     out.push(button(Action::Keys, '?', "?", "?"));
     out
 }
@@ -399,14 +406,20 @@ mod tests {
     fn each_kind_of_device_gets_the_mac_toolbars_buttons() {
         let iphone = device("iOS", "simulator", "iPhone 17 Pro");
         assert_eq!(
-            actions(&buttons(&iphone, Family::PhoneWithIsland, &every, false)),
+            actions(&buttons(
+                &iphone,
+                Family::PhoneWithIsland,
+                &every,
+                false,
+                false
+            )),
             [
                 Devices, Home, Screenshot, Record, Rotate, Switcher, Lock, VolumeUp, VolumeDown,
                 Siri, Keyboard, Keys
             ]
         );
         let pixel = device("android", "emulator", "Pixel 9");
-        let android = buttons(&pixel, Family::AndroidPhone, &every, false);
+        let android = buttons(&pixel, Family::AndroidPhone, &every, false, false);
         assert_eq!(
             actions(&android),
             [
@@ -431,23 +444,31 @@ mod tests {
         // The fingerprint sensor is an emulator's.
         let phone = device("android", "physical", "Pixel 9");
         assert!(
-            !actions(&buttons(&phone, Family::AndroidPhone, &every, false)).contains(&Fingerprint)
+            !actions(&buttons(&phone, Family::AndroidPhone, &every, false, false))
+                .contains(&Fingerprint)
         );
         // A real iPhone cannot be turned from here; a watch has no keyboard or volume.
         let real = device("iOS", "physical", "iPhone 15");
         assert!(
-            !actions(&buttons(&real, Family::PhoneWithIsland, &every, false)).contains(&Rotate)
+            !actions(&buttons(
+                &real,
+                Family::PhoneWithIsland,
+                &every,
+                false,
+                false
+            ))
+            .contains(&Rotate)
         );
         let watch = device("watchOS", "simulator", "Apple Watch Series 11 (46mm)");
         assert_eq!(
-            actions(&buttons(&watch, Family::Watch, &every, false)),
+            actions(&buttons(&watch, Family::Watch, &every, false, false)),
             [Devices, Home, Screenshot, Record, Lock, Keys]
         );
         // A foldable folds when open and opens when folded.
         let fold = device("android", "emulator", "Pixel 9 Pro Fold");
-        let open = buttons(&fold, Family::AndroidFoldableInner, &every, false);
+        let open = buttons(&fold, Family::AndroidFoldableInner, &every, false, false);
         assert!(actions(&open).contains(&Fold));
-        let closed = buttons(&fold, Family::AndroidFoldableCover, &every, false);
+        let closed = buttons(&fold, Family::AndroidFoldableCover, &every, false, false);
         assert!(actions(&closed).contains(&Unfold));
         // An older Tether, which does not say what the device is.
         assert_eq!(
@@ -455,6 +476,7 @@ mod tests {
                 &Device::default(),
                 Family::Generic,
                 &before,
+                false,
                 false
             )),
             [
@@ -467,7 +489,7 @@ mod tests {
     #[test]
     fn a_recording_turns_its_button_into_a_red_clock() {
         let iphone = device("iOS", "simulator", "iPhone 17 Pro");
-        let recording = buttons(&iphone, Family::PhoneWithIsland, &every, true);
+        let recording = buttons(&iphone, Family::PhoneWithIsland, &every, true, false);
         assert!(actions(&recording).contains(&StopRecord));
         assert_eq!(action_for(&recording, 'r'), Some(StopRecord));
         let bar = Bar::lay_out("Test iPhone", &recording, 200);
@@ -491,13 +513,20 @@ mod tests {
                 &iphone,
                 Family::PhoneWithIsland,
                 &only_screenshots,
+                false,
                 false
             )),
             [Screenshot, Keys]
         );
         let nothing = |_: &str| false;
         assert_eq!(
-            actions(&buttons(&iphone, Family::PhoneWithIsland, &nothing, false)),
+            actions(&buttons(
+                &iphone,
+                Family::PhoneWithIsland,
+                &nothing,
+                false,
+                false
+            )),
             [Keys]
         );
     }
@@ -505,7 +534,7 @@ mod tests {
     #[test]
     fn keys_reach_every_button_shown_or_not() {
         let iphone = device("iOS", "simulator", "iPhone 17 Pro");
-        let all = buttons(&iphone, Family::PhoneWithIsland, &before, false);
+        let all = buttons(&iphone, Family::PhoneWithIsland, &before, false, false);
         assert_eq!(action_for(&all, 'h'), Some(Home));
         assert_eq!(action_for(&all, 'O'), Some(RotateRight));
         assert_eq!(action_for(&all, '='), Some(VolumeUp));
@@ -526,7 +555,7 @@ mod tests {
             "{help}"
         );
         // With the sidebar, its keys too.
-        let with_devices = buttons(&iphone, Family::PhoneWithIsland, &every, false);
+        let with_devices = buttons(&iphone, Family::PhoneWithIsland, &every, false, false);
         let help = super::help(&with_devices);
         assert!(help.starts_with("d Devices · h Home"), "{help}");
         assert!(help.contains("Tab switches panel"), "{help}");
@@ -552,9 +581,18 @@ mod tests {
     }
 
     #[test]
+    fn the_inspector_button_comes_last_before_the_keys() {
+        let iphone = device("iOS", "simulator", "iPhone 17 Pro");
+        let all = buttons(&iphone, Family::PhoneWithIsland, &every, false, true);
+        assert_eq!(&actions(&all)[all.len() - 2..], [Inspector, Keys]);
+        assert_eq!(action_for(&all, 'I'), Some(Inspector));
+        assert!(help(&all).contains("I Inspector"));
+    }
+
+    #[test]
     fn narrow_terminals_get_shorter_labels_then_fewer_buttons() {
         let iphone = device("iOS", "simulator", "iPhone 17 Pro");
-        let all = buttons(&iphone, Family::PhoneWithIsland, &before, false);
+        let all = buttons(&iphone, Family::PhoneWithIsland, &before, false, false);
         let wide = Bar::lay_out("Test iPhone", &all, 200);
         assert_eq!(
             plain(&wide),
@@ -584,7 +622,7 @@ mod tests {
         assert!(sixty.overflow);
         // An Android device has more: those that do not fit go.
         let pixel = device("android", "emulator", "Pixel 9");
-        let android = buttons(&pixel, Family::AndroidPhone, &before, false);
+        let android = buttons(&pixel, Family::AndroidPhone, &before, false, false);
         let sixty = Bar::lay_out("Test Pixel", &android, 60);
         assert_eq!(
             plain(&sixty),
@@ -608,7 +646,7 @@ mod tests {
     #[test]
     fn the_pointer_finds_the_button_under_it_and_colours_it() {
         let iphone = device("iOS", "simulator", "iPhone 17 Pro");
-        let all = buttons(&iphone, Family::PhoneWithIsland, &before, false);
+        let all = buttons(&iphone, Family::PhoneWithIsland, &before, false, false);
         let bar = Bar::lay_out("Test iPhone", &all, 80);
         // "Test iPhone" is columns 0 to 10, then a space, then " Home " from 12.
         assert_eq!(bar.at(10), None);

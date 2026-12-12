@@ -6,6 +6,12 @@
 //! window is too narrow to keep the mirror usable beside the panels, they are drawn over the
 //! mirror instead, which keeps its size; the part of the screen they cover is not shown.
 //!
+//! The inspector is wider in a wider window, a share of it between a least and a most width.
+//! When both side panels are open and the window cannot keep the mirror usable beside both, the
+//! one opened last is shown and the other waits, hidden, until there is room again or the one
+//! shown is closed: two panels over a mirror that narrow would leave no screen to see, and the
+//! person just asked for the one they opened.
+//!
 //! [`Canvas`] keeps what a panel last drew, so that only the rows that changed are written, and
 //! nothing at all when nothing did.
 
@@ -14,8 +20,11 @@ use super::kitty::Window;
 
 /// The sidebar's width, its separator included.
 pub const SIDEBAR_COLUMNS: u16 = 34;
-/// The inspector's width, its separator included.
-pub const INSPECTOR_COLUMNS: u16 = 40;
+/// The inspector's least and most width, its separator included, and the share of the window
+/// it takes between them, in tenths.
+pub const INSPECTOR_LEAST: u16 = 36;
+pub const INSPECTOR_MOST: u16 = 64;
+const INSPECTOR_TENTHS: u32 = 3;
 /// The narrowest the mirror gets beside the panels; narrower, they go over it.
 pub const SMALLEST_MIRROR: u16 = 40;
 
@@ -35,6 +44,16 @@ pub struct Sides {
     pub toolbar: bool,
     pub sidebar: bool,
     pub inspector: bool,
+    /// With both side panels open and too little room for both, the inspector is the one shown.
+    pub inspector_last: bool,
+}
+
+/// The inspector's width, its separator included, in a window `columns` wide.
+pub fn inspector_columns(columns: u16) -> u16 {
+    let share = u32::from(columns) * INSPECTOR_TENTHS / 10;
+    (share as u16)
+        .clamp(INSPECTOR_LEAST, INSPECTOR_MOST)
+        .min(columns)
 }
 
 /// Where each region is.
@@ -66,13 +85,22 @@ impl Panes {
         let top = u16::from(sides.toolbar);
         let rows = window.rows.saturating_sub(1 + top);
         let row = 1 + top;
+        let mut sides = sides;
+        if sides.sidebar
+            && sides.inspector
+            && columns < SIDEBAR_COLUMNS + inspector_columns(columns) + SMALLEST_MIRROR
+        {
+            // No room for both beside the mirror: the one opened last.
+            sides.sidebar = !sides.inspector_last;
+            sides.inspector = sides.inspector_last;
+        }
         let left = if sides.sidebar {
             SIDEBAR_COLUMNS.min(columns)
         } else {
             0
         };
         let right = if sides.inspector {
-            INSPECTOR_COLUMNS.min(columns - left)
+            inspector_columns(columns).min(columns - left)
         } else {
             0
         };
@@ -267,6 +295,7 @@ mod tests {
         toolbar: true,
         sidebar: true,
         inspector: false,
+        inspector_last: false,
     };
 
     #[test]
@@ -340,11 +369,10 @@ mod tests {
         };
         let panes = Panes::lay_out(window(200), sides);
         let inspector = panes.inspector.unwrap();
-        assert_eq!(inspector.column, 200 - INSPECTOR_COLUMNS + 1);
-        assert_eq!(
-            panes.mirror.columns,
-            200 - SIDEBAR_COLUMNS - INSPECTOR_COLUMNS
-        );
+        let width = inspector_columns(200);
+        assert_eq!(width, 60);
+        assert_eq!(inspector.column, 200 - width + 1);
+        assert_eq!(panes.mirror.columns, 200 - SIDEBAR_COLUMNS - width);
         assert_eq!(panes.at(200, 10), Region::Inspector);
         assert_eq!(
             panes.focusable(),
@@ -352,17 +380,52 @@ mod tests {
         );
         assert_eq!(panes.next_focus(Region::Inspector, false), Region::Sidebar);
         assert_eq!(panes.next_focus(Region::Sidebar, true), Region::Inspector);
-        // Too narrow for both beside it: both go over it.
-        let narrow = Panes::lay_out(window(100), sides);
+    }
+
+    #[test]
+    fn the_inspector_grows_with_the_window_within_its_limits() {
+        assert_eq!(inspector_columns(400), INSPECTOR_MOST);
+        assert_eq!(inspector_columns(160), 48);
+        assert_eq!(inspector_columns(100), INSPECTOR_LEAST);
+        assert_eq!(inspector_columns(20), 20);
+        // Alone, it sits beside the mirror until the mirror would be too narrow.
+        let alone = Sides {
+            toolbar: true,
+            inspector: true,
+            ..Sides::default()
+        };
+        let panes = Panes::lay_out(window(100), alone);
+        assert!(!panes.overlay);
+        assert_eq!(panes.mirror.columns, 100 - INSPECTOR_LEAST);
+        let narrow = Panes::lay_out(window(60), alone);
         assert!(narrow.overlay);
-        let uncovered = narrow.uncovered();
-        assert_eq!(
-            (uncovered.column, uncovered.columns),
-            (
-                SIDEBAR_COLUMNS + 1,
-                100 - SIDEBAR_COLUMNS - INSPECTOR_COLUMNS
-            )
-        );
+        assert_eq!(narrow.uncovered().columns, 60 - INSPECTOR_LEAST);
+        assert_eq!(narrow.focusable(), [Region::Mirror, Region::Inspector]);
+    }
+
+    #[test]
+    fn with_no_room_for_both_panels_the_one_opened_last_is_shown() {
+        let both = |inspector_last| Sides {
+            inspector: true,
+            inspector_last,
+            ..ALL
+        };
+        // 160 columns hold both beside the mirror.
+        let wide = Panes::lay_out(window(160), both(true));
+        assert!(wide.sidebar.is_some() && wide.inspector.is_some() && !wide.overlay);
+        assert_eq!(wide.mirror.columns, 160 - SIDEBAR_COLUMNS - 48);
+        for columns in [100, 60] {
+            let inspector = Panes::lay_out(window(columns), both(true));
+            assert_eq!(inspector.sidebar, None, "{columns}");
+            assert!(inspector.inspector.is_some());
+            let sidebar = Panes::lay_out(window(columns), both(false));
+            assert_eq!(sidebar.inspector, None, "{columns}");
+            assert!(sidebar.sidebar.is_some());
+            assert_eq!(sidebar.focusable(), [Region::Sidebar, Region::Mirror]);
+        }
+        // At 100 columns the one shown sits beside the mirror; at 60 it goes over it.
+        assert!(!Panes::lay_out(window(100), both(true)).overlay);
+        assert!(Panes::lay_out(window(60), both(false)).overlay);
     }
 
     #[test]

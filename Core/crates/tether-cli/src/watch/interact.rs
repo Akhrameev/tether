@@ -9,9 +9,16 @@
 //! it appeared is thrown away, and only y, n, Return or Esc answer it; the viewer's own questions
 //! (shut down this device? its new name?) are asked the same way.
 //!
-//! The mouse acts on what is under it: a button, a device in the sidebar, or the screen. With
-//! Control held the wheel pinches; with Option held a drag moves a zoomed screen around.
+//! The mouse acts on what is under it: a button, a device in the sidebar, the inspector, or the
+//! screen. With Control held the wheel pinches; with Option held a drag moves a zoomed screen
+//! around.
+//!
+//! The inspector (I) takes the keyboard as the sidebar does: Tab reaches it, number keys and
+//! `[` `]` choose its tab, and its tab has the keys it lists in the status row. Its questions
+//! (a menu of actions, a path to type) are asked in the status row too, and Tether's questions
+//! about its calls wait there behind any question already shown.
 
+use std::collections::VecDeque;
 use std::io;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
@@ -22,6 +29,7 @@ use super::control::{Call, Controls, Manage, Notice, Screen as Facing};
 use super::frame::{self, Area, Bezel, Family};
 use super::gesture::{Map, Pincher, Spot, Tracker};
 use super::input::{self, Button as MouseButton, Input, Key, MouseKind, Parser};
+use super::inspector::{self, Back, Context, Effects, Inspector, Mirror, Ui};
 use super::kitty::{Cells, Window};
 use super::panel::{Panes, Region, Sides};
 use super::sidebar::{self, Outcome, Row, Sidebar};
@@ -108,6 +116,57 @@ enum Local {
     Confirm(String, Then),
     /// A new name being typed.
     Rename(Row, String),
+    /// A question an inspector tab asked, by the tab's place.
+    Tab(usize, Ui),
+}
+
+/// Where a question from Tether came from: each connection runs one call at a time, so a new
+/// question from one replaces the one it asked before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asker {
+    Controls,
+    Inspector,
+}
+
+type Asked = (Asker, Question, Sender<Option<Reply>>);
+
+/// The parts of the view an inspector tab reads, gathered without borrowing the rest.
+fn context<'c>(
+    device: Option<&'c str>,
+    sidebar: Option<&'c Sidebar>,
+    meta: &'c Meta,
+    mirror: &'c Mirror,
+    tools: &'c [String],
+    now: Instant,
+) -> Context<'c> {
+    Context {
+        device,
+        row: sidebar.and_then(Sidebar::watched_row),
+        meta,
+        mirror,
+        tools,
+        now,
+    }
+}
+
+/// The inspector and what its tabs read, borrowed apart from the rest of the interaction.
+macro_rules! with_inspector {
+    ($self:ident, $now:expr, |$inspector:ident, $context:ident| $body:expr) => {
+        match $self.inspector.as_mut() {
+            Some($inspector) => {
+                let $context = context(
+                    $self.device.as_deref(),
+                    $self.sidebar.as_ref(),
+                    &$self.meta,
+                    &$self.mirror,
+                    &$self.tools,
+                    $now,
+                );
+                Some($body)
+            }
+            None => None,
+        }
+    };
 }
 
 pub struct Interaction<'a> {
@@ -128,7 +187,9 @@ pub struct Interaction<'a> {
     capture: bool,
     help: bool,
     message: Option<(String, Instant)>,
-    asking: Option<(Question, Sender<Option<Reply>>)>,
+    /// Tether's question shown, and the ones waiting behind it.
+    asking: Option<Asked>,
+    waiting: VecDeque<Asked>,
     local: Option<Local>,
     drawn_bar: String,
     /// The devices, when this Tether lists them.
@@ -150,6 +211,16 @@ pub struct Interaction<'a> {
     start_then_watch: Option<String>,
     /// The device to watch now, for the view to take.
     switch: Option<Option<String>>,
+    /// The inspector, when the view has one.
+    inspector: Option<Inspector>,
+    show_inspector: bool,
+    /// The inspector was opened after the sidebar, and wins when only one fits.
+    inspector_last: bool,
+    /// What the frames say and how the mirror runs, for the inspector.
+    meta: Meta,
+    mirror: Mirror,
+    /// Text to hand to the terminal's clipboard at the next draw.
+    copy: Option<String>,
 }
 
 impl<'a> Interaction<'a> {
@@ -177,6 +248,7 @@ impl<'a> Interaction<'a> {
             help: false,
             message: None,
             asking: None,
+            waiting: VecDeque::new(),
             local: None,
             drawn_bar: String::new(),
             sidebar,
@@ -191,7 +263,74 @@ impl<'a> Interaction<'a> {
             stopped: false,
             start_then_watch: None,
             switch: None,
+            inspector: None,
+            show_inspector: false,
+            inspector_last: false,
+            meta: Meta::default(),
+            mirror: Mirror::default(),
+            copy: None,
         }
+    }
+
+    /// Gives the view an inspector, hidden until it is asked for.
+    pub fn set_inspector(&mut self, inspector: Inspector) {
+        self.inspector = Some(inspector);
+        self.buttons_for = None;
+    }
+
+    /// What the frames say and how the mirror runs now, for the inspector's Info tab.
+    pub fn observe(&mut self, meta: &Meta, mirror: Mirror) {
+        if self.meta != *meta {
+            self.meta = meta.clone();
+        }
+        self.mirror = mirror;
+    }
+
+    fn inspector_shown(&self) -> bool {
+        self.show_inspector && self.inspector.is_some()
+    }
+
+    /// Does what an inspector tab asked for.
+    fn apply(&mut self, tab: usize, effects: Effects, now: Instant) {
+        if let Some(text) = effects.say {
+            self.say(text, now);
+        }
+        if let Some(ui) = effects.ui {
+            self.local = Some(Local::Tab(tab, ui));
+        }
+        if let Some((text, what)) = effects.copy {
+            self.copy = Some(inspector::osc52(&text));
+            self.say(
+                format!("{what} handed to the terminal's clipboard, if it allows it."),
+                now,
+            );
+        }
+        if effects.devices && self.sidebar.is_some() {
+            self.send(Call::ListDevices, now);
+        }
+    }
+
+    /// Shows Tether's question, or keeps it waiting behind the one shown. A connection asks one
+    /// question at a time: a new one from it replaces its earlier one, which is no longer asked.
+    fn ask(&mut self, asked: Asked, screen: &mut dyn Screen) {
+        self.waiting.retain(|(from, _, _)| *from != asked.0);
+        if self
+            .asking
+            .as_ref()
+            .is_some_and(|(from, _, _)| *from == asked.0)
+        {
+            self.asking = None;
+        }
+        if self.asking.is_some() {
+            self.waiting.push_back(asked);
+            return;
+        }
+        screen.discard_input();
+        self.parser.reset();
+        self.tracker.cancel();
+        self.pressed = None;
+        self.help = false;
+        self.asking = Some(asked);
     }
 
     /// Starts on `device`, or with the sidebar open to choose one when there is none and this
@@ -201,6 +340,9 @@ impl<'a> Interaction<'a> {
         self.stopped = !watching;
         if let Some(sidebar) = self.sidebar.as_mut() {
             sidebar.watch(device);
+        }
+        if let Some(inspector) = self.inspector.as_mut() {
+            inspector.follow(device);
         }
         // The list names the device on the status row and is ready when the sidebar opens.
         if watching && self.sidebar.is_some() {
@@ -236,7 +378,8 @@ impl<'a> Interaction<'a> {
             Sides {
                 toolbar: true,
                 sidebar: self.show_sidebar,
-                inspector: false,
+                inspector: self.inspector_shown(),
+                inspector_last: self.inspector_last,
             },
         )
     }
@@ -251,6 +394,9 @@ impl<'a> Interaction<'a> {
         self.drawn_bar.clear();
         if let Some(sidebar) = self.sidebar.as_mut() {
             sidebar.forget();
+        }
+        if let Some(inspector) = self.inspector.as_mut() {
+            inspector.forget();
         }
     }
 
@@ -292,6 +438,7 @@ impl<'a> Interaction<'a> {
 
     fn open_sidebar(&mut self, now: Instant) {
         self.show_sidebar = true;
+        self.inspector_last = false;
         self.focus = Region::Sidebar;
         self.refresh(now);
     }
@@ -309,7 +456,12 @@ impl<'a> Interaction<'a> {
             since + Duration::from_secs(elapsed.as_secs() + 1)
         });
         let refresh = self.next_refresh.filter(|_| self.show_sidebar);
-        [self.pincher.due_at(), clock, refresh]
+        let shown = self.inspector_shown();
+        let inspector = self
+            .inspector
+            .as_ref()
+            .and_then(|inspector| inspector.deadline(shown));
+        [self.pincher.due_at(), clock, refresh, inspector]
             .into_iter()
             .flatten()
             .min()
@@ -322,6 +474,15 @@ impl<'a> Interaction<'a> {
         }
         if self.show_sidebar && self.next_refresh.is_none_or(|due| now >= due) {
             self.refresh(now);
+        }
+        let shown = self.inspector_shown();
+        let mut effects = Effects::default();
+        let tab = with_inspector!(self, now, |inspector, context| {
+            inspector.tick(shown, &context, &mut effects);
+            inspector.selected()
+        });
+        if let Some(tab) = tab {
+            self.apply(tab, effects, now);
         }
     }
 
@@ -336,7 +497,8 @@ impl<'a> Interaction<'a> {
         if self.buttons_for.as_ref() != Some(&key) {
             let tools = self.tools.clone();
             let has = move |tool: &str| tools.iter().any(|name| name == tool);
-            self.buttons = toolbar::buttons(&key.0.device, key.1, &has, key.2);
+            let inspector = self.inspector.is_some();
+            self.buttons = toolbar::buttons(&key.0.device, key.1, &has, key.2, inspector);
             self.buttons_for = Some(key);
             self.bar_for = None;
         }
@@ -373,6 +535,9 @@ impl<'a> Interaction<'a> {
             if self.show_sidebar {
                 active.push(Action::Devices);
             }
+            if self.inspector_shown() {
+                active.push(Action::Inspector);
+            }
             let clock = toolbar::clock(
                 self.recording
                     .map_or(0, |since| now.saturating_duration_since(since).as_secs()),
@@ -389,12 +554,24 @@ impl<'a> Interaction<'a> {
                 screen.write(drawn.as_bytes())?;
             }
         }
+        if let Some(area) = panes.inspector {
+            let focused = self.focus == Region::Inspector;
+            let drawn = with_inspector!(self, now, |inspector, context| {
+                inspector.draw(area, focused, again, &context)
+            });
+            if let Some(drawn) = drawn.filter(|drawn| !drawn.is_empty()) {
+                screen.write(drawn.as_bytes())?;
+            }
+        }
+        if let Some(copy) = self.copy.take() {
+            screen.write(copy.as_bytes())?;
+        }
         Ok(())
     }
 
     /// The end of the status row.
     pub fn tail(&mut self, now: Instant) -> Tail {
-        if let Some((question, _)) = &self.asking {
+        if let Some((_, question, _)) = &self.asking {
             return Tail::Question(prompt(question));
         }
         if let Some(local) = &self.local {
@@ -415,6 +592,12 @@ impl<'a> Interaction<'a> {
         }
         if self.capture {
             return Tail::Text("typing into the device · Control-] stops · Control-C quits".into());
+        }
+        if self.inspector_shown() && self.focus == Region::Inspector {
+            let hint = with_inspector!(self, now, |inspector, context| inspector.hint(&context));
+            if let Some(hint) = hint {
+                return Tail::Text(hint);
+            }
         }
         if self.show_sidebar && self.focus == Region::Sidebar {
             let selected = self.sidebar.as_ref().and_then(Sidebar::selected_row);
@@ -481,8 +664,14 @@ impl<'a> Interaction<'a> {
             return Flow::Go;
         }
         if self.local.is_some() {
-            if let Input::Key(key) = input {
-                return self.answer_local(key, now);
+            match input {
+                Input::Key(key) => return self.answer_local(key, now),
+                Input::Paste(text) => {
+                    if let Some(Local::Tab(_, Ui::Prompt { text: typed, .. })) = &mut self.local {
+                        typed.extend(text.chars().filter(|c| !c.is_control()));
+                    }
+                }
+                Input::Mouse(_) => {}
             }
             return Flow::Go;
         }
@@ -496,6 +685,22 @@ impl<'a> Interaction<'a> {
             Input::Paste(text) if self.sidebar.as_ref().is_some_and(Sidebar::is_editing) => {
                 for character in text.chars().filter(|c| !c.is_control()) {
                     self.sidebar_key(Key::Char(character), panes, now);
+                }
+                Flow::Go
+            }
+            Input::Paste(text) if self.focus == Region::Inspector && self.inspector_shown() => {
+                let mut effects = Effects::default();
+                let taken = with_inspector!(self, now, |inspector, context| {
+                    (
+                        inspector.paste(&text, &context, &mut effects),
+                        inspector.selected(),
+                    )
+                });
+                if let Some((taken, tab)) = taken {
+                    self.apply(tab, effects, now);
+                    if !taken {
+                        self.say("This tab takes no pasted text.", now);
+                    }
                 }
                 Flow::Go
             }
@@ -513,19 +718,21 @@ impl<'a> Interaction<'a> {
     fn answer(&mut self, key: Key) -> Flow {
         let reply = match key {
             Key::Char('y' | 'Y') => Some(Reply::Yes),
-            Key::Enter if matches!(self.asking, Some((Question::HandOver { .. }, _))) => {
+            Key::Enter if matches!(self.asking, Some((_, Question::HandOver { .. }, _))) => {
                 Some(Reply::Yes)
             }
             Key::Char('n' | 'N') | Key::Enter | Key::Escape => Some(Reply::No),
             Key::Control('c') => {
                 self.asking = None;
+                self.waiting.clear();
                 return Flow::Quit;
             }
             _ => return Flow::Go,
         };
-        if let Some((_, answer)) = self.asking.take() {
+        if let Some((_, _, answer)) = self.asking.take() {
             let _ = answer.send(reply);
         }
+        self.asking = self.waiting.pop_front();
         Flow::Go
     }
 
@@ -606,8 +813,68 @@ impl<'a> Interaction<'a> {
                 Key::Escape => {}
                 _ => self.local = Some(Local::Rename(row, name)),
             },
+            Local::Tab(tab, ui) => self.answer_tab(tab, ui, key, now),
         }
         Flow::Go
+    }
+
+    /// A key while an inspector tab's question is shown.
+    fn answer_tab(&mut self, tab: usize, ui: Ui, key: Key, now: Instant) {
+        let chosen = match (ui, key) {
+            (Ui::Menu { title, choices }, Key::Char(character)) => {
+                let id = choices
+                    .iter()
+                    .find(|(key, _, _)| *key == character)
+                    .map(|(_, _, id)| *id);
+                if id.is_none() {
+                    // Another key: the menu stays.
+                    self.local = Some(Local::Tab(tab, Ui::Menu { title, choices }));
+                }
+                id.map(|id| (id, None))
+            }
+            (Ui::Menu { .. }, Key::Escape | Key::Enter) => None,
+            (ui @ Ui::Menu { .. }, _) => {
+                self.local = Some(Local::Tab(tab, ui));
+                None
+            }
+            (Ui::Confirm { id, .. }, Key::Char('y' | 'Y')) => Some((id, Some(String::new()))),
+            (Ui::Confirm { .. }, Key::Char('n' | 'N') | Key::Enter | Key::Escape) => None,
+            (ui @ Ui::Confirm { .. }, _) => {
+                self.local = Some(Local::Tab(tab, ui));
+                None
+            }
+            (Ui::Prompt { id, text, .. }, Key::Enter) => Some((id, Some(text))),
+            (Ui::Prompt { .. }, Key::Escape) => None,
+            (
+                Ui::Prompt {
+                    label,
+                    mut text,
+                    id,
+                },
+                key,
+            ) => {
+                match key {
+                    Key::Char(character) => text.push(character),
+                    Key::Backspace => {
+                        text.pop();
+                    }
+                    Key::Control('u') => text.clear(),
+                    _ => {}
+                }
+                self.local = Some(Local::Tab(tab, Ui::Prompt { label, text, id }));
+                None
+            }
+        };
+        let Some((id, text)) = chosen else {
+            return;
+        };
+        let mut effects = Effects::default();
+        let done = with_inspector!(self, now, |inspector, context| {
+            inspector.chosen(tab, id, text, &context, &mut effects);
+        });
+        if done.is_some() {
+            self.apply(tab, effects, now);
+        }
     }
 
     fn manage(&mut self, manage: Manage, row: &Row, now: Instant) {
@@ -688,6 +955,9 @@ impl<'a> Interaction<'a> {
         if let Some(sidebar) = self.sidebar.as_mut() {
             sidebar.watch(Some(&row.id));
         }
+        if let Some(inspector) = self.inspector.as_mut() {
+            inspector.follow(Some(&row.id));
+        }
         self.send(Call::Retarget(Some(row.id.clone())), now);
         self.recording = None;
         if self.has("recording_status") {
@@ -756,13 +1026,30 @@ impl<'a> Interaction<'a> {
 
     fn shortcut(&mut self, key: Key, panes: &Panes, picture: &Picture, now: Instant) -> Flow {
         if matches!(key, Key::Tab | Key::BackTab) {
-            if self.show_sidebar {
-                self.focus = panes.next_focus(self.focus, key == Key::BackTab);
-            }
+            self.focus = panes.next_focus(self.focus, key == Key::BackTab);
             return Flow::Go;
         }
-        if self.show_sidebar && self.focus == Region::Sidebar && self.sidebar_key(key, panes, now) {
+        if panes.sidebar.is_some()
+            && self.focus == Region::Sidebar
+            && self.sidebar_key(key, panes, now)
+        {
             return Flow::Go;
+        }
+        if panes.inspector.is_some() && self.focus == Region::Inspector && key != Key::Control('c')
+        {
+            let mut effects = Effects::default();
+            let taken = with_inspector!(self, now, |inspector, context| {
+                (
+                    inspector.key(key, &context, &mut effects),
+                    inspector.selected(),
+                )
+            });
+            if let Some((taken, tab)) = taken {
+                self.apply(tab, effects, now);
+                if taken {
+                    return Flow::Go;
+                }
+            }
         }
         if self.zoom.is_zoomed()
             && self.focus == Region::Mirror
@@ -821,6 +1108,18 @@ impl<'a> Interaction<'a> {
                     self.open_sidebar(now);
                 }
             }
+            Action::Inspector => {
+                if self.show_inspector {
+                    self.show_inspector = false;
+                    if self.focus == Region::Inspector {
+                        self.focus = Region::Mirror;
+                    }
+                } else {
+                    self.show_inspector = true;
+                    self.inspector_last = true;
+                    self.focus = Region::Inspector;
+                }
+            }
             Action::Record if self.device.is_none() && self.sidebar.is_some() => {
                 self.say("Choose a device to record first.", now);
             }
@@ -867,6 +1166,24 @@ impl<'a> Interaction<'a> {
         if region == Region::Sidebar && !busy {
             if let Some(area) = panes.sidebar {
                 self.sidebar_mouse(mouse, area, cell(row), now);
+            }
+            return;
+        }
+        if region == Region::Inspector && !busy {
+            if let Some(area) = panes.inspector {
+                if let MouseKind::Press(_) = mouse.kind {
+                    self.focus = Region::Inspector;
+                }
+                self.hover = None;
+                let mut effects = Effects::default();
+                let (column, row) = (cell(column), cell(row));
+                let tab = with_inspector!(self, now, |inspector, context| {
+                    inspector.mouse(mouse.kind, area, column, row, &context, &mut effects);
+                    inspector.selected()
+                });
+                if let Some(tab) = tab {
+                    self.apply(tab, effects, now);
+                }
             }
             return;
         }
@@ -1009,19 +1326,28 @@ impl<'a> Interaction<'a> {
     /// Takes what the calls' thread has to say. A question throws away what was typed before it
     /// appeared, so that only keys pressed after seeing it answer it.
     pub fn notices(&mut self, screen: &mut dyn Screen, now: Instant) {
+        while let Some(back) = self.inspector.as_mut().and_then(Inspector::take) {
+            match back {
+                Back::Question(question, answer) => {
+                    self.ask((Asker::Inspector, question, answer), screen);
+                }
+                Back::Reply(reply) => {
+                    let tab = reply.tab;
+                    let mut effects = Effects::default();
+                    with_inspector!(self, now, |inspector, context| {
+                        inspector.answer(reply, &context, &mut effects)
+                    });
+                    self.apply(tab, effects, now);
+                }
+            }
+        }
         while let Some(notice) = self.controls.take() {
             match notice {
                 Notice::Done(Some(text)) | Notice::Failed(text) => self.say(text, now),
                 Notice::Done(None) => {}
                 Notice::Declined(label) => self.say(format!("{label} declined."), now),
                 Notice::Question(question, answer) => {
-                    screen.discard_input();
-                    self.parser.reset();
-                    self.tracker.cancel();
-                    self.pressed = None;
-                    self.help = false;
-                    // Only one call runs at a time, so an earlier question is no longer asked.
-                    self.asking = Some((question, answer));
+                    self.ask((Asker::Controls, question, answer), screen);
                 }
                 Notice::Devices(table) => {
                     if let Some(sidebar) = self.sidebar.as_mut() {
@@ -1128,6 +1454,17 @@ fn local_prompt(local: &Local) -> String {
                 "New name for “{}”: {name}▏ · Return renames · Esc cancels",
                 row.name
             )
+        }
+        Local::Tab(_, Ui::Menu { title, choices }) => {
+            let choices: Vec<String> = choices
+                .iter()
+                .map(|(key, label, _)| format!("{key} {label}"))
+                .collect();
+            format!("{title}: {} · Esc cancels", choices.join(" · "))
+        }
+        Local::Tab(_, Ui::Confirm { text, .. }) => format!("{text} y/N"),
+        Local::Tab(_, Ui::Prompt { label, text, .. }) => {
+            format!("{label}: {text}▏ · Return · Esc cancels")
         }
     }
 }

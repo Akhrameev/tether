@@ -124,7 +124,7 @@ impl Call {
                 Action::StopRecord => "Stop recording",
                 Action::Siri => "Siri",
                 Action::Fingerprint => "Fingerprint",
-                Action::Keyboard | Action::Keys | Action::Devices => "",
+                Action::Keyboard | Action::Keys | Action::Devices | Action::Inspector => "",
             },
         }
     }
@@ -248,6 +248,7 @@ impl Sent {
         let asker = Box::new(ViewAsker {
             notices: notify.clone(),
             wake: wake_to_ask,
+            wrap: Notice::Question,
         });
         let worker = Worker {
             shared: shared.clone(),
@@ -290,17 +291,18 @@ impl Drop for Sent {
     }
 }
 
-/// Puts Tether's questions to the view and waits for the answer.
-struct ViewAsker<W> {
-    notices: Sender<Notice>,
-    wake: W,
+/// Puts Tether's questions to the view, as the notice `wrap` makes, and waits for the answer.
+pub struct ViewAsker<W, N> {
+    pub notices: Sender<N>,
+    pub wake: W,
+    pub wrap: fn(Question, Sender<Option<Reply>>) -> N,
 }
 
-impl<W: Write + Send> Asker for ViewAsker<W> {
+impl<W: Write + Send, N: Send> Asker for ViewAsker<W, N> {
     fn ask(&mut self, question: &Question) -> Option<Reply> {
         let (answer, answered) = channel();
         self.notices
-            .send(Notice::Question(question.clone(), answer))
+            .send((self.wrap)(question.clone(), answer))
             .ok()?;
         let _ = self.wake.write(&[0]);
         // A view that is gone drops the sender: nobody answers.
@@ -411,7 +413,7 @@ impl<W: Write> Worker<W> {
         if session.tool(tool).is_none() {
             return Notice::Failed(format!("This Tether does not offer {tool}."));
         }
-        outcome(call, session.call(tool, arguments))
+        outcome(call, session.call_quietly(tool, arguments))
     }
 
     /// The screen's size in points from a screenshot, once for each way it faces, for a Tether
@@ -564,7 +566,7 @@ fn request(call: &Call, points: (f64, f64)) -> Option<(&'static str, Map<String,
                     object(json!({"setting": "posture", "value": value})),
                 ))
             }
-            Action::Keyboard | Action::Keys | Action::Devices => None,
+            Action::Keyboard | Action::Keys | Action::Devices | Action::Inspector => None,
         },
     }
 }
@@ -988,6 +990,7 @@ mod tests {
         let mut asker = ViewAsker {
             notices: notify,
             wake: wakes.clone(),
+            wrap: Notice::Question,
         };
         let question = Question::Approve {
             client: "tether-cli".into(),
@@ -1013,6 +1016,7 @@ mod tests {
         let mut asker = ViewAsker {
             notices: notify,
             wake: wakes,
+            wrap: Notice::Question,
         };
         let view = std::thread::spawn(move || drop(notices.recv()));
         assert_eq!(asker.ask(&question), None);

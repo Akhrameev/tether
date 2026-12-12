@@ -16,6 +16,9 @@ mod control;
 mod frame;
 mod gesture;
 mod input;
+// The calls, questions and helpers the Apps and Reports tabs use come with them.
+#[allow(dead_code)]
+mod inspector;
 mod interact;
 mod kitty;
 mod panel;
@@ -573,10 +576,11 @@ fn draw_frames(
         if drawn.panes != Some(panes) || drawn.zoom != zoom {
             // A panel opened or closed: the text under the old layout goes, and the image is
             // placed again where it now goes, without being sent again.
-            if drawn
-                .panes
-                .is_some_and(|old| old.mirror != panes.mirror || old.sidebar != panes.sidebar)
-            {
+            if drawn.panes.is_some_and(|old| {
+                old.mirror != panes.mirror
+                    || old.sidebar != panes.sidebar
+                    || old.inspector != panes.inspector
+            }) {
                 for row in panes.mirror.row..panes.mirror.row + panes.mirror.rows {
                     screen.write(format!("\x1b[{row};1H\x1b[2K").as_bytes())?;
                 }
@@ -691,6 +695,21 @@ fn draw_frames(
                     limit = Limit::default();
                     schedule = Schedule::new(now, interval);
                 }
+                interaction.observe(
+                    &drawn.meta,
+                    inspector::Mirror {
+                        fps: u32::try_from(
+                            Duration::from_secs(1).as_nanos() / interval.as_nanos().max(1),
+                        )
+                        .unwrap_or(u32::MAX),
+                        edge: limit.value.edge,
+                        native: limit.value.native,
+                        image: drawn.size,
+                        rate: rate.value,
+                        files: matches!(transmission, Transmission::Files(..)),
+                        running: watching,
+                    },
+                );
                 interaction.tick(&drawn.picture(), now);
                 let fallback = current
                     .clone()
@@ -1117,6 +1136,7 @@ pub fn run(request: &Request, mut options: Options, device: Option<&str>) -> i32
     let mut control_options = options.clone();
     control_options.no_launch = true;
     let frame_options = control_options.clone();
+    let inspector_options = control_options.clone();
     let connect: Connect = Box::new(move || Session::open(&frame_options));
 
     let end = tty::Terminal::open()
@@ -1146,7 +1166,13 @@ pub fn run(request: &Request, mut options: Options, device: Option<&str>) -> i32
                 terminal.waker()?,
                 terminal.waker()?,
             );
+            let calls = inspector::Fetcher::start(
+                move |asker| Session::open_asking(&inspector_options, asker),
+                terminal.waker()?,
+                terminal.waker()?,
+            );
             let mut interaction = Interaction::new(&mut controls, tool_names(&tools), pixels);
+            interaction.set_inspector(inspector::Inspector::new(Box::new(calls)));
             Ok(view(
                 &mut terminal,
                 &mut frames,
@@ -2396,5 +2422,114 @@ mod tests {
             "{at:?}"
         );
         assert!((scale - 1.5625).abs() < 1e-9, "{scale}");
+    }
+
+    /// A view of `device` with the inspector, against a Tether that lists devices and has
+    /// `more` tools; the inspector's calls go to `calls`.
+    fn inspecting(
+        screen: &mut FakeScreen,
+        frames: &mut FakeFrames,
+        controls: &mut FakeControls,
+        calls: &inspector::tests::FakeCalls,
+        more: &[&str],
+    ) -> End {
+        let tools = ["tap", "press_button", "list_devices"]
+            .iter()
+            .chain(more)
+            .map(|tool| (*tool).to_owned())
+            .collect();
+        let mut interaction = Interaction::new(controls, tools, true);
+        interaction.set_inspector(inspector::Inspector::new(Box::new(calls.clone())));
+        view(
+            screen,
+            frames,
+            &mut Transmission::Direct,
+            Duration::ZERO,
+            Some(&id(1)),
+            Some(&mut interaction),
+        )
+    }
+
+    #[test]
+    fn the_inspector_opens_and_closes_without_sending_the_image_again() {
+        let mut screen = FakeScreen::new(&[
+            Event::Woke,
+            keys("I"),
+            Event::Woke,
+            keys("c"),
+            Event::Woke,
+            keys("I"),
+            Event::Woke,
+        ]);
+        let mut frames = FakeFrames::new(stills(8));
+        let mut controls = FakeControls {
+            notices: [devices(), None].into(),
+            ..FakeControls::default()
+        };
+        let calls = inspector::tests::FakeCalls::default();
+        let end = inspecting(&mut screen, &mut frames, &mut controls, &calls, &[]);
+        assert!(matches!(end, End::Stopped(exit::OK)));
+        let text = screen.text();
+        // The toolbar has its button, the panel its tab row and the Info tab its rows.
+        assert!(
+            text.contains("I Inspector") || text.contains("Inspector"),
+            "{text:?}"
+        );
+        assert!(text.contains(" Info "), "{text:?}");
+        assert!(text.contains("Simulator"), "{text:?}");
+        assert!(
+            text.contains("00000000-0000-0000-0000-00000000A001"),
+            "{text:?}"
+        );
+        // c handed the identifier to the terminal, and nothing else did.
+        let copy = inspector::osc52(&id(1));
+        assert_eq!(text.matches(&copy).count(), 1, "{text:?}");
+        assert_eq!(text.matches("\x1b]52;").count(), 1);
+        // Opening and closing placed the image again; it was sent once.
+        assert_eq!(screen.images(), 1);
+        assert!(text.contains("a=p,"), "{text:?}");
+        // Info makes no calls of its own.
+        assert!(calls.0.borrow().sent.is_empty());
+        screen.assert_restored();
+    }
+
+    #[test]
+    fn the_inspector_follows_another_device_and_the_terminal_is_restored_after_an_error() {
+        let mut screen = FakeScreen::new(&[
+            Event::Woke,
+            keys("I"),
+            keys("d"),
+            keys("k"),
+            keys("\r"),
+            Event::Woke,
+            Event::Woke,
+        ]);
+        let mut frames = FakeFrames::new(stills(6));
+        frames.next.push_back(vec![
+            Ok(png(402, 874, 7)),
+            Err(End::Failed(Failure::new(
+                exit::FAILED,
+                "The connection closed.",
+            ))),
+        ]);
+        let mut controls = FakeControls {
+            notices: [devices(), None].into(),
+            ..FakeControls::default()
+        };
+        let calls = inspector::tests::FakeCalls::default();
+        let end = inspecting(&mut screen, &mut frames, &mut controls, &calls, &[]);
+        assert!(matches!(end, End::Failed(_)));
+        assert_eq!(frames.retargets, [Some(id(5))]);
+        // Once at the start and once for the switch: reads for the old device are dropped.
+        assert_eq!(calls.0.borrow().drops, 2);
+        let text = screen.text();
+        // The Info tab tells the new device's identifier and that it is a real device.
+        assert!(
+            text.contains("00000000-0000-0000-0000-00000000A005"),
+            "{text:?}"
+        );
+        assert!(text.contains("Real device"), "{text:?}");
+        let restored = [input::CONTROL_OFF, &restore()].concat();
+        assert!(screen.written.ends_with(&restored), "{text:?}");
     }
 }

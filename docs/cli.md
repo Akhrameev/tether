@@ -65,13 +65,17 @@ shows nothing until you choose one.
 
 ### The window
 
-The view is laid out in panels: the toolbar in the first row, then the device list (hidden until
-you ask for it), the screen in the space left, and the status row last. The screen is fitted again
-whenever a panel opens or closes, and its picture is placed again rather than sent again. In a
-terminal too narrow for both, the device list is drawn over the left of the screen, which is cut
-off beneath it. The mouse goes to the panel under the pointer; Tab and Shift-Tab move the keys
-between the device list and the screen, and the panel that has them is marked (its title
-underlined, its selection blue rather than grey).
+The view is laid out in panels: the toolbar in the first row, then the device list on the left and
+the inspector on the right (both hidden until you ask for them), the screen in the space left, and
+the status row last. The screen is fitted again whenever a panel opens or closes, and its picture
+is placed again rather than sent again. The inspector takes three tenths of the window, at least 36
+columns and at most 64. When the screen beside a panel would be narrower than 40 columns, the panel
+is drawn over the screen instead, which is cut off beneath it. When both panels are open and there
+is no room for both beside the screen, the one opened last is shown and the other waits, hidden,
+until there is room again or the one shown is closed: two panels over so narrow a screen would leave
+nothing of it to see. The mouse goes to the panel under the pointer; Tab and Shift-Tab move the keys
+between the device list, the screen and the inspector, and the panel that has them is marked (its
+title underlined, its selection blue rather than grey).
 
 When the terminal reports its size in pixels, the screen is drawn inside its device, as the Mac
 app's mirror window draws it: the dark body with its rounded corners, the Dynamic Island, notch or
@@ -157,18 +161,45 @@ by Tether every time, as for any caller. Rename asks for the new name in the las
 simulator or an emulator, which means choosing a model and a system, is left to the app and
 `tether sim-create`. The list needs `list_devices`; against a Tether without it there is no Devices button.
 
+### The inspector
+
+Inspector (`I`) opens the inspector on the right, as the Mac app's inspector beside its mirror: a
+row of tabs with the Mac's names, in the Mac's order, and the chosen tab below. It takes the keys
+when it opens. A click on a tab, the number keys (`1` for the first tab) or `[` and `]` choose a
+tab while the inspector has the keys, and the last row lists the tab's own keys. In a narrow
+inspector the tabs get shorter names, then show the ones around the chosen tab with ‹ and › for
+the rest. The inspector follows the device on screen: choosing another device starts every tab
+again for it.
+
+A tab asks Tether for what it shows only while it is shown, and then mostly when it opens, after
+an action and on Control-R, so a tab left open adds little to the activity list. Its calls go over a
+third connection, after the frames' and the taps', so a slow one (an app list from a real iPhone, a
+long log read) never holds up a tap or a frame, and nothing a tab does sends the screen's picture
+again. A tab whose tools this Tether does not have says so in one line.
+
+**Info** says what the Mac's Info tab says about the device: its name, model, system, screen size
+in points, connection (Simulator, Emulator or Real device), identifier (UDID, AVD Name or ADB
+Serial) and state, with the reason when it is unavailable. Below, it says how the view runs: the
+frame size asked for (one pixel per point, at most so many pixels on the long side, or every
+device pixel), the size of the last image, the rate measured against the most asked for, and
+whether the frames reach the terminal through its input or as files. It makes no calls of its own:
+it reads the device list and what comes with each frame; Control-R asks for the list again. `c`
+copies the identifier through the terminal (an OSC 52 sequence): the terminal decides whether to
+allow it, and many ask first or refuse; this command never writes the Mac's clipboard itself.
+
 ### Tool calls and approvals
 
 Each of these is an ordinary tool call (`tap`, `long_press`, `swipe`, `drag`, `pinch`,
 `press_button`, `type_text`, `press_key`, `list_devices`, `boot_device` and so on), made over a
-connection of its own so that a slow frame never holds up a tap. They are sent in order, one at a
+connection of its own so that a slow frame never holds up a tap; the inspector's calls have a third
+one, and when Tether asks about one of them while another question is shown, it waits behind it. They are sent in order, one at a
 time; while one is running, text typed and turns of the wheel wait as one call instead of piling
 up. Approvals are asked as for any other caller: when Tether asks this terminal, the question takes
 the last row, what was typed before it appeared is thrown away, and `y` allows the call while `n`,
 Return or Esc declines it. A declined or failed call is named in the last row.
 
-`--view-only` only shows the screen: no toolbar, no device list, no mouse reporting, and no keys
-but the ones that quit.
+`--view-only` only shows the screen: no toolbar, no device list, no inspector, no mouse reporting,
+and no keys but the ones that quit.
 
 ### Frames and the activity list
 
