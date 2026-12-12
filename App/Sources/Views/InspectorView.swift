@@ -99,6 +99,43 @@ extension InspectorRow where Value == Text {
     }
 }
 
+/// A row for an identifier. One that fits beside its label sits there, as any other value does;
+/// a longer one, such as a simulator's, goes under the label with the card's whole width, so it
+/// shows whole (on two lines in a narrow inspector) and can be selected and copied. As an
+/// `InspectorRow` it took two lines and lost its middle on the second.
+struct InspectorIdentifierRow: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(label)
+                Spacer(minLength: 8)
+                identifier
+                    .lineLimit(1)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label)
+                identifier
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(value)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 9)
+    }
+
+    private var identifier: some View {
+        Text(value)
+            .font(.caption.monospaced())
+            .foregroundStyle(.theme.secondaryText)
+            .textSelection(.enabled)
+    }
+}
+
 // MARK: Info
 
 struct DeviceInfoPane: View {
@@ -156,19 +193,10 @@ struct DeviceInfoPane: View {
                         InspectorRow("Paired iPhone", model.devices.device(pairedPhone.phone)?.name ?? pairedPhone.phoneName)
                     }
                     InspectorRow("Connection", device.connectionName)
-                    InspectorRow(label: DeviceInfoText.identifierLabel(for: device)) {
-                        Text(device.id.rawValue)
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
-                            .truncationMode(.middle)
-                    }
+                    InspectorIdentifierRow(
+                        label: DeviceInfoText.identifierLabel(for: device), value: device.id.rawValue)
                     if let serialNumber = device.serialNumber, serialNumber != device.id.rawValue {
-                        InspectorRow(label: "Serial Number") {
-                            Text(serialNumber)
-                                .font(.caption.monospaced())
-                                .textSelection(.enabled)
-                                .truncationMode(.middle)
-                        }
+                        InspectorIdentifierRow(label: "Serial Number", value: serialNumber)
                     }
                 }
                 if model.offersControlSetup(for: device) {
