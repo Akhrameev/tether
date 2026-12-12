@@ -333,7 +333,8 @@ export const DEVICES: readonly DeviceSpec[] = [
     modelName: 'iPhone Duo',
     kind: 'simulator',
     platform: 'ios',
-    osVersion: '26.3',
+    // The first iOS with an iPhone Duo simulator.
+    osVersion: '27.1',
     scale: 1,
     bundleId: 'com.example.LakesideDemo',
     process: 'LakesideDemo',
