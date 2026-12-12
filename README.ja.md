@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png" width="128" height="128" alt="Tether のアプリアイコン：コーラル色のケーブルにつながったミント色のスマートフォン">
+  <img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png" width="128" height="128" alt="Tether のアプリアイコン：青い製図用紙の端から顔をのぞかせる白いヤギ">
 </p>
 
 <h1 align="center">Tether</h1>

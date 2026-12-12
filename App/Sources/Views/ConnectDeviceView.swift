@@ -1,7 +1,7 @@
 import SwiftUI
 import TetherTheme
 
-/// Shown when nothing is selected: the icon's puppeteer waiting for a device, and how to connect one.
+/// Shown when nothing is selected: a puppeteer waiting for a device, and how to connect one.
 struct ConnectDeviceView: View {
     var body: some View {
         VStack(spacing: 20) {
@@ -20,7 +20,7 @@ struct ConnectDeviceView: View {
     }
 }
 
-/// The app icon's puppeteer with nothing on its strings: the agent bot hovers with the marionette
+/// A puppeteer with nothing on its strings: an agent bot hovers with the marionette
 /// bar over the outline of the phone that is not there yet, its loose strings swinging and the
 /// sparkles around it twinkling. The bot and the outline are images drawn by
 /// `Tools/make-icon.swift --empty-state`; the strings and sparkles are drawn here, at the places
@@ -118,7 +118,7 @@ struct ConnectIllustration: View {
     }
 }
 
-/// A four-pointed star with pinched sides, as on the app icon.
+/// A four-pointed star with pinched sides.
 private struct SparkleShape: Shape {
     func path(in rect: CGRect) -> Path {
         let c = CGPoint(x: rect.midX, y: rect.midY)

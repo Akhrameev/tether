@@ -1,9 +1,8 @@
 import AppKit
 
-/// The menu bar item's glyph: the app icon's puppeteer (the agent bot above a marionette bar,
-/// Pip the phone hanging from its strings with raised arms) redrawn as a one-colour line drawing.
-/// It is a template image, so the menu bar tints it for light and dark menu bars and when the
-/// menu is open. `Tools/make-icon.swift` draws the full-colour icon it follows.
+/// The menu bar item's glyph: a puppeteer (an agent bot above a marionette bar, a phone hanging
+/// from its strings with raised arms) as a one-colour line drawing. It is a template image, so
+/// the menu bar tints it for light and dark menu bars and when the menu is open.
 enum MenuBarIcon {
     /// The glyph's size in points, about the height of the system's menu bar items.
     static let size = NSSize(width: 20, height: 18)

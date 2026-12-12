@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png" width="128" height="128" alt="Tether's app icon: a mint phone on a coral cable">
+  <img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png" width="128" height="128" alt="Tether's app icon: a white goat peeking over the edge of a blue drawing sheet">
 </p>
 
 <h1 align="center">Tether</h1>

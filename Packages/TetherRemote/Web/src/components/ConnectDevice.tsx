@@ -1,6 +1,6 @@
 // Connect a Device: what the stage shows when no device is chosen, after the Mac's
-// ConnectDeviceView. The puppeteer from the app icon hovers over the outline of a phone that is not
-// there yet, its loose strings swinging and the sparkles around it twinkling.
+// ConnectDeviceView. A puppeteer hovers over the outline of a phone that is not there yet, its
+// loose strings swinging and the sparkles around it twinkling.
 //
 // The two images are copies of the Mac's `EmptyStateSlot` and `EmptyStateRig`, drawn by
 // `Tools/make-icon.swift --empty-state`; copy them again when that script changes. The strings and
@@ -31,7 +31,7 @@ const SPARKLES = [
   { x: 218.1, y: 269.5, radius: 5.5 },
 ] as const;
 
-/** A four-pointed star with pinched sides, as on the app icon. */
+/** A four-pointed star with pinched sides. */
 function sparklePath(x: number, y: number, radius: number): string {
   const k = radius * 0.18;
   const n = (value: number) => Number(value.toFixed(2));

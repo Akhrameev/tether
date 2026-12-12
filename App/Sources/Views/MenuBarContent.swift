@@ -69,7 +69,7 @@ struct MenuBarLabel: View {
             case .failed: true
             case .running, .stopped: false
             }
-            // The app icon's puppeteer, crossed out while the MCP server cannot start.
+            // The puppeteer glyph, crossed out while the MCP server cannot start.
             Image(nsImage: MenuBarIcon.image(slashed: failed))
                 .renderingMode(.template)
                 .accessibilityLabel("Tether")

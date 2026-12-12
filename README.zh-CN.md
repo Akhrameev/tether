@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png" width="128" height="128" alt="Tether 的应用图标：珊瑚色数据线上的一部薄荷绿手机">
+  <img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png" width="128" height="128" alt="Tether 的应用图标：一只白色山羊从蓝色图纸的边缘探出头来">
 </p>
 
 <h1 align="center">Tether</h1>
