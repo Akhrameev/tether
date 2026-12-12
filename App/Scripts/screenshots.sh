@@ -28,8 +28,12 @@ shot() {
     local name="$1"; shift
     # Scroll bars only while scrolling, whatever this Mac is set to: with a mouse plugged in they
     # stay on screen and take room from the content. A launch argument, so nothing is saved.
+    # The default theme unless the shot names one, whatever theme the Debug app has saved, and
+    # English number and date formats, whatever this Mac's region; launch arguments again.
+    local theme=(-DemoTheme system)
+    [[ " $* " == *" -DemoTheme "* ]] && theme=()
     TETHER_SCREENCAPTURE=1 "$here/snapshot.sh" "$app" "$work/$name.png" \
-        -AppleShowScrollBars WhenScrolling "$@" >/dev/null
+        -AppleShowScrollBars WhenScrolling -AppleLocale en_US ${theme[@]+"${theme[@]}"} "$@" >/dev/null
     local source="$work/$name-screen.png"
     if [[ ! -f "$source" ]]; then
         echo "no screen capture for $name (is the screen locked?)" >&2

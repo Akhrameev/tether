@@ -21,7 +21,7 @@ token="foldclip-$$-$RANDOM"
 
 open -g -n "$app" --args --demo -DemoFoldClip "$out" -DemoSnapshotToken "$token" \
     -DemoDuo YES -DemoSelect "iPhone Duo" -DemoWindowSize 1200x760 -DemoAppearance dark \
-    -DemoInspectorTab info -AppleShowScrollBars WhenScrolling "$@"
+    -DemoInspectorTab info -AppleShowScrollBars WhenScrolling -DemoTheme system -AppleLocale en_US "$@"
 
 pid=""
 for _ in $(seq 1 50); do
