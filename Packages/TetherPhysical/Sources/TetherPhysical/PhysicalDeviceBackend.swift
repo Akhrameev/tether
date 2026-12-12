@@ -7,6 +7,9 @@ public struct PhysicalBackendOptions: Sendable {
     /// List simulators too (devicectl sees them), to exercise the devicectl paths without a
     /// phone. Off in the app.
     public var includeSimulators: Bool
+    /// When set, list only the devices with these hardware UDIDs (any case) and leave every
+    /// other device alone: for tests that must not reach the person's own devices.
+    public var onlyUDIDs: Set<String>?
     /// When the XCUITest driver may be built, installed and started on a device. Starting it on
     /// a physical device installs a test runner there, so the app should ask first.
     public var driverPolicy: DriverPolicy
@@ -54,6 +57,7 @@ public struct PhysicalBackendOptions: Sendable {
 
     public init(
         includeSimulators: Bool = false,
+        onlyUDIDs: Set<String>? = nil,
         driverPolicy: DriverPolicy = .simulatorsOnly,
         driverConfiguration: @escaping @Sendable () -> DriverConfiguration = { .fromEnvironment() },
         pollInterval: Duration = .seconds(30),
@@ -62,6 +66,7 @@ public struct PhysicalBackendOptions: Sendable {
         environment: [String: String] = [:]
     ) {
         self.includeSimulators = includeSimulators
+        self.onlyUDIDs = onlyUDIDs.map { Set($0.map { $0.uppercased() }) }
         self.driverPolicy = driverPolicy
         self.driverConfiguration = driverConfiguration
         self.pollInterval = pollInterval
@@ -193,6 +198,7 @@ public final class PhysicalDeviceBackend: DeviceBackend {
         var records: [PhysicalMapping.DeviceRecord] = []
         for device in list.devices {
             guard var record = PhysicalMapping.record(for: device, includeSimulators: options.includeSimulators) else { continue }
+            if let only = options.onlyUDIDs, !only.contains(record.udid?.uppercased() ?? "") { continue }
             // A device that is otherwise usable is unusable while locked since its restart:
             // CoreDevice cannot reach its services until the passcode is entered once.
             if record.descriptor.state == .booted && !record.isSimulator,
@@ -401,6 +407,12 @@ public final class PhysicalDeviceBackend: DeviceBackend {
     /// The hardware UDID (what `xcodebuild -destination id=` takes) of a listed device.
     public func hardwareUDID(for id: DeviceID) async -> String? {
         try? await record(for: id).udid
+    }
+
+    /// Whether a listed device is a simulator (listed for tests, `includeSimulators`), which needs
+    /// no signing team and no consent.
+    public func isSimulator(_ id: DeviceID) async -> Bool {
+        (try? await record(for: id).isSimulator) ?? false
     }
 
     /// The listed device whose hardware UDID is `udid`.

@@ -2,26 +2,6 @@ import Foundation
 import TetherCore
 import TetherPhysical
 
-/// A step of setting up control, in order.
-enum DeviceControlStage: Int, CaseIterable, Comparable, Sendable {
-    /// Building the runner and signing it with the team.
-    case building
-    /// Installing it on the device and starting it.
-    case starting
-    /// Reading the screen's elements once, which touches nothing.
-    case checking
-
-    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
-
-    var title: String {
-        switch self {
-        case .building: "Build and sign the test runner"
-        case .starting: "Install it and start it on the device"
-        case .checking: "Read the screen, without touching it"
-        }
-    }
-}
-
 /// Builds, installs, starts and removes the test runner on a real device. The live one goes
 /// through the device's session in the registry; tests use a fake.
 @MainActor
@@ -65,33 +45,26 @@ final class LiveDeviceControlService: DeviceControlService {
     }
 
     func setUp(_ device: DeviceDescriptor, progress: @escaping @MainActor (DeviceControlStage) -> Void) async throws {
-        progress(.building)
-        // The old session was opened without the driver; the next one gets it.
-        await registry.closeSession(for: device.id)
-        let session = try await registry.session(for: device.id)
-        sessionChanged(device.id)
-        guard let physical = session as? PhysicalDeviceSession, let driver = physical.driver else {
-            throw DeviceError.operationFailed("Tether could not give \(device.name) its test runner. Close this sheet and try again.")
-        }
-        // Always build: the team or prefix may have changed since the last build.
-        try await driver.build()
-        try Task.checkCancellation()
-        progress(.starting)
-        _ = try await driver.ensureRunning()
-        try Task.checkCancellation()
-        progress(.checking)
-        _ = try await physical.uiTree()
+        let sessionChanged = self.sessionChanged
+        try await DeviceControlSetup.setUp(
+            device, in: registry,
+            sessionReplaced: { await sessionChanged(device.id) },
+            progress: { stage in await progress(stage) }
+        )
     }
 
     func reset(_ device: DeviceDescriptor) async {
-        await registry.closeSession(for: device.id)
+        await DeviceControlSetup.reset(device, in: registry)
         sessionChanged(device.id)
     }
 
     func remove(_ device: DeviceDescriptor) async throws {
         // Closing the session stops the runner (the session's driver stops with it).
-        await reset(device)
-        try await backend.removeDriver(from: device.id, configuration: consent.configuration(projectURL: nil))
+        let sessionChanged = self.sessionChanged
+        try await DeviceControlSetup.remove(
+            device, in: registry, backend: backend, configuration: consent.configuration(projectURL: nil),
+            sessionClosed: { await sessionChanged(device.id) }
+        )
     }
 }
 

@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import TetherCore
 import TetherDiagnostics
+import TetherPhysical
 @testable import Tether
 
 /// The test host is the Debug app: it must be a different app from the release to macOS and keep

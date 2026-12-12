@@ -1,5 +1,6 @@
 import SwiftUI
 import TetherCore
+import TetherPhysical
 import TetherTheme
 
 /// Set Up Control… for a real iPhone or iPad: what happens, the steps on the device, the signing
