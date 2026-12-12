@@ -96,6 +96,86 @@ TETHER_BROWSER_PORT=48632 npx vite preview --outDir ../../../build/standalone/we
 Open the Vite URL with `/#pair=<code>` appended, using the pairing code from the first terminal.
 Use `tether serve --no-web` for a CLI and MCP session with neither browser endpoint.
 
+## The demo build
+
+A second build of the same page runs against made-up devices drawn in the visitor's browser, so
+a static site can show the page working with no Mac behind it. The page's own code is unchanged:
+in demo mode a Vite plugin hands the page `src/demo/protocol.ts` and `src/demo/transport.ts` in
+place of `src/lib/protocol.ts` and `src/lib/transport.ts` (`src/demo/seam.check.ts` makes the
+type checker hold them to the same exports). Behind them an in-page host, `src/demo/host.ts`,
+answers the page's messages as Tether's host would: a host called "Demo Mac" with an iPhone 17
+Pro simulator and a Pixel 9 emulator, both running Lakeside, the sample app in
+`Tools/LakesideDemo`. The normal build contains none of it.
+
+```sh
+npm run build:demo          # or `make web-demo` from the repository root
+```
+
+writes a self-contained folder to `build/web-demo/` at the repository root and prints each file's
+size as sent with Brotli. The folder works from any path of any static host: it uses relative
+URLs only, makes no request outside itself (no `config.json`, no socket, no WebAssembly; the
+geometry the module would compute is `src/demo/geometry.ts`, tested against the module), and
+keeps preferences in memory, so it works with storage blocked. It opens paired and connected,
+with the iPhone selected. The host, and the screenshots of screens not yet shown, load on demand.
+
+What the devices do:
+
+- Lakeside's flow from taps, typing and the page's tools: Reserve shows a moment of "reserving"
+  and then the booked screen, View trip opens the trip, Back goes to the list of stays, the
+  heart saves the listing, Sign out leads to a sign-in form that takes typing (Lakeside's test
+  account is `sam@example.com`, password `lakeside42`), and a tap where nothing reacts does
+  nothing. Appearance switches to the dark screens. The Pixel turns to landscape in light
+  appearance; a turn past landscape stands it upright again. The iPhone stays upright.
+- Network, Apps, Logs, UI elements, device settings and location answer from the demo's data;
+  a booking appears in Network as `POST /bookings`.
+- What a drawing cannot do is declined with a sentence, as a real host declines: shutting a
+  device down, folding, sending files, the hardware buttons, Text Size, the emulator's own
+  settings on the iPhone, launching other apps, and video-only streams.
+- An agent books the cabin in a loop of about 20 seconds through the page's real tool names
+  (`describe_ui`, `tap`, `wait_for`, `screenshot`, `type_text`), shown in the Agent tab. Any
+  input from the visitor pauses it for 30 seconds. With `prefers-reduced-motion: reduce` there
+  is no agent and the screen stays still.
+
+### In a frame
+
+The demo is made to sit in an `<iframe>`. It never takes focus or scrolls its parent, wheel
+scrolls and vertical swipes pass through to the parent (a tap still taps), and Space, the arrows,
+Page Up and Down, Home, End and Tab are left to the browser unless a device's text field is being
+edited. It follows `prefers-color-scheme`, or `?theme=light` or `?theme=dark` in its URL, and
+stops while its document is hidden.
+
+Messages from the parent, accepted only from `window.parent` on the same origin:
+
+| Message | Effect |
+| --- | --- |
+| `{ source: 'tether-landing', running: false }` | Stops the agent and the frames. |
+| `{ source: 'tether-landing', running: true }` | Starts them again. |
+| `{ source: 'tether-landing', device, tap: { x, y } }` | A tap on that device's screen, in points from its top left corner as it is held. It counts as the visitor's input. Unknown devices and points off the screen are ignored. |
+
+Messages to the parent, posted to `location.origin` once per device as the demo starts and
+whenever a device's screen changes:
+
+```js
+{ source: 'tether-demo', device: '00000000-0000-0000-0000-00000000A001', model: 'iPhone 17 Pro', screen: 'listing' }
+```
+
+`screen` is one of `signin`, `signing-in`, `stays`, `listing`, `reserving`, `booked`, `trip` and
+`offline`. The iPhone is `00000000-0000-0000-0000-00000000A001` and the Pixel
+`00000000-0000-0000-0000-00000000A003`. On the iPhone (402 × 874 points), Reserve is at
+(201, 767), View trip, Done and Try again at (201, 801), Back at (35, 89) and the heart at
+(367, 88); `src/demo/screens.ts` has every control of both devices.
+
+### Replacing the screens
+
+`src/demo/screens.ts` holds the devices and Lakeside's screens as data: for each device and way
+it is held, the screenshot of each screen in light and dark appearance, the rectangle of each
+control, which is where a tap reaches it and where the demo draws what changes on it (a busy
+button, typed text, the heart), and where the screen's texts are. The screenshots are WebP files
+in `src/demo/screens/`, one pixel per point. A new screenshot of the same name and size replaces
+one with no other change; a control that moved needs only its rectangle changed. The flow itself
+is `src/demo/lakeside.ts`. Lakeside's photos come from Unsplash and are credited in
+`Tools/LakesideDemo/README.md`.
+
 ## Working on the page
 
 ```sh
