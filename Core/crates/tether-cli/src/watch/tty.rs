@@ -97,10 +97,10 @@ impl Terminal {
         self.waker.try_clone()
     }
 
-    /// Sends the graphics query and reads the reply. `Err` is the exit status when a signal
-    /// ended the wait.
-    pub fn detect(&mut self) -> Result<Answer, i32> {
-        if self.write(kitty::QUERY).is_err() {
+    /// Sends the graphics query, asking about files too with `probes`, and reads the reply.
+    /// `Err` is the exit status when a signal ended the wait.
+    pub fn detect(&mut self, probes: Option<kitty::Probes>) -> Result<Answer, i32> {
+        if self.write(&kitty::query(probes)).is_err() {
             return Ok(Answer::Unanswered);
         }
         let deadline = Instant::now() + QUERY_TIMEOUT;

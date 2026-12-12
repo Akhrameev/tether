@@ -9,6 +9,7 @@
 //! thread of its own, so a slow one never delays quitting.
 
 mod kitty;
+mod spool;
 mod tty;
 
 use std::io::{self, IsTerminal, Write};
@@ -20,7 +21,8 @@ use serde_json::{Map, Value, json};
 
 use crate::render;
 use crate::session::{Failure, Options, Session, exit, has_property};
-use kitty::{Answer, Cells, Window};
+use kitty::{Answer, Cells, Medium, Payload, Window};
+use spool::Spool;
 
 pub const DEFAULT_FPS: u32 = 10;
 pub const MAXIMUM_FPS: u32 = 30;
@@ -113,6 +115,31 @@ impl Limit {
     }
 }
 
+/// How images reach the terminal.
+enum Transmission {
+    /// Through its input, as base64.
+    Direct,
+    /// As files it reads, which it said at the start it can.
+    Files(Spool, Medium),
+}
+
+impl Transmission {
+    /// What draws `png` over `cells`. A file that cannot be written ends the use of files: this
+    /// frame and the rest go through the terminal's input.
+    fn frame(&mut self, png: &[u8], cells: Cells) -> Vec<u8> {
+        if let Self::Files(spool, medium) = self {
+            match spool.write(png) {
+                Ok(path) => {
+                    let payload = Payload::File(spool::bytes(&path), *medium);
+                    return kitty::frame(payload, IMAGE, PLACEMENT, cells);
+                }
+                Err(_) => *self = Self::Direct,
+            }
+        }
+        kitty::frame(Payload::Direct(png), IMAGE, PLACEMENT, cells)
+    }
+}
+
 /// The screen while the view is on it: leaves it as it was when dropped, however the view ends.
 struct Shown<'a>(&'a mut dyn Screen);
 
@@ -135,7 +162,11 @@ struct Drawn {
 }
 
 impl Drawn {
-    fn image(&mut self, screen: &mut dyn Screen) -> io::Result<()> {
+    fn image(
+        &mut self,
+        screen: &mut dyn Screen,
+        transmission: &mut Transmission,
+    ) -> io::Result<()> {
         let Some(size) = self.size else {
             return Ok(());
         };
@@ -146,7 +177,7 @@ impl Drawn {
         }
         self.cells = cells;
         match cells {
-            Some(cells) => screen.write(&kitty::frame(&self.png, IMAGE, PLACEMENT, cells)),
+            Some(cells) => screen.write(&transmission.frame(&self.png, cells)),
             None => Ok(()),
         }
     }
@@ -245,12 +276,13 @@ impl Schedule {
 fn view(
     screen: &mut dyn Screen,
     frames: &mut dyn Frames,
+    transmission: &mut Transmission,
     interval: Duration,
     device: Option<&str>,
 ) -> End {
     let shown = Shown(screen);
     let screen = &mut *shown.0;
-    match draw_frames(screen, frames, interval, device) {
+    match draw_frames(screen, frames, transmission, interval, device) {
         Ok(end) => end,
         Err(error) => End::Failed(Failure::new(
             exit::FAILED,
@@ -262,6 +294,7 @@ fn view(
 fn draw_frames(
     screen: &mut dyn Screen,
     frames: &mut dyn Frames,
+    transmission: &mut Transmission,
     interval: Duration,
     device: Option<&str>,
 ) -> io::Result<End> {
@@ -289,7 +322,7 @@ fn draw_frames(
                 screen.write(b"\x1b[2J")?;
                 drawn.cells = None;
                 drawn.status.clear();
-                drawn.image(screen)?;
+                drawn.image(screen, transmission)?;
                 drawn.status(screen, device, rate.value)?;
             }
             Event::Woke => {}
@@ -316,7 +349,7 @@ fn draw_frames(
             };
             drawn.png = png;
             drawn.size = Some(size);
-            drawn.image(screen)?;
+            drawn.image(screen, transmission)?;
         }
         drawn.status(screen, device, rate.value)?;
     }
@@ -473,21 +506,41 @@ impl Frames for Fetched {
     }
 }
 
-/// Whether this terminal shows images; the exit status when it does not.
-fn check_terminal() -> Result<(), i32> {
+/// Whether this terminal shows images, and how they reach it: as files in `spool` when it can
+/// read them there, else through its input. The exit status when it shows none.
+fn check_terminal(spool: Option<Spool>) -> Result<Transmission, i32> {
     let mut terminal = tty::Terminal::open().map_err(|error| {
         eprintln!("tether: watch needs a terminal: {error}.");
         exit::FAILED
     })?;
-    let answer = terminal.detect();
+    // One file for each way of reading files; the terminal deletes the temporary one it reads.
+    let pixel = &kitty::PROBE_PIXEL;
+    let probes = spool.as_ref().and_then(|spool| {
+        let temporary = spool.write_named("probe-temporary", pixel).ok()?;
+        let file = spool.write_named("probe-file", pixel).ok()?;
+        Some((temporary, file))
+    });
+    let answer = terminal.detect(probes.as_ref().map(|(temporary, file)| kitty::Probes {
+        temporary: spool::bytes(temporary),
+        file: spool::bytes(file),
+    }));
+    if let Some((temporary, file)) = &probes {
+        let _ = std::fs::remove_file(temporary);
+        let _ = std::fs::remove_file(file);
+    }
     // A terminal that does not know the query may have printed some of it: clear the line.
-    if !matches!(answer, Ok(Answer::Supported)) {
+    if !matches!(answer, Ok(Answer::Supported(_))) {
         let _ = terminal.write(b"\r\x1b[K");
     }
     // Out of raw mode before anything is printed.
     drop(terminal);
     let why = match answer? {
-        Answer::Supported => return Ok(()),
+        Answer::Supported(medium) => {
+            return Ok(match (spool, medium, probes) {
+                (Some(spool), Some(medium), Some(_)) => Transmission::Files(spool, medium),
+                _ => Transmission::Direct,
+            });
+        }
         Answer::Unsupported => "this terminal does not show Kitty graphics",
         Answer::Unanswered => "this terminal did not answer the Kitty graphics query",
     };
@@ -532,11 +585,16 @@ pub fn run(request: &Request, mut options: Options, device: Option<&str>) -> i32
         eprintln!("tether: watch needs a terminal: standard output is not one.");
         return exit::FAILED;
     }
-    if !request.force
-        && let Err(code) = check_terminal()
-    {
-        return code;
-    }
+    // Files only for a terminal that says it reads them, so never with --force.
+    let mut transmission = if request.force {
+        Transmission::Direct
+    } else {
+        spool::remove_on_panic();
+        match check_terminal(Spool::create().ok()) {
+            Ok(transmission) => transmission,
+            Err(code) => return code,
+        }
+    };
     // The protocol trace would be printed over the picture.
     options.verbose &= !io::stderr().is_terminal();
     let session = match Session::open(&options) {
@@ -555,7 +613,13 @@ pub fn run(request: &Request, mut options: Options, device: Option<&str>) -> i32
         .and_then(|mut terminal| {
             let mut frames = Fetched::start(session, source, terminal.waker()?);
             let interval = Duration::from_secs(1) / request.fps.clamp(1, MAXIMUM_FPS);
-            Ok(view(&mut terminal, &mut frames, interval, device))
+            Ok(view(
+                &mut terminal,
+                &mut frames,
+                &mut transmission,
+                interval,
+                device,
+            ))
         })
         .unwrap_or_else(|error| {
             End::Failed(Failure::new(
@@ -563,7 +627,8 @@ pub fn run(request: &Request, mut options: Options, device: Option<&str>) -> i32
                 format!("watch needs a terminal: {error}."),
             ))
         });
-    // The terminal is as it was; only an error is left to say.
+    // The terminal is as it was, and the frame files are gone; only an error is left to say.
+    drop(transmission);
     match end {
         End::Stopped(code) => code,
         End::Failed(failure) => crate::fail(&failure),
@@ -679,7 +744,13 @@ mod tests {
 
     fn watch(screen: &mut FakeScreen, frames: Vec<Result<Vec<u8>, End>>) -> (End, usize) {
         let mut frames = FakeFrames::new(frames);
-        let end = view(screen, &mut frames, Duration::ZERO, Some("Test iPhone"));
+        let end = view(
+            screen,
+            &mut frames,
+            &mut Transmission::Direct,
+            Duration::ZERO,
+            Some("Test iPhone"),
+        );
         (end, frames.asked)
     }
 
@@ -781,7 +852,13 @@ mod tests {
         }
         let mut screen = FakeScreen::new(&[]);
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            view(&mut screen, &mut Panics, Duration::ZERO, None);
+            view(
+                &mut screen,
+                &mut Panics,
+                &mut Transmission::Direct,
+                Duration::ZERO,
+                None,
+            );
         }));
         assert!(caught.is_err());
         screen.assert_restored();
@@ -809,7 +886,13 @@ mod tests {
         }
         let mut screen = Sleeps(FakeScreen::new(&[]), Vec::new());
         let mut frames = FakeFrames::new(vec![Ok(png(402, 874, 0))]);
-        view(&mut screen, &mut frames, Duration::from_secs(3600), None);
+        view(
+            &mut screen,
+            &mut frames,
+            &mut Transmission::Direct,
+            Duration::from_secs(3600),
+            None,
+        );
         // One frame asked for; then the wait is what is left of the hour.
         assert_eq!(frames.asked, 1);
         assert!(screen.1[1] > Duration::from_secs(3500), "{:?}", screen.1);
@@ -873,6 +956,7 @@ mod tests {
         let end = view(
             &mut screen,
             &mut frames,
+            &mut Transmission::Direct,
             Duration::ZERO,
             Some("Test iPhone"),
         );
@@ -881,6 +965,76 @@ mod tests {
         assert_eq!(screen.images(), 2);
         assert!(screen.text().contains("Test iPhone · 402×874 · q to quit"));
         screen.assert_restored();
+    }
+
+    /// What the frames in `written` were sent as: the decoded payload of each `a=T`, with
+    /// whether it was a file's path.
+    fn sent(written: &str) -> Vec<(bool, Vec<u8>)> {
+        written
+            .split("\x1b_Ga=T,")
+            .skip(1)
+            .map(|rest| {
+                let (keys, rest) = rest.split_once(';').unwrap();
+                let payload = &rest[..rest.find("\x1b\\").unwrap()];
+                let data = base64::engine::general_purpose::STANDARD
+                    .decode(payload)
+                    .unwrap();
+                (keys.contains("t=t,"), data)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn frames_go_as_files_when_the_terminal_reads_them() {
+        let spool = Spool::create().unwrap();
+        let folder = spool.folder().to_path_buf();
+        let mut transmission = Transmission::Files(spool, Medium::Temporary);
+        let mut screen = FakeScreen::new(&[]);
+        let first = png(402, 874, 100);
+        let second = png(402, 874, 101);
+        let mut frames = FakeFrames::new(vec![Ok(first.clone()), Ok(second.clone())]);
+        view(
+            &mut screen,
+            &mut frames,
+            &mut transmission,
+            Duration::ZERO,
+            None,
+        );
+        let sent = sent(&screen.text());
+        assert_eq!(sent.len(), 2);
+        // Each frame names a file of its own in the spool, holding that frame.
+        for ((file, path), png) in sent.iter().zip([&first, &second]) {
+            assert!(file);
+            let path = std::path::Path::new(
+                <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path),
+            );
+            assert!(path.starts_with(&folder), "{path:?}");
+            assert_eq!(&std::fs::read(path).unwrap(), png);
+        }
+        screen.assert_restored();
+        drop(transmission);
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn frames_go_through_the_input_when_a_file_cannot_be_written() {
+        let spool = Spool::create().unwrap();
+        // The folder is gone, so no frame can be written to it.
+        std::fs::remove_dir_all(spool.folder()).unwrap();
+        let mut transmission = Transmission::Files(spool, Medium::File);
+        let mut screen = FakeScreen::new(&[]);
+        let first = png(402, 874, 100);
+        let second = png(402, 874, 101);
+        let mut frames = FakeFrames::new(vec![Ok(first.clone()), Ok(second.clone())]);
+        view(
+            &mut screen,
+            &mut frames,
+            &mut transmission,
+            Duration::ZERO,
+            None,
+        );
+        assert_eq!(sent(&screen.text()), [(false, first), (false, second)]);
+        assert!(matches!(transmission, Transmission::Direct));
     }
 
     #[test]
@@ -895,7 +1049,13 @@ mod tests {
             // Turned: the box is now the terminal's whole width.
             Ok(png(980, 450, 0)),
         ]);
-        view(&mut screen, &mut frames, Duration::ZERO, None);
+        view(
+            &mut screen,
+            &mut frames,
+            &mut Transmission::Direct,
+            Duration::ZERO,
+            None,
+        );
         assert_eq!(
             frames.limits,
             [Some(2000), Some(980), Some(980), Some(980), Some(2000)]
@@ -906,7 +1066,13 @@ mod tests {
         screen.window.width = 0;
         screen.window.height = 0;
         let mut frames = FakeFrames::new(vec![Ok(png(402, 874, 0))]);
-        view(&mut screen, &mut frames, Duration::ZERO, None);
+        view(
+            &mut screen,
+            &mut frames,
+            &mut Transmission::Direct,
+            Duration::ZERO,
+            None,
+        );
         assert_eq!(frames.limits, [None, None]);
     }
 

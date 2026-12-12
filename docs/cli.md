@@ -68,6 +68,12 @@ after the last, with how long it lasted; it does not mark the device as being us
 and `tether headless` prints a line when it starts and one when it ends. Against a Tether older
 than `watch_frame`, each frame is a `screenshot` call, listed like any other.
 
+When the terminal says it can read files this command writes (it is asked at the start, so not
+with `--force`), frames reach it as files instead of through its input: a terminal on the same Mac
+is spared the encoding and the bytes, and one on the other end of SSH, which cannot open them,
+gets the frames through its input as before. The files are in a folder of the command's own in the
+temporary directory, readable only by you, and it is removed when the view ends.
+
 ## Approvals in a terminal
 
 Without the app, a `tether` command typed in a terminal asks its approvals there when nobody

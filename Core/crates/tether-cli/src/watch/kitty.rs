@@ -1,43 +1,93 @@
 //! The Kitty graphics protocol and the layout of one frame on a terminal, as bytes and numbers.
 //! Nothing here touches a terminal.
 //!
-//! A frame is one PNG, sent through as it is (`f=100`) under a fixed image and placement id, so
-//! the next frame replaces it.
+//! A frame is one PNG, sent as it is (`f=100`) under a fixed image and placement id, so the next
+//! frame replaces it. It goes through the terminal's input as base64, or, when the terminal said
+//! at the start that it can read files this command writes, as the path of a file holding it.
 
 use base64::Engine;
 
 /// The most base64 bytes one escape sequence carries.
 pub const CHUNK: usize = 4096;
 
-/// The image id a support query is sent with.
+/// The image ids the support queries are sent with: the image itself, and the image in a
+/// temporary file or in a file.
 const QUERY_ID: u32 = 31;
+const TEMPORARY_QUERY_ID: u32 = 32;
+const FILE_QUERY_ID: u32 = 33;
+
+/// What a one-pixel RGB image (`f=24,s=1,v=1`) holds, for the queries.
+pub const PROBE_PIXEL: [u8; 3] = [0, 0, 0];
+
+/// How a frame reaches the terminal when not through its input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Medium {
+    /// A temporary file (`t=t`), which the terminal deletes once it has read it.
+    Temporary,
+    /// A file (`t=f`) that is left for this command to delete.
+    File,
+}
+
+/// Files holding [`PROBE_PIXEL`], one for each [`Medium`], to ask whether the terminal reads them.
+#[derive(Debug, Clone, Copy)]
+pub struct Probes<'a> {
+    pub temporary: &'a [u8],
+    pub file: &'a [u8],
+}
 
 /// Asks whether the terminal takes Kitty graphics (a one-pixel image that is checked, not shown),
-/// then for its primary device attributes, which every terminal answers: a reply to the second
-/// without one to the first means no graphics.
-pub const QUERY: &[u8] = b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c";
+/// and with `probes`, whether it reads the same image from a temporary file and from a file;
+/// then for its primary device attributes, which every terminal answers: a reply to the last
+/// without one to a graphics query means no to it. The paths are bytes, as the system keeps them.
+pub fn query(probes: Option<Probes>) -> Vec<u8> {
+    let mut out = format!("\x1b_Gi={QUERY_ID},s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\").into_bytes();
+    if let Some(probes) = probes {
+        for (id, medium, path) in [
+            (TEMPORARY_QUERY_ID, 't', probes.temporary),
+            (FILE_QUERY_ID, 'f', probes.file),
+        ] {
+            out.extend_from_slice(format!("\x1b_Gi={id},s=1,v=1,a=q,t={medium},f=24;").as_bytes());
+            out.extend_from_slice(
+                base64::engine::general_purpose::STANDARD
+                    .encode(path)
+                    .as_bytes(),
+            );
+            out.extend_from_slice(b"\x1b\\");
+        }
+    }
+    out.extend_from_slice(b"\x1b[c");
+    out
+}
 
-/// What the terminal has answered to [`QUERY`] so far.
+/// What the terminal has answered to [`query`] so far.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
-    Supported,
+    /// It shows images; read from files too, the first medium it took.
+    Supported(Option<Medium>),
     Unsupported,
     /// No device attributes reply yet: nothing, part of an answer, or bytes that are no answer.
     Unanswered,
 }
 
-/// Reads the replies to [`QUERY`]. The graphics reply counts only when it comes before the
-/// device attributes reply.
+/// Reads the replies to [`query`]. A graphics reply counts only when it comes before the device
+/// attributes reply. Files count only when the image itself does: a terminal that reads a file
+/// but refuses the plain image is not one to send frames to.
 pub fn answer(reply: &[u8]) -> Answer {
     let Some(attributes) = device_attributes(reply) else {
         return Answer::Unanswered;
     };
-    let ok = format!("\x1b_Gi={QUERY_ID};OK\x1b\\");
-    if find(&reply[..attributes], ok.as_bytes()).is_some() {
-        Answer::Supported
-    } else {
-        Answer::Unsupported
+    let replies = &reply[..attributes];
+    let ok = |id: u32| find(replies, format!("\x1b_Gi={id};OK\x1b\\").as_bytes()).is_some();
+    if !ok(QUERY_ID) {
+        return Answer::Unsupported;
     }
+    Answer::Supported(if ok(TEMPORARY_QUERY_ID) {
+        Some(Medium::Temporary)
+    } else if ok(FILE_QUERY_ID) {
+        Some(Medium::File)
+    } else {
+        None
+    })
 }
 
 /// Where a whole device attributes reply (`ESC [ ? 6 2 ; 2 2 c`) starts.
@@ -146,12 +196,26 @@ pub fn longest_edge(window: Window, image: Option<(u32, u32)>) -> Option<u32> {
     Some(width.max(height).ceil() as u32)
 }
 
-/// Draws `png` over `cells`, replacing what was last drawn with the same ids: the cursor is
+/// What a frame carries.
+#[derive(Debug, Clone, Copy)]
+pub enum Payload<'a> {
+    /// The PNG itself.
+    Direct(&'a [u8]),
+    /// The path of a file holding the PNG, as the system keeps it.
+    File(&'a [u8], Medium),
+}
+
+/// Draws a PNG over `cells`, replacing what was last drawn with the same ids: the cursor is
 /// moved there, then the image is transmitted and displayed (`a=T`) without replies (`q=2`) and
 /// without moving the cursor (`C=1`). The update is marked as one (mode 2026), so a terminal
 /// that knows the mode never shows it half done.
-pub fn frame(png: &[u8], image: u32, placement: u32, cells: Cells) -> Vec<u8> {
-    let payload = base64::engine::general_purpose::STANDARD.encode(png);
+pub fn frame(payload: Payload, image: u32, placement: u32, cells: Cells) -> Vec<u8> {
+    let (data, medium) = match payload {
+        Payload::Direct(png) => (png, ""),
+        Payload::File(path, Medium::Temporary) => (path, "t=t,"),
+        Payload::File(path, Medium::File) => (path, "t=f,"),
+    };
+    let payload = base64::engine::general_purpose::STANDARD.encode(data);
     let mut out = Vec::with_capacity(payload.len() + payload.len() / CHUNK * 16 + 128);
     out.extend_from_slice(b"\x1b[?2026h");
     out.extend_from_slice(format!("\x1b[{};{}H", cells.row, cells.column).as_bytes());
@@ -167,7 +231,7 @@ pub fn frame(png: &[u8], image: u32, placement: u32, cells: Cells) -> Vec<u8> {
         if index == 0 {
             out.extend_from_slice(
                 format!(
-                    "a=T,f=100,i={image},p={placement},q=2,C=1,c={},r={},",
+                    "a=T,f=100,{medium}i={image},p={placement},q=2,C=1,c={},r={},",
                     cells.columns, cells.rows
                 )
                 .as_bytes(),
@@ -227,7 +291,7 @@ pub mod tests {
 
     #[test]
     fn a_small_frame_is_one_chunk_at_its_cell() {
-        let out = frame(b"hello", 7, 1, CELLS);
+        let out = frame(Payload::Direct(b"hello"), 7, 1, CELLS);
         assert_eq!(
             out,
             b"\x1b[?2026h\x1b[2;3H\x1b_Ga=T,f=100,i=7,p=1,q=2,C=1,c=20,r=10,m=0;aGVsbG8=\x1b\\\x1b[?2026l"
@@ -237,13 +301,13 @@ pub mod tests {
     #[test]
     fn payloads_are_cut_at_the_chunk_size() {
         // 3072 bytes are exactly 4096 base64 characters.
-        let exact = sequences(&frame(&vec![1; 3072], 7, 1, CELLS));
+        let exact = sequences(&frame(Payload::Direct(&vec![1; 3072]), 7, 1, CELLS));
         assert_eq!(exact.len(), 1);
         assert_eq!(exact[0].1.len(), CHUNK);
         assert!(exact[0].0.ends_with(",m=0"));
 
         // Base64 comes in fours, so the first length past 4096 is 4100.
-        let over = sequences(&frame(&vec![1; 3073], 7, 1, CELLS));
+        let over = sequences(&frame(Payload::Direct(&vec![1; 3073]), 7, 1, CELLS));
         assert_eq!(
             over.iter().map(|(_, p)| p.len()).collect::<Vec<_>>(),
             [CHUNK, 4]
@@ -251,7 +315,7 @@ pub mod tests {
         assert_eq!(over[0].0, "a=T,f=100,i=7,p=1,q=2,C=1,c=20,r=10,m=1");
         assert_eq!(over[1].0, "m=0");
 
-        let three = sequences(&frame(&vec![1; 3072 * 2 + 1], 7, 1, CELLS));
+        let three = sequences(&frame(Payload::Direct(&vec![1; 3072 * 2 + 1]), 7, 1, CELLS));
         assert_eq!(
             three.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>()[1..],
             ["m=1", "m=0"]
@@ -264,10 +328,79 @@ pub mod tests {
             vec![1; 3072 * 2 + 1]
         );
 
-        let empty = sequences(&frame(b"", 7, 1, CELLS));
+        let empty = sequences(&frame(Payload::Direct(b""), 7, 1, CELLS));
         assert_eq!(empty.len(), 1);
         assert_eq!(empty[0].1, "");
         assert!(empty[0].0.ends_with(",m=0"));
+    }
+
+    #[test]
+    fn a_frame_in_a_file_carries_its_path() {
+        let path = b"/Users/someone/tmp/tty-graphics-protocol-1.png";
+        let temporary = frame(Payload::File(path, Medium::Temporary), 7, 1, CELLS);
+        let sent = sequences(&temporary);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "a=T,f=100,t=t,i=7,p=1,q=2,C=1,c=20,r=10,m=0");
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(&sent[0].1)
+                .unwrap(),
+            path
+        );
+        let file = sequences(&frame(Payload::File(path, Medium::File), 7, 1, CELLS));
+        assert_eq!(file[0].0, "a=T,f=100,t=f,i=7,p=1,q=2,C=1,c=20,r=10,m=0");
+    }
+
+    #[test]
+    fn the_query_asks_about_files_only_with_probes() {
+        assert_eq!(
+            query(None),
+            b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c"
+        );
+        let probes = Probes {
+            temporary: b"/t/tty-graphics-protocol-a",
+            file: b"/t/tty-graphics-protocol-b",
+        };
+        let text = String::from_utf8(query(Some(probes))).unwrap();
+        let encode = |path: &[u8]| base64::engine::general_purpose::STANDARD.encode(path);
+        assert_eq!(
+            text,
+            format!(
+                "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\
+                 \x1b_Gi=32,s=1,v=1,a=q,t=t,f=24;{}\x1b\\\
+                 \x1b_Gi=33,s=1,v=1,a=q,t=f,f=24;{}\x1b\\\x1b[c",
+                encode(probes.temporary),
+                encode(probes.file)
+            )
+        );
+    }
+
+    #[test]
+    fn replies_say_which_files_the_terminal_reads() {
+        let reply = |ids: &[(u32, &str)]| {
+            let mut out = String::new();
+            for (id, answer) in ids {
+                out.push_str(&format!("\x1b_Gi={id};{answer}\x1b\\"));
+            }
+            out.push_str("\x1b[?62;22c");
+            out.into_bytes()
+        };
+        let both = reply(&[(31, "OK"), (32, "OK"), (33, "OK")]);
+        assert_eq!(answer(&both), Answer::Supported(Some(Medium::Temporary)));
+        let file = reply(&[(31, "OK"), (32, "EINVAL:not a temporary file"), (33, "OK")]);
+        assert_eq!(answer(&file), Answer::Supported(Some(Medium::File)));
+        // A terminal on another machine cannot open the files: images still go through its input.
+        let remote = reply(&[(31, "OK"), (32, "ENOENT:no"), (33, "ENOENT:no")]);
+        assert_eq!(answer(&remote), Answer::Supported(None));
+        // One that does not answer the file queries at all, as for a plain query.
+        assert_eq!(answer(&reply(&[(31, "OK")])), Answer::Supported(None));
+        // Files without the image itself are no use.
+        let files_only = reply(&[(31, "ENOTSUPPORTED:no"), (32, "OK"), (33, "OK")]);
+        assert_eq!(answer(&files_only), Answer::Unsupported);
+        // Too late: after the device attributes.
+        let mut late = reply(&[(31, "OK")]);
+        late.extend_from_slice(b"\x1b_Gi=32;OK\x1b\\");
+        assert_eq!(answer(&late), Answer::Supported(None));
     }
 
     fn window(rows: u16, columns: u16, width: u16, height: u16) -> Window {
@@ -359,7 +492,7 @@ pub mod tests {
     #[test]
     fn replies_to_the_query_are_told_apart() {
         let ok = b"\x1b_Gi=31;OK\x1b\\\x1b[?62;22c";
-        assert_eq!(answer(ok), Answer::Supported);
+        assert_eq!(answer(ok), Answer::Supported(None));
         assert_eq!(answer(b"\x1b[?62;22c"), Answer::Unsupported);
         assert_eq!(
             answer(b"\x1b_Gi=31;ENOTSUPPORTED:no\x1b\\\x1b[?1;2c"),
@@ -372,7 +505,7 @@ pub mod tests {
         // Keys typed meanwhile do not change the answer.
         assert_eq!(
             answer(b"q\x1b[A\x1b_Gi=31;OK\x1b\\\x1b[?62c"),
-            Answer::Supported
+            Answer::Supported(None)
         );
         for garbage in [
             b"".as_slice(),
