@@ -131,6 +131,11 @@ What the devices do:
   cover display once closed past 20°, the inner one again once opened past 40°, as the real one
   does: the stream switches format and the page draws the Duo in its 2D frame, bent at the
   hinge (the demo has no 3D model). Lakeside goes on where it was on whichever display is in use.
+- A device sends a frame only when its picture changes, as a real one does: a new screen of
+  Lakeside fades in from the last one at the display's rate (at once with reduced motion), a
+  spinner turns at 15 frames a second, and a still screen sends nothing. The status pill's
+  frame rate counts those frames, and its latency is measured as the page measures a real
+  device's, from when the demo began drawing a frame to when the page showed it.
 - Network, Apps, Logs, UI elements, device settings and location answer from the demo's data;
   a booking appears in Network as `POST /bookings`.
 - What a drawing cannot do is declined with a sentence, as a real host declines: shutting a
