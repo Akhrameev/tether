@@ -48,3 +48,12 @@ export function forPeople(text: string): string {
   const rest = result.slice(prefix[0].length);
   return rest.charAt(0).toUpperCase() + rest.slice(1);
 }
+
+/**
+ * What the page says when a device refused a touch, a key or a button. Input has no reply, so the
+ * host sends the reason by itself, once for a gesture; the page names the device it came from.
+ */
+export function inputRefusedNotice(deviceName: string | undefined, message: string): string {
+  const reason = forPeople(message);
+  return deviceName ? `${deviceName} did not take the input. ${reason}` : reason;
+}

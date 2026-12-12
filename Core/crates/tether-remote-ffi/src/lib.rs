@@ -503,6 +503,11 @@ pub enum HostMessage {
     },
     /// The host's MCP server and what agents do through it (version 6).
     Agents(RemoteAgents),
+    /// A device refused input the client sent (version 8).
+    InputRefused {
+        device_id: String,
+        message: String,
+    },
 }
 
 #[uniffi::remote(Enum)]

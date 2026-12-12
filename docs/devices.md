@@ -40,6 +40,10 @@ Over USB its mirror is the live screen stream macOS offers for connected iPhones
 60 frames a second, which macOS puts behind camera access and asks about once. Over Wi-Fi, or
 without that access, the mirror is a series of screenshots and much slower.
 
+When a device refuses input, the Mac app writes why to the system log (category `RemoteInput` for
+the browser page and the iPhone app), and the browser page and the iPhone app show the reason once,
+not once per touch.
+
 ## Real Android devices
 
 A real Android device (phone, tablet, book foldable or flip foldable) works over USB or Wireless

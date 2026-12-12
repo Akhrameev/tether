@@ -11,6 +11,8 @@
 //! Version 6 appended [`ClientMessage::SubscribeAgents`] and [`HostMessage::Agents`]: what agents
 //! do through the host's MCP server, for a browser's Agent tab.
 //! Version 7 appended [`FoldableModelFrame::presentation_micros`], the time to show a 3D shell at.
+//! Version 8 appended [`HostMessage::InputRefused`]: why a device did not take a touch, a key or
+//! a button, since input messages carry no request to answer.
 //!
 //! Coordinates: touches carry **normalised native display coordinates**, 0…1 across the device's
 //! framebuffer in its native (portrait) orientation, origin top-left. The host multiplies by the
@@ -608,6 +610,14 @@ pub enum HostMessage {
     },
     /// The host's MCP server and what agents do through it (version 6).
     Agents(RemoteAgents),
+    /// A device refused input the client sent: touches, a key, text or a button (version 8).
+    /// Input has no reply, so this is how a person learns why nothing happened. The host sends
+    /// it once for a reason, not once per touch of a gesture, and again only after the device
+    /// took input or gave another reason.
+    InputRefused {
+        device_id: String,
+        message: String,
+    },
 }
 
 impl ClientMessage {
@@ -634,6 +644,7 @@ impl HostMessage {
     /// The first protocol version that has this message.
     pub fn min_version(&self) -> u16 {
         match self {
+            HostMessage::InputRefused { .. } => 8,
             HostMessage::Agents(_) => 6,
             HostMessage::StreamFormat(info)
             | HostMessage::Reply {
@@ -1040,6 +1051,21 @@ mod tests {
         assert_eq!(message.min_version(), 6);
         let bytes = postcard::to_allocvec(&message).unwrap();
         assert_eq!(bytes[0], 11);
+        assert_eq!(
+            postcard::from_bytes::<HostMessage>(&bytes).unwrap(),
+            message
+        );
+    }
+
+    #[test]
+    fn an_input_refusal_follows_every_older_variant() {
+        let message = HostMessage::InputRefused {
+            device_id: "00000000-0000-0000-0000-00000000A001".into(),
+            message: "Touch input needs Tether's test runner on the device.".into(),
+        };
+        assert_eq!(message.min_version(), 8);
+        let bytes = postcard::to_allocvec(&message).unwrap();
+        assert_eq!(bytes[0], 12);
         assert_eq!(
             postcard::from_bytes::<HostMessage>(&bytes).unwrap(),
             message

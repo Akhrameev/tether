@@ -311,6 +311,36 @@ struct LoopbackTests {
         #expect(!before.events.contains(.button(.home)))
     }
 
+    /// Setting up control of a real iPhone closes its session and opens one with touch. A stream
+    /// from before would keep the old capabilities, and a page that reads touch from them would
+    /// never send one; so the stream ends, and the next has the new session.
+    @Test func aStreamEndsWhenTetherReopensItsDevice() async throws {
+        let loop = try await Loopback()
+        let session = try await loop.pair()
+        defer { session.close() }
+        var updates = session.deviceUpdates().makeAsyncIterator()
+        while await updates.next()?.contains(where: { $0.id == "FAKE-IPHONE" && $0.state == .booted }) != true {}
+
+        let first = try await session.startStream(deviceID: "FAKE-IPHONE", maxFPS: 60)
+        let before = try loop.session()
+        let ended = Mutex<String?>(nil)
+        let watcher = Task {
+            for await event in first.events { if case .ended(let reason) = event { ended.withLock { $0 = reason } } }
+        }
+        defer { watcher.cancel() }
+
+        await loop.registry.closeSession(for: DeviceID("FAKE-IPHONE"))
+        try await eventually("the stream to end") { ended.withLock { $0 } != nil }
+        #expect(ended.withLock { $0 } == "Tether reopened its connection to Fake iPhone. Try again to show it.")
+
+        let second = try await session.startStream(deviceID: "FAKE-IPHONE", maxFPS: 60)
+        #expect(second.info.capabilities.touch)
+        let after = try loop.session()
+        #expect(after !== before)
+        session.press(.home, on: "FAKE-IPHONE")
+        try await eventually("Home on the new session") { after.events.contains(.button(.home)) }
+    }
+
     /// A real iPhone's mirror moves from screenshots to the live USB stream when its cable goes
     /// in. The session swaps its display, and a running stream carries on with the new one.
     @Test func aStreamFollowsADisplaySwitchOnADeviceThatDoesNotFold() async throws {
@@ -699,6 +729,47 @@ struct LoopbackTests {
         }
         // A version mismatch does not use up a pairing attempt.
         if case .open(_, _, _, let attemptsLeft) = loop.server.pairingState { #expect(attemptsLeft == 5) }
+    }
+
+    /// Input has no reply, so a device that refuses it is explained by a message of its own:
+    /// once for a gesture, not once per touch, and again only after the device took input.
+    @Test func inputADeviceRefusesIsExplainedOncePerReason() async throws {
+        let loop = try await Loopback()
+        let session = try await loop.pair()
+        defer { session.close() }
+        let refusals = Mutex<[InputRefusal]>([])
+        let watcher = Task {
+            for await refusal in session.inputRefusals() { refusals.withLock { $0.append(refusal) } }
+        }
+        defer { watcher.cancel() }
+        var updates = session.deviceUpdates().makeAsyncIterator()
+        while await updates.next()?.isEmpty == true {}
+
+        _ = try await loop.registry.session(for: DeviceID("FAKE-IPHONE"))
+        let fake = try loop.session()
+        let reason = DeviceError.unsupported("touch input (set up control of the device first)")
+        let message = RemoteError(reason).message
+        fake.refuseInput(reason)
+
+        // A drag and a button press, all refused for the same reason: one message.
+        for phase: RemoteTouchPhase in [.began, .moved, .moved, .ended] {
+            session.sendTouches([MirrorGeometry.touch(finger: 0, phase: phase, at: CGPoint(x: 0.5, y: 0.5))], to: "FAKE-IPHONE")
+        }
+        session.press(.home, on: "FAKE-IPHONE")
+        try await eventually("the refusal") { refusals.withLock { !$0.isEmpty } }
+
+        // The device takes input again, then refuses it again: a second message.
+        fake.refuseInput(nil)
+        session.press(.home, on: "FAKE-IPHONE")
+        try await eventually("the press") { fake.events.contains(.button(.home)) }
+        fake.refuseInput(reason)
+        session.sendTouches([MirrorGeometry.touch(finger: 0, phase: .began, at: CGPoint(x: 0.5, y: 0.5))], to: "FAKE-IPHONE")
+        try await eventually("the second refusal") { refusals.withLock { $0.count >= 2 } }
+        #expect(refusals.withLock { $0 } == [
+            InputRefusal(deviceID: "FAKE-IPHONE", message: message),
+            InputRefusal(deviceID: "FAKE-IPHONE", message: message),
+        ])
+        #expect(!fake.events.contains { if case .touch = $0 { true } else { false } })
     }
 
     @Test func stoppingTheServerClosesSessions() async throws {

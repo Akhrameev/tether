@@ -8,6 +8,7 @@ public actor DeviceRegistry {
     private var sessions: [DeviceID: Task<any DeviceSession, any Error>] = [:]
     private var observers: [Task<Void, Never>] = []
     private let updates = Broadcaster<[DeviceDescriptor]>(delivery: .latestOnly, replaysLatest: true, initial: [])
+    private let closings = Broadcaster<DeviceID>(delivery: .everyValue, replaysLatest: false)
 
     public init(backends: [any DeviceBackend]) {
         self.backends = backends
@@ -233,6 +234,15 @@ public actor DeviceRegistry {
         if let session = try? await task.value {
             await session.invalidate()
         }
+        closings.send(id)
+    }
+
+    /// Each device whose shared session was closed from now on: it stopped, or Tether reopened
+    /// it, as setting up control of a real device does. Whoever holds the old session (a stream
+    /// to a browser, say) lets it go and asks `session(for:)` again, which has the device's
+    /// capabilities as they are now.
+    public nonisolated func sessionClosings() -> AsyncStream<DeviceID> {
+        closings.stream()
     }
 
     private func backend(owning id: DeviceID) async throws -> any DeviceBackend {

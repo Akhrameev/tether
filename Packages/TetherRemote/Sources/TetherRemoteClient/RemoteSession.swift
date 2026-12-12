@@ -149,6 +149,13 @@ public final class RemoteSession: Sendable {
         return stream
     }
 
+    /// Why a device refused input this client sent, each time the Mac says so: once for a reason
+    /// rather than once per touch (protocol version 8 or later; the stream stays empty before).
+    /// Input has no reply of its own, so this is where a tap that did nothing is explained.
+    public func inputRefusals() -> AsyncStream<InputRefusal> {
+        core.inputRefusals.stream()
+    }
+
     /// The round trip to the Mac, once measured.
     public var roundTrip: Duration? {
         core.clock.roundTripUs().map { .microseconds(Int64($0)) }
@@ -294,6 +301,17 @@ final class ClientLink: Sendable {
     }
 }
 
+/// A device's refusal of input, from `RemoteSession.inputRefusals()`.
+public struct InputRefusal: Sendable, Equatable {
+    public let deviceID: String
+    public let message: String
+
+    public init(deviceID: String, message: String) {
+        self.deviceID = deviceID
+        self.message = message
+    }
+}
+
 struct Established: Sendable {
     let hostID: String
     let version: UInt16
@@ -306,6 +324,7 @@ final class SessionCore: Sendable {
     let credentials: ClientCredentials
     let devices = Fanout<[RemoteDevice]>()
     let agents = Fanout<RemoteAgents>(buffering: .unbounded)
+    let inputRefusals = Fanout<InputRefusal>(buffering: .unbounded, replaysLatest: false)
     let states = Fanout<RemoteSessionState>(initial: .connected, buffering: .unbounded)
     let clock = RemoteClockSync()
 
@@ -501,6 +520,8 @@ final class SessionCore: Sendable {
             break
         case .agents(let agents):
             self.agents.send(agents)
+        case .inputRefused(let deviceID, let message):
+            inputRefusals.send(InputRefusal(deviceID: deviceID, message: message))
         case .streamEnded(let streamID, let reason):
             removeStream(streamID, reason: reason)
         case .pong(let nonce, let clientTime, let hostTime):

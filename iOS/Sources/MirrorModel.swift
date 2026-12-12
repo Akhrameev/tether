@@ -65,6 +65,15 @@ final class MirrorModel {
                     }
                 }
             })
+            // Input has no reply: a device that refuses it (a real iPhone without Tether's test
+            // runner, say) is explained once, in the same notice as other short messages.
+            let refusals = session.inputRefusals()
+            let deviceID = deviceID
+            tasks.append(Task { [weak self] in
+                for await refusal in refusals where refusal.deviceID == deviceID {
+                    self?.notice = refusal.message
+                }
+            })
             tasks.append(Task { [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1))

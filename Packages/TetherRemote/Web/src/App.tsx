@@ -77,7 +77,7 @@ import { ViewInspector } from './components/ViewInspector.tsx';
 import { canInspectViews } from './lib/viewInspector.ts';
 import { MacTooltipProvider } from './ui/MacTooltip.tsx';
 import { errorMessage } from './types.ts';
-import { forPeople } from './lib/wording.ts';
+import { forPeople, inputRefusedNotice } from './lib/wording.ts';
 import { CONNECT_DEVICE, remembersSelection, showsConnectDevice } from './lib/selection.ts';
 import { AgentStore } from './lib/agents.ts';
 import { AgentSetupDialog } from './components/AgentSetupDialog.tsx';
@@ -846,6 +846,11 @@ export function App() {
             }
           }
           syncMirror(list, chosen);
+        }),
+        // Input has no reply: the host says once why a device refused it.
+        connection.on('inputRefused', ({ deviceId, message }: { deviceId: string; message: string }) => {
+          const device = devicesRef.current.find((entry) => entry.id === deviceId);
+          showToast(inputRefusedNotice(device?.name, message));
         }),
         connection.on('disconnected', () => {
           toolsSession += 1;

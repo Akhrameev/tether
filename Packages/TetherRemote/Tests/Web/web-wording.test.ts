@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { forPeople } from '../../Web/src/lib/wording.ts';
+import { forPeople, inputRefusedNotice } from '../../Web/src/lib/wording.ts';
 
 const TOOLS = new URL('../../../../Core/crates/tether-core/src/tools/', import.meta.url);
 
@@ -92,4 +92,10 @@ test('a refusal loses the tool’s name at its start, and other text is left alo
     'No such file: my_notes.txt', 'Granted photos to com.example.Notes on Test iPhone.']) {
     assert.equal(forPeople(text), text);
   }
+});
+
+test('refused input names the device and says why', () => {
+  const reason = 'This device does not support touch input (choose Set Up Control… in Tether).';
+  assert.equal(inputRefusedNotice('Test iPhone', reason), `Test iPhone did not take the input. ${reason}`);
+  assert.equal(inputRefusedNotice(undefined, reason), reason);
 });

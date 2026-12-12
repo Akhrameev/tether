@@ -1095,6 +1095,11 @@ pub enum Event {
         activity: Vec<Activity>,
         setup: Vec<AgentSetup>,
     },
+    /// A device refused input the page sent (version 8): shown once, since input has no reply.
+    InputRefused {
+        device_id: String,
+        message: String,
+    },
     StreamEnded {
         stream_id: u32,
         reason: String,
@@ -1225,6 +1230,7 @@ impl From<remote::HostMessage> for Event {
                 activity: agents.activity.into_iter().map(Into::into).collect(),
                 setup: agents.setup.into_iter().map(Into::into).collect(),
             },
+            R::InputRefused { device_id, message } => Event::InputRefused { device_id, message },
             R::StreamEnded { stream_id, reason } => Event::StreamEnded { stream_id, reason },
             R::Pong {
                 nonce,
@@ -1678,6 +1684,20 @@ mod tests {
         assert_eq!(
             serde_json::to_value(event).unwrap()["server"],
             json!({ "status": "failed", "agents": 0, "message": "In use." })
+        );
+    }
+
+    #[test]
+    fn an_input_refusal_takes_the_page_shape() {
+        let event = Event::from(remote::ClientEvent::Message(
+            remote::HostMessage::InputRefused {
+                device_id: "A".into(),
+                message: "Touch input needs set-up.".into(),
+            },
+        ));
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            json!({ "type": "inputRefused", "deviceId": "A", "message": "Touch input needs set-up." })
         );
     }
 

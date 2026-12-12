@@ -1,7 +1,8 @@
 import Foundation
 import Synchronization
 
-/// Hands every value to any number of async streams; a new stream starts with the latest value.
+/// Hands every value to any number of async streams; a new stream starts with the latest value
+/// unless it was made with `replaysLatest: false`.
 public final class Fanout<Element: Sendable>: Sendable {
     private struct State {
         var latest: Element?
@@ -11,10 +12,18 @@ public final class Fanout<Element: Sendable>: Sendable {
 
     private let state: Mutex<State>
     private let policy: AsyncStream<Element>.Continuation.BufferingPolicy
+    private let replaysLatest: Bool
 
-    public init(initial: Element? = nil, buffering policy: AsyncStream<Element>.Continuation.BufferingPolicy = .bufferingNewest(1)) {
+    /// - Parameter replaysLatest: whether a new stream starts with the latest element. Off for
+    ///   events that mean something only when they happen, not a state to catch up on.
+    public init(
+        initial: Element? = nil,
+        buffering policy: AsyncStream<Element>.Continuation.BufferingPolicy = .bufferingNewest(1),
+        replaysLatest: Bool = true
+    ) {
         state = Mutex(State(latest: initial))
         self.policy = policy
+        self.replaysLatest = replaysLatest
     }
 
     public var latest: Element? { state.withLock { $0.latest } }
@@ -35,7 +44,7 @@ public final class Fanout<Element: Sendable>: Sendable {
             if !state.finished { state.continuations[id] = continuation }
             return (state.latest, state.finished)
         }
-        if let latest { continuation.yield(latest) }
+        if replaysLatest, let latest { continuation.yield(latest) }
         if finished {
             continuation.finish()
         } else {

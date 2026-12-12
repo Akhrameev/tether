@@ -322,7 +322,8 @@ public final class FakeBackend: DeviceBackend {
                 throw DeviceError.deviceNotFound(id.rawValue)
             }
             guard device.isBooted else { throw DeviceError.notBooted(device.name) }
-            if let existing = state.sessions[id] { return existing }
+            // A closed session stays closed, as a real one does: whoever asks again gets a new one.
+            if let existing = state.sessions[id], !existing.isInvalidated { return existing }
             // Tablets get a tablet-shaped screen, and an iPhone Duo its two screens.
             let session =
                 if let custom = makeSession?(device) {
@@ -435,6 +436,8 @@ public final class FakeSession: DeviceSession {
         var orientation: DeviceOrientation = .portrait
         /// Whether the keyboard is up, for `hideKeyboard`.
         var keyboardShown = false
+        /// Set by `refuseInput`: what touches, keys and buttons throw instead of arriving.
+        var inputRefusal: DeviceError?
         /// Bundle ids running now, for `runningApps`; nil is a device that cannot tell.
         var running: [String]? = []
         /// Set by `makeFoldable`: what the device reports about its posture and display.
@@ -602,6 +605,12 @@ public final class FakeSession: DeviceSession {
 
     public func setUITree(_ tree: UIElement) { state.withLock { $0.uiTree = tree } }
     public func setKeyboardShown(_ shown: Bool) { state.withLock { $0.keyboardShown = shown } }
+    /// Makes touches, keys and buttons throw `error` instead of arriving, as a real device
+    /// without its input driver does; nil takes them again.
+    public func refuseInput(_ error: DeviceError?) { state.withLock { $0.inputRefusal = error } }
+    private func checkInput() throws {
+        if let refusal = state.withLock({ $0.inputRefusal }) { throw refusal }
+    }
     /// The apps `runningApps` reports; nil makes the device unable to tell.
     public func setRunningApps(_ ids: [String]?) { state.withLock { $0.running = ids } }
     public func setApps(_ apps: [AppInfo]) { state.withLock { $0.apps = apps } }
@@ -758,6 +767,7 @@ public final class FakeSession: DeviceSession {
     }
 
     public func sendTouch(_ phase: TouchPhase, at point: CGPoint) async throws {
+        try checkInput()
         record(.touch(phase, point))
         shownDisplay.render(touch: phase == .ended || phase == .cancelled ? nil : point)
     }
@@ -773,6 +783,7 @@ public final class FakeSession: DeviceSession {
     }
 
     public func sendKey(_ key: HIDKey, phase: KeyPhase) async throws {
+        try checkInput()
         record(.key(key, phase))
     }
 
@@ -788,6 +799,7 @@ public final class FakeSession: DeviceSession {
     }
 
     public func pressButton(_ button: HardwareButton) async throws {
+        try checkInput()
         record(.button(button))
     }
 

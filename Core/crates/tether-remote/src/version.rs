@@ -23,7 +23,8 @@ use serde::{Deserialize, Serialize};
 /// - 7: adds a presentation time to `FoldableModelFrame`, so a client plays the 3D shell's motion
 ///   by the host's animation clock instead of by arrival. Appended as the frame's last field,
 ///   which older peers ignore.
-pub const PROTOCOL_VERSION: u16 = 7;
+/// - 8: adds `InputRefused`, why a device did not take input, which has no reply of its own.
+pub const PROTOCOL_VERSION: u16 = 8;
 /// The oldest version this build still speaks.
 pub const MIN_PROTOCOL_VERSION: u16 = 1;
 

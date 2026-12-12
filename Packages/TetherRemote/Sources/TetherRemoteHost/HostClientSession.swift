@@ -1,6 +1,7 @@
 #if os(macOS)
 import CoreGraphics
 import Foundation
+import OSLog
 import TetherCore
 import TetherRemoteKit
 
@@ -29,6 +30,8 @@ actor HostClientSession {
     private(set) var clientName: String?
     private var deviceTask: Task<Void, Never>?
     private var agentTask: Task<Void, Never>?
+    /// Follows the registry closing sessions, so a stream does not outlive its session.
+    private var closingTask: Task<Void, Never>?
     private var streams: [UInt32: StreamPipeline] = [:]
     private var nextStreamID: UInt32 = 1
     private var sessions: [String: any DeviceSession] = [:]
@@ -39,6 +42,9 @@ actor HostClientSession {
     private var newestFold: [String: UInt32] = [:]
     /// The fold being applied now.
     private var runningFold: (deviceID: String, task: Task<ReplyResult, any Error>)?
+    /// The reason each device last refused input, as told to the client. A gesture refused for
+    /// one reason is reported once, not once per touch; a device that takes input again forgets it.
+    private var refusedInput: [String: String] = [:]
     private var closed = false
     /// Set when the last message is on its way and the connection closes once it is sent.
     private var flushing = false
@@ -69,6 +75,10 @@ actor HostClientSession {
         let input = self.input
         inputTask = Task {
             await input.run { [weak self] message in await self?.applyInput(message) }
+        }
+        let closings = registry.sessionClosings()
+        closingTask = Task { [weak self] in
+            for await deviceID in closings { await self?.sessionClosed(deviceID.rawValue) }
         }
         let link = self.link
         let timeout = Task {
@@ -121,6 +131,7 @@ actor HostClientSession {
         closed = true
         deviceTask?.cancel()
         agentTask?.cancel()
+        closingTask?.cancel()
         mediaUpload = nil
         mediaImportTask?.cancel()
         for call in toolCalls.values { call.cancel() }
@@ -435,6 +446,18 @@ actor HostClientSession {
         }
     }
 
+    /// The registry closed the device's session: Tether reopened it (as setting up or removing
+    /// control of a real device does) or it stopped. Its streams end, so the client starts a new
+    /// one with the capabilities the device has now: a page that kept a stream from before control
+    /// was set up would otherwise never send a touch. A stopped device is `devicesChanged`'s.
+    private func sessionClosed(_ deviceID: String) async {
+        guard sessions[deviceID] != nil,
+              let device = await registry.devices().first(where: { $0.id.rawValue == deviceID }), device.isBooted
+        else { return }
+        sessions[deviceID] = nil
+        await endStreams(of: deviceID, reason: "Tether reopened its connection to \(device.name). Try again to show it.")
+    }
+
     /// Stops the device's streams and tells the client why.
     private func endStreams(of deviceID: String, reason: String) async {
         for (streamID, stream) in streams where stream.deviceID == deviceID {
@@ -507,26 +530,29 @@ actor HostClientSession {
         case .stopStream(let streamID):
             streams[streamID] = nil
         case .touches(let deviceID, let touches):
-            guard let session = try? await deviceSession(deviceID) else {
-                server.log("input: no session for \(deviceID)")
+            let session: any DeviceSession
+            do {
+                session = try await deviceSession(deviceID)
+            } catch {
+                refuse("touches", on: deviceID, error)
                 return
             }
-            await sendTouches(touches, to: session, size: session.display?.info.pointSize ?? .zero)
+            await sendTouches(touches, to: session, deviceID: deviceID, size: session.display?.info.pointSize ?? .zero)
         case .foldableTouches(let streamID, let revision, let touches):
             guard let stream = streams[streamID], let size = await stream.touchSize(displayRevision: revision),
                   let session = sessions[stream.deviceID], let display = session.display, display === size.display
             else { return }
-            await sendTouches(touches, to: session, size: size.points)
+            await sendTouches(touches, to: session, deviceID: stream.deviceID, size: size.points)
         case .button(let deviceID, let button):
             for stream in streams.values where stream.deviceID == deviceID {
                 await stream.didPressButton(button)
             }
-            await attempt("button \(button)") { try await self.deviceSession(deviceID).pressButton(button.hardwareButton) }
+            await attempt("button \(button)", on: deviceID) { try await self.deviceSession(deviceID).pressButton(button.hardwareButton) }
         case .text(let deviceID, let text):
-            await attempt("text of \(text.count) characters") { try await self.deviceSession(deviceID).typeText(text) }
+            await attempt("text of \(text.count) characters", on: deviceID) { try await self.deviceSession(deviceID).typeText(text) }
         case .key(let deviceID, let key):
             let stroke = Keystroke(key: HIDKey(key.usage), modifiers: KeyModifiers(rawValue: key.modifiers))
-            await attempt("key \(key.usage)") { try await self.deviceSession(deviceID).press(stroke) }
+            await attempt("key \(key.usage)", on: deviceID) { try await self.deviceSession(deviceID).press(stroke) }
         case .setOrientation(let requestID, let deviceID, let orientation):
             do {
                 try await deviceSession(deviceID).setOrientation(orientation.deviceOrientation)
@@ -614,7 +640,7 @@ actor HostClientSession {
         return .done
     }
 
-    private func sendTouches(_ touches: [RemoteTouch], to session: any DeviceSession, size: CGSize) async {
+    private func sendTouches(_ touches: [RemoteTouch], to session: any DeviceSession, deviceID: String, size: CGSize) async {
         let multiTouch = session.capabilities.contains(.multiTouch)
         let points = touches
             .filter { (multiTouch || $0.finger == 0) && $0.x.isFinite && $0.y.isFinite }
@@ -630,7 +656,7 @@ actor HostClientSession {
             }
         guard !points.isEmpty else { return }
         // A person's touches go out at once, never paced like a scripted stroke.
-        await attempt(Self.describe(points), quietly: points.allSatisfy { $0.phase == .moved }) {
+        await attempt(Self.describe(points), on: deviceID, quietly: points.allSatisfy { $0.phase == .moved }) {
             try await session.sendLiveTouches(points)
         }
     }
@@ -639,15 +665,36 @@ actor HostClientSession {
         "touches " + points.map { "\($0.finger):\($0.phase) (\(Int($0.location.x)),\(Int($0.location.y)))" }.joined(separator: " ")
     }
 
+    /// Where refused input is written for diagnosis: what was sent (never the text typed) and why
+    /// the device refused it.
+    static let inputLog = Logger(subsystem: Tether.identity.loggerSubsystem, category: "RemoteInput")
+
     /// Runs one input and logs it, and its failure, for diagnosis. Moves of a finger are only
     /// logged when they fail. `what` is built only when a line is written, so a quiet move that
-    /// succeeds allocates nothing for the log.
-    private func attempt(_ what: @autoclosure () -> String, quietly: Bool = false, _ body: () async throws -> Void) async {
+    /// succeeds allocates nothing for the log. A failure is also told to the client, once for
+    /// its reason (`refuse`).
+    private func attempt(
+        _ what: @autoclosure () -> String, on deviceID: String, quietly: Bool = false, _ body: () async throws -> Void
+    ) async {
         do {
             try await body()
             if !quietly { server.log("input: \(what())") }
+            refusedInput[deviceID] = nil
         } catch {
-            server.log("input: \(what()) failed: \(error.localizedDescription)")
+            refuse(what(), on: deviceID, error)
+        }
+    }
+
+    /// Logs input the device refused and tells the client why, unless it was already told this
+    /// reason since the device last took input. A client before version 8 has no message for it.
+    private func refuse(_ what: String, on deviceID: String, _ error: any Error) {
+        let message = RemoteError(error).message
+        server.log("input: \(what) failed: \(message)")
+        guard refusedInput[deviceID] != message else { return }
+        refusedInput[deviceID] = message
+        Self.inputLog.error("A device refused \(what, privacy: .public): \(message, privacy: .public)")
+        if version >= 8 {
+            link.send(.inputRefused(deviceId: deviceID, message: message))
         }
     }
 }
