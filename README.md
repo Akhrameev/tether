@@ -143,8 +143,9 @@ approvals are asked in a terminal.
   fingerprint); a compact window with only the screen.
 - Zoom the mirror in place, fit it to the window, or show the device at physical size. Hold
   Option–Command and drag to pan when the mirror extends beyond the canvas.
-- A device canvas: several devices side by side on one surface, each live and controllable where
-  it stands, arranged in a row at their relative sizes, moved, resized and zoomed together.
+- A device canvas, in the Mac app and the browser page: several devices side by side on one
+  surface, each live and controllable where it stands, arranged in a row at their relative sizes,
+  moved, resized and zoomed together.
 - Screenshots and screen recordings (MPEG-4 or QuickTime), with or without the device drawn
   around them.
 
