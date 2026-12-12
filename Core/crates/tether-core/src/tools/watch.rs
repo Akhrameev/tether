@@ -71,8 +71,11 @@ pub fn token(data: &[u8]) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-/// Takes the frame: a JSON line (`frame`, `unchanged`, `width`, `height`), with the PNG before
-/// it unless the caller already has this frame.
+/// Takes the frame: a JSON line, with the PNG before it unless the caller already has this frame.
+/// The line gives the frame's token (`frame`), whether the caller has it (`unchanged`), the
+/// image's size in pixels (`width`, `height`), the screen's size in points as the image shows it
+/// (`point_width`, `point_height`: what a viewer maps a click to before it taps), and the device's
+/// `platform`, `kind` and `model`, from which a viewer draws the device around the screen.
 pub async fn run(
     session: &dyn DeviceSession,
     call: &WatchFrameCall,
@@ -82,11 +85,17 @@ pub async fn run(
     let shot = session.screenshot(request).await?;
     let frame = token(&shot.data);
     let unchanged = call.have.as_deref() == Some(frame.as_str());
+    let device = session.device();
     let line = json!({
         "frame": frame,
         "unchanged": unchanged,
         "width": shot.image_width,
         "height": shot.image_height,
+        "point_width": shot.point_size.width,
+        "point_height": shot.point_size.height,
+        "platform": device.platform.as_str(),
+        "kind": device.kind.as_str(),
+        "model": device.model_name,
     })
     .to_string();
     let mut content = Vec::with_capacity(2);

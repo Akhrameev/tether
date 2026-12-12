@@ -725,7 +725,7 @@ impl Tool {
                 "Take a screenshot of the device; by default one image pixel is one point, so coordinates read from the image can be passed straight to tap."
             }
             Self::WatchFrame => {
-                "One frame of a live view of the screen, for a viewer that shows the screen to a person over and over (`tether watch`); to look at the screen yourself, use screenshot. Returns a JSON line with the frame's token and size, and the PNG only when it differs from the frame named by have. A run of calls on one device is one entry in Tether's activity list, which ends a few seconds after the last call."
+                "One frame of a live view of the screen, for a viewer that shows the screen to a person over and over (`tether watch`); to look at the screen yourself, use screenshot. Returns a JSON line with the frame's token and size, the screen's size in points and the device's platform, kind and model, and the PNG only when it differs from the frame named by have. A run of calls on one device is one entry in Tether's activity list, which ends a few seconds after the last call."
             }
             Self::SaveScreenshot => {
                 "Save a full-resolution screenshot to a file on this Mac (PNG or JPEG by extension, ~/Pictures/Tether by default) and return its path; use it when the user wants the image kept, not to look at the screen."

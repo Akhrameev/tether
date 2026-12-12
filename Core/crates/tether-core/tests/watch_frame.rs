@@ -82,6 +82,30 @@ async fn a_frame_the_caller_has_comes_back_as_unchanged_without_the_image() {
 }
 
 #[tokio::test]
+async fn the_line_gives_the_screen_in_points_and_what_device_it_is() {
+    let h = Harness::new(vec![]);
+    // Scaled down to a third of its points, the screen is still 402 by 874 points.
+    let (limited, _) = watch(&h, json!({"max_long_edge": 291})).await;
+    assert_eq!(limited["height"].as_u64(), Some(291));
+    assert_eq!(
+        (
+            limited["point_width"].as_f64(),
+            limited["point_height"].as_f64()
+        ),
+        (Some(402.0), Some(874.0))
+    );
+    assert_eq!(limited["platform"], json!("iOS"));
+    assert_eq!(limited["kind"], json!("simulator"));
+    assert_eq!(limited["model"], json!("iPhone 17"));
+    // An unchanged frame says the same, without the image.
+    let token = limited["frame"].as_str().unwrap();
+    let (same, image) = watch(&h, json!({"max_long_edge": 291, "have": token})).await;
+    assert!(!image);
+    assert_eq!(same["point_width"], limited["point_width"]);
+    assert_eq!(same["model"], limited["model"]);
+}
+
+#[tokio::test]
 async fn the_size_limit_reaches_the_screenshot() {
     let h = Harness::new(vec![]);
     let (limited, _) = watch(&h, json!({"max_long_edge": 437})).await;
