@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import OSLog
 import Synchronization
 import TetherCore
 
@@ -37,6 +38,9 @@ public final class PhysicalDeviceSession: DeviceSession {
 
     private struct State {
         var touches: [Int: DriverInput.Track] = [:]
+        /// Why the last gesture made with `sendLiveTouches` did not play, until the next live
+        /// touch reports it.
+        var livePlaybackFailure: (any Error)?
         var orientationSubscribers = 0
         var orientationPoll: Task<Void, Never>?
         var simulatedLocation: GeoLocation?
@@ -59,6 +63,9 @@ public final class PhysicalDeviceSession: DeviceSession {
     }
 
     private let state = Mutex(State())
+    /// Gestures play on the device one at a time, in the order they were made.
+    private let gestures = GestureQueue()
+    private static let logger = Logger(subsystem: "dev.tether.physical", category: "Touch")
     private let mirror: Mutex<Mirror>
 
     /// devicectl names the device by its CoreDevice identifier.
@@ -355,12 +362,41 @@ public final class PhysicalDeviceSession: DeviceSession {
         try await sendTouches([TouchPoint(finger: 0, phase: phase, location: point)])
     }
 
-    /// Collects the touches and replays them as one XCUITest gesture when every finger has
-    /// lifted. A gesture therefore plays out on the device after it ends here.
+    /// Collects the touches and plays them as one gesture, with their path and timing, when
+    /// every finger has lifted. A gesture therefore plays out on the device after it ends here;
+    /// the call that lifts the last finger returns once it has played.
     public func sendTouches(_ touches: [TouchPoint]) async throws {
+        try await record(touches)?.value
+    }
+
+    /// Like `sendTouches`, but the last finger's lift returns as soon as the gesture is queued:
+    /// a person's next gesture must not wait for this one to play, or its own timing would be
+    /// lost. A gesture that fails to play is reported by the next live touch.
+    public func sendLiveTouches(_ touches: [TouchPoint]) async throws {
+        let playback = try record(touches)
+        let failure = state.withLock { state -> (any Error)? in
+            defer { state.livePlaybackFailure = nil }
+            return state.livePlaybackFailure
+        }
+        if let playback {
+            Task { [weak self] in
+                do {
+                    try await playback.value
+                } catch {
+                    Self.logger.error("A touch could not be played: \(error.localizedDescription, privacy: .public)")
+                    self?.state.withLock { $0.livePlaybackFailure = error }
+                }
+            }
+        }
+        if let failure { throw failure }
+    }
+
+    /// Adds `touches` to the fingers' tracks. When the last finger lifts, queues the gesture and
+    /// returns its playback.
+    private func record(_ touches: [TouchPoint]) throws -> Task<Void, any Error>? {
         let driver = try requireDriver("touch input")
         let now = ContinuousClock.now
-        let finished = state.withLock { state -> [Int: DriverInput.Track]? in
+        return state.withLock { state -> Task<Void, any Error>? in
             for touch in touches {
                 if touch.phase == .began { state.touches[touch.finger] = DriverInput.Track() }
                 var track = state.touches[touch.finger] ?? DriverInput.Track()
@@ -372,44 +408,32 @@ public final class PhysicalDeviceSession: DeviceSession {
             }
             guard !state.touches.isEmpty, state.touches.values.allSatisfy({ $0.ended || $0.cancelled }) else { return nil }
             defer { state.touches.removeAll() }
-            return state.touches
+            guard let touch = DriverInput.touch(for: state.touches) else { return nil }
+            // Queued while the lock is held, so gestures queue in the order they ended.
+            return gestures.enqueue { try await Self.play(touch, with: driver) }
         }
-        guard let finished, let gesture = DriverInput.gesture(for: finished) else { return }
-        try await perform(gesture, with: driver)
     }
 
-    private func perform(_ gesture: DriverInput.Gesture, with driver: DriverManager) async throws {
-        try await driver.withClient { client in
-            switch gesture {
-            case .tap(let point):
-                try await client.perform(.tap, DriverWire.Tap(point: DriverInput.wire(point), count: 1))
-            case .press(let point, let seconds):
-                try await client.perform(.press, DriverWire.Press(point: DriverInput.wire(point), seconds: seconds))
-            case .drag(let drag):
-                try await client.perform(.drag, drag)
-            case .pinch(let pinch):
-                try await client.perform(.pinch, pinch)
-            }
-        }
+    /// Plays `touch` after every gesture queued before it, and returns once it has played.
+    private func play(_ touch: DriverWire.Touch) async throws {
+        let driver = try requireDriver("touch input")
+        try await gestures.enqueue { try await Self.play(touch, with: driver) }.value
+    }
+
+    private static func play(_ touch: DriverWire.Touch, with driver: DriverManager) async throws {
+        try await driver.withClient { try await $0.play(touch) }
     }
 
     public func tap(at point: CGPoint) async throws {
-        try await perform(.tap(point), with: try requireDriver("touch input"))
+        try await play(DriverInput.tap(at: point))
     }
 
     public func longPress(at point: CGPoint, duration: Duration) async throws {
-        try await perform(.press(point, seconds: DriverInput.seconds(of: duration)), with: try requireDriver("touch input"))
+        try await play(DriverInput.press(at: point, seconds: DriverInput.seconds(of: duration)))
     }
 
     public func swipe(from start: CGPoint, to end: CGPoint, duration: Duration) async throws {
-        let seconds = max(0.05, DriverInput.seconds(of: duration))
-        let drag = DriverWire.Drag(
-            points: [DriverInput.wire(start), DriverInput.wire(end)],
-            pressSeconds: 0,
-            velocity: max(1, hypot(end.x - start.x, end.y - start.y) / seconds),
-            holdSeconds: 0
-        )
-        try await perform(.drag(drag), with: try requireDriver("touch input"))
+        try await play(DriverInput.swipe(from: start, to: end, seconds: DriverInput.seconds(of: duration)))
     }
 
     // MARK: Keyboard and buttons
@@ -444,13 +468,12 @@ public final class PhysicalDeviceSession: DeviceSession {
             // XCUITest can start Siri only with a spoken request; an empty one just opens it.
             try await driver.withClient { try await $0.perform(.siri, DriverWire.Siri(text: "")) }
         case .appSwitcher:
-            // The edge gesture: a slow swipe up from the bottom edge that stops mid-screen.
+            // The edge gesture: a slow swipe up from the bottom edge that stops mid-screen and
+            // rests there before lifting.
             let size = displayInfo.pointSize
-            let drag = DriverWire.Drag(
-                points: [DriverWire.Point(x: size.width / 2, y: size.height - 2), DriverWire.Point(x: size.width / 2, y: size.height * 0.55)],
-                pressSeconds: 0, velocity: 600, holdSeconds: 0.8
-            )
-            try await perform(.drag(drag), with: driver)
+            let start = CGPoint(x: size.width / 2, y: size.height - 2)
+            let end = CGPoint(x: size.width / 2, y: size.height * 0.55)
+            try await play(DriverInput.swipe(from: start, to: end, seconds: (start.y - end.y) / 600, holdSeconds: 0.8))
         case .lock:
             throw DeviceError.unsupported("the lock button (XCUITest has no public way to press it)")
         case .side, .action:

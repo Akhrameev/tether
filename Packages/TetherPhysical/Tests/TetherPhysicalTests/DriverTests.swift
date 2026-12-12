@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import Synchronization
 import TetherCore
 import Testing
 
@@ -8,7 +9,7 @@ import Testing
 @Suite("Driver protocol")
 struct DriverProtocolTests {
     @Test func readyLine() throws {
-        let line = #"2026-12-03 10:00:00.000 xctest[42:7] TETHER-DRIVER-READY {"version":1,"port":8123,"addresses":["192.0.2.4","fe80::1%en0"]}"#
+        let line = #"2026-12-03 10:00:00.000 xctest[42:7] TETHER-DRIVER-READY {"version":"# + "\(DriverWire.version)" + #","port":8123,"addresses":["192.0.2.4","fe80::1%en0"]}"#
         let ready = try #require(ReadyLine.parse(line))
         #expect(ready.version == DriverWire.version)
         #expect(ready.port == 8123)
@@ -172,7 +173,7 @@ struct DriverConfigurationTests {
     }
 }
 
-@Suite("Touch replay")
+@Suite("Touch fallback")
 struct DriverInputTests {
     private func track(_ points: [(Double, Double, Double)]) -> DriverInput.Track {
         let start = ContinuousClock.now
@@ -259,6 +260,199 @@ struct DriverInputTests {
         #expect(field.value == "Your name")
         #expect(field.frame == CGRect(x: 10, y: 20, width: 100, height: 30))
         #expect(field.traits == ["selected", "focused"])
+    }
+}
+
+@Suite("Recorded touches")
+struct RecordedTouchTests {
+    private func track(_ points: [(Double, Double, Double)], from start: ContinuousClock.Instant) -> DriverInput.Track {
+        var track = DriverInput.Track()
+        for (x, y, seconds) in points {
+            track.points.append(CGPoint(x: x, y: y))
+            track.times.append(start + .milliseconds(Int64(seconds * 1000)))
+        }
+        track.ended = true
+        return track
+    }
+
+    private func times(_ finger: DriverWire.Finger) -> [Double] {
+        finger.samples.map { ($0.t * 1000).rounded() / 1000 }
+    }
+
+    @Test func pathAndTimingAreKept() throws {
+        let start = ContinuousClock.now
+        let curve = track([(100, 600, 0), (110, 500, 0.05), (140, 400, 0.1), (190, 320, 0.15), (250, 280, 0.2)], from: start)
+        let touch = try #require(DriverInput.touch(for: [0: curve]))
+        #expect(touch.fingers.count == 1)
+        #expect(touch.fingers[0].samples.map { DriverWire.Point(x: $0.x, y: $0.y) } == curve.points.map(DriverInput.wire))
+        #expect(times(touch.fingers[0]) == [0, 0.05, 0.1, 0.15, 0.2])
+        #expect(touch.problem == nil)
+    }
+
+    @Test func fastSamplesAreThinnedKeepingTheEnds() throws {
+        let start = ContinuousClock.now
+        // A trackpad's 120 moves a second for one second.
+        let points = (0...120).map { step in (100.0, 800.0 - Double(step) * 5, Double(step) / 120) }
+        let touch = try #require(DriverInput.touch(for: [0: track(points, from: start)]))
+        let samples = touch.fingers[0].samples
+        #expect(samples.count <= 62)
+        #expect(samples.count >= 55)
+        #expect(samples.first == DriverWire.Sample(x: 100, y: 800, t: 0))
+        #expect(samples.last?.y == 200)
+        #expect(abs((samples.last?.t ?? 0) - 1) < 0.001)
+        let slots = samples.dropLast().map { Int(($0.t * DriverInput.samplesPerSecond).rounded(.down)) }
+        #expect(Set(slots).count == slots.count)
+    }
+
+    @Test func aTouchDownAndLiftTogetherStillTakeTime() throws {
+        let start = ContinuousClock.now
+        let touch = try #require(DriverInput.touch(for: [0: track([(10, 20, 0), (10, 20, 0)], from: start)]))
+        #expect(times(touch.fingers[0]) == [0, DriverInput.shortestTouch])
+        // Moves that arrived in the same batch keep their order with time between them.
+        let batched = DriverInput.thinned([
+            DriverWire.Sample(x: 0, y: 0, t: 0), DriverWire.Sample(x: 0, y: 50, t: 0.2), DriverWire.Sample(x: 0, y: 90, t: 0.2),
+        ])
+        #expect(batched.count == 3)
+        #expect(batched[2].t > batched[1].t)
+    }
+
+    @Test func fingersShareOneClock() throws {
+        let start = ContinuousClock.now
+        let first = track([(100, 400, 0), (60, 400, 0.4)], from: start)
+        let second = track([(200, 400, 0.1), (240, 400, 0.4)], from: start)
+        let touch = try #require(DriverInput.touch(for: [1: second, 0: first]))
+        #expect(touch.fingers.count == 2)
+        #expect(touch.fingers[0].samples.first?.x == 100)
+        #expect(times(touch.fingers[0]) == [0, 0.4])
+        #expect(times(touch.fingers[1]) == [0.1, 0.4])
+        #expect(abs(touch.duration - 0.4) < 0.001)
+    }
+
+    @Test func cancelledOrEmptyTouchesPlayNothing() {
+        var cancelled = track([(1, 1, 0)], from: .now)
+        cancelled.cancelled = true
+        #expect(DriverInput.touch(for: [0: cancelled]) == nil)
+        #expect(DriverInput.touch(for: [:]) == nil)
+    }
+
+    @Test func gesturesMadeHere() throws {
+        let tap = DriverInput.tap(at: CGPoint(x: 5, y: 6))
+        #expect(tap.fingers[0].samples == [DriverWire.Sample(x: 5, y: 6, t: 0), DriverWire.Sample(x: 5, y: 6, t: DriverInput.shortestTouch)])
+
+        let press = DriverInput.press(at: CGPoint(x: 5, y: 6), seconds: 1.5)
+        #expect(press.duration == 1.5)
+
+        let swipe = DriverInput.swipe(from: CGPoint(x: 200, y: 700), to: CGPoint(x: 200, y: 300), seconds: 0.3)
+        let samples = swipe.fingers[0].samples
+        #expect(samples.count == 19)
+        #expect(samples.first == DriverWire.Sample(x: 200, y: 700, t: 0))
+        #expect(samples.last == DriverWire.Sample(x: 200, y: 300, t: 0.3))
+        #expect(zip(samples, samples.dropFirst()).allSatisfy { $0.t < $1.t && $0.y > $1.y })
+
+        let held = DriverInput.swipe(from: CGPoint(x: 0, y: 800), to: CGPoint(x: 0, y: 400), seconds: 0.5, holdSeconds: 0.8)
+        #expect(held.fingers[0].samples.suffix(2).map(\.y) == [400, 400])
+        #expect(abs(held.duration - 1.3) < 0.001)
+
+        let pinch = DriverInput.pinch(at: CGPoint(x: 200, y: 400), scale: 2, seconds: 0.5)
+        #expect(pinch.fingers.count == 2)
+        let a = try #require(pinch.fingers[0].samples.last)
+        let b = try #require(pinch.fingers[1].samples.last)
+        #expect(b.x - a.x == 200)
+        #expect(pinch.fingers[0].samples.first?.x == 150)
+        #expect(pinch.problem == nil)
+    }
+
+    @Test func wireShape() throws {
+        let touch = DriverWire.Touch(fingers: [DriverWire.Finger(samples: [DriverWire.Sample(x: 1, y: 2, t: 0), DriverWire.Sample(x: 1, y: 2, t: 0.05)])])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        #expect(String(decoding: try encoder.encode(touch), as: UTF8.self) == #"{"fingers":[{"samples":[{"t":0,"x":1,"y":2},{"t":0.05,"x":1,"y":2}]}]}"#)
+        #expect(try JSONDecoder().decode(DriverWire.Touch.self, from: encoder.encode(touch)) == touch)
+    }
+
+    @Test func aFlickRestsOnItsTouchDownFirst() {
+        let flick = DriverInput.swipe(from: CGPoint(x: 200, y: 600), to: CGPoint(x: 200, y: 450), seconds: 0.08)
+        let settled = DriverInput.settled(flick)
+        let before = flick.fingers[0].samples.map(\.t)
+        let after = settled.fingers[0].samples.map(\.t)
+        #expect(after[0] == 0)
+        #expect(abs(after[1] - DriverInput.settleTime) < 1e-9)
+        // Everything after the touch down moves by the same amount, so the speed is kept.
+        let delay = after[1] - before[1]
+        #expect(zip(before.dropFirst(), after.dropFirst()).allSatisfy { abs($1 - $0 - delay) < 1e-9 })
+        #expect(settled.fingers[0].samples.map(\.y) == flick.fingers[0].samples.map(\.y))
+
+        // Both fingers of a pinch wait together; a touch that already rests is left alone.
+        let pinch = DriverInput.settled(DriverInput.pinch(at: CGPoint(x: 200, y: 400), scale: 2, seconds: 0.5))
+        #expect(pinch.fingers.allSatisfy { abs($0.samples[1].t - DriverInput.settleTime) < 1e-9 })
+        let press = DriverInput.press(at: CGPoint(x: 10, y: 10), seconds: 1)
+        #expect(DriverInput.settled(press) == press)
+        #expect(DriverInput.settled(DriverInput.tap(at: CGPoint(x: 10, y: 10))) == DriverInput.tap(at: CGPoint(x: 10, y: 10)))
+    }
+
+    @Test func badTouchesAreRefused() {
+        func touch(_ samples: [(Double, Double, Double)]...) -> DriverWire.Touch {
+            DriverWire.Touch(fingers: samples.map { DriverWire.Finger(samples: $0.map { DriverWire.Sample(x: $0.0, y: $0.1, t: $0.2) }) })
+        }
+        #expect(DriverWire.Touch(fingers: []).problem != nil)
+        #expect(touch([]).problem != nil)
+        #expect(touch([(0, 0, 0.5), (0, 0, 0.2)]).problem != nil)
+        #expect(touch([(0, .nan, 0)]).problem != nil)
+        #expect(touch([(0, 0, 0), (0, 0, 500)]).problem != nil)
+        #expect(touch([(0, 0, 0), (0, 0, 0.1)], [(5, 5, 0.05), (5, 5, 0.1)]).problem == nil)
+    }
+
+    @Test func fallbackKeepsRestsAtBothEnds() throws {
+        let touch = DriverInput.swipe(from: CGPoint(x: 0, y: 800), to: CGPoint(x: 0, y: 400), seconds: 0.5, holdSeconds: 0.8)
+        guard case .drag(let drag) = DriverInput.gesture(for: touch) else {
+            Issue.record("Expected a drag")
+            return
+        }
+        #expect(drag.points == [DriverWire.Point(x: 0, y: 800), DriverWire.Point(x: 0, y: 400)])
+        #expect(drag.pressSeconds < 0.05)
+        #expect(abs(drag.holdSeconds - 0.8) < 0.05)
+        #expect(abs(drag.velocity - 800) < 100)
+    }
+}
+
+@Suite("Gesture order")
+struct GestureQueueTests {
+    final class Log: Sendable {
+        let entries = Mutex<[String]>([])
+        func add(_ entry: String) { entries.withLock { $0.append(entry) } }
+    }
+
+    @Test func gesturesPlayOneAfterAnotherInOrder() async throws {
+        let queue = GestureQueue()
+        let log = Log()
+        let playing = Mutex(0)
+        var tasks: [Task<Void, any Error>] = []
+        for index in 0..<6 {
+            tasks.append(queue.enqueue {
+                let overlapping = playing.withLock { $0 += 1; return $0 }
+                log.add("start \(index)\(overlapping > 1 ? " overlapping" : "")")
+                // Earlier gestures take longer, so a queue that ran them at once would finish them out of order.
+                try await Task.sleep(for: .milliseconds(30 - index * 5))
+                playing.withLock { $0 -= 1 }
+                log.add("end \(index)")
+            })
+        }
+        for task in tasks { try await task.value }
+        #expect(log.entries.withLock { $0 } == (0..<6).flatMap { ["start \($0)", "end \($0)"] })
+    }
+
+    @Test func aFailedGestureDoesNotStopTheNext() async throws {
+        struct Failed: Error {}
+        let queue = GestureQueue()
+        let log = Log()
+        let first = queue.enqueue {
+            try await Task.sleep(for: .milliseconds(20))
+            throw Failed()
+        }
+        let second = queue.enqueue { log.add("second") }
+        await #expect(throws: Failed.self) { try await first.value }
+        try await second.value
+        #expect(log.entries.withLock { $0 } == ["second"])
     }
 }
 

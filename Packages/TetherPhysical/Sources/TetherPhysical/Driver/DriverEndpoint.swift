@@ -30,24 +30,42 @@ extension DriverClient {
         return "\(Int(info.screenSize.width))×\(Int(info.screenSize.height)) pt @\(info.scale)x, \(info.orientation), iOS \(info.systemVersion)\(info.isSimulator ? " (simulator)" : "")"
     }
 
-    public func tap(_ point: CGPoint, count: Int = 1) async throws {
-        try await perform(.tap, DriverWire.Tap(point: DriverInput.wire(point), count: count))
+    // Gestures, played as recorded touches. With `publicCallsOnly`, through the public
+    // XCUITest calls a driver falls back to when its XCTest cannot play a recorded touch.
+
+    public func tap(_ point: CGPoint, publicCallsOnly: Bool = false) async throws {
+        try await play(DriverInput.tap(at: point), publicCallsOnly: publicCallsOnly)
     }
 
-    public func longPress(_ point: CGPoint, seconds: Double) async throws {
-        try await perform(.press, DriverWire.Press(point: DriverInput.wire(point), seconds: seconds))
+    public func longPress(_ point: CGPoint, seconds: Double, publicCallsOnly: Bool = false) async throws {
+        try await play(DriverInput.press(at: point, seconds: seconds), publicCallsOnly: publicCallsOnly)
     }
 
-    /// A straight drag at `velocity` points per second.
-    public func swipe(from start: CGPoint, to end: CGPoint, velocity: Double = 1500, pressSeconds: Double = 0) async throws {
-        try await perform(
-            .drag,
-            DriverWire.Drag(points: [DriverInput.wire(start), DriverInput.wire(end)], pressSeconds: pressSeconds, velocity: velocity, holdSeconds: 0)
-        )
+    /// A finger moving from `start` to `end` at an even speed over `seconds`, lifting as it
+    /// arrives (so a fast one flings).
+    public func swipe(from start: CGPoint, to end: CGPoint, seconds: Double, publicCallsOnly: Bool = false) async throws {
+        try await play(DriverInput.swipe(from: start, to: end, seconds: seconds), publicCallsOnly: publicCallsOnly)
     }
 
-    public func pinch(at point: CGPoint, scale: Double, velocity: Double? = nil) async throws {
-        try await perform(.pinch, DriverWire.Pinch(point: DriverInput.wire(point), scale: scale, velocity: velocity ?? (scale >= 1 ? 2 : -2)))
+    /// Two fingers around `point` moving apart (a `scale` above 1) or together over `seconds`.
+    public func pinch(at point: CGPoint, scale: Double, seconds: Double = 0.5, publicCallsOnly: Bool = false) async throws {
+        try await play(DriverInput.pinch(at: point, scale: scale, seconds: seconds), publicCallsOnly: publicCallsOnly)
+    }
+
+    /// Plays a touch written as the driver's JSON: `{"fingers":[{"samples":[{"x":…,"y":…,"t":…}]}]}`,
+    /// each finger's samples in points and seconds from the start, the last one where it lifts.
+    public func play(touchJSON: Data, publicCallsOnly: Bool = false) async throws {
+        let touch = try JSONDecoder().decode(DriverWire.Touch.self, from: touchJSON)
+        if let problem = touch.problem { throw DeviceError.operationFailed("The touch cannot be played: \(problem).") }
+        try await play(touch, publicCallsOnly: publicCallsOnly)
+    }
+
+    private func play(_ touch: DriverWire.Touch, publicCallsOnly: Bool) async throws {
+        if publicCallsOnly {
+            try await playWithoutSynthesizer(touch)
+        } else {
+            try await play(touch)
+        }
     }
 
     public func typeText(_ text: String) async throws {
@@ -65,6 +83,17 @@ extension DriverClient {
     /// "home", "volumeUp", "volumeDown", "action" or "camera".
     public func pressButton(_ name: String) async throws {
         try await perform(.button, DriverWire.Button(button: name))
+    }
+
+    /// The orientation the driver reports, after turning the device to `name` when it is given.
+    public func orientation(set name: String? = nil) async throws -> String {
+        let result: DriverWire.Orientation =
+            if let name {
+                try await call(.orientation, DriverWire.Orientation(orientation: name))
+            } else {
+                try await call(.orientation)
+            }
+        return result.orientation
     }
 
     public func foregroundBundleID(candidates: [String] = []) async throws -> String? {

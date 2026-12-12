@@ -13,8 +13,10 @@ import Foundation
 // the space `DeviceSession` uses.
 
 enum DriverWire {
-    /// Bumped whenever a request or response changes shape.
-    static let version = 1
+    /// Bumped whenever a request or response changes shape, or a request is added. The Mac
+    /// rebuilds a driver whose version differs (see `DriverManager`).
+    /// 2: `touch`, a whole gesture played back with its path and timing.
+    static let version = 2
 
     /// Prefix of the line the runner prints once it accepts connections. JSON follows it.
     static let readyMarker = "TETHER-DRIVER-READY "
@@ -65,8 +67,57 @@ enum DriverWire {
         var seconds: Double
     }
 
-    /// A one-finger drag. XCUITest drags in a straight line from the first point to the last;
-    /// points in between are accepted for the day it can follow a path, and ignored now.
+    /// A gesture as the fingers made it: every finger's path and when it reached each point. The
+    /// driver plays it as one event through XCTest's event synthesizer, without waiting for the
+    /// app to become idle before or after, so a tap lands at once and a scroll keeps its speed
+    /// and curve. A tap, a long press, a scroll, a drag and a pinch are all this one request.
+    ///
+    /// The driver answers once the gesture has played. It answers `unsupported` when this
+    /// version of XCTest has no event synthesizer; the Mac then falls back to `tap`, `press`,
+    /// `drag` and `pinch`.
+    struct Touch: Codable, Hashable, Sendable {
+        var fingers: [Finger]
+
+        /// Seconds from the start of the gesture to the last lift.
+        var duration: Double { fingers.compactMap { $0.samples.last?.t }.max() ?? 0 }
+
+        /// The longest gesture the driver plays, so a mistaken offset cannot hold it for hours.
+        static let maximumDuration = 120.0
+
+        /// Why the driver cannot play this gesture, or nil when it can.
+        var problem: String? {
+            guard !fingers.isEmpty else { return "A touch needs at least one finger." }
+            guard fingers.count <= 10 else { return "A touch has at most ten fingers." }
+            for finger in fingers {
+                guard !finger.samples.isEmpty else { return "Every finger needs at least one sample." }
+                guard finger.samples.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.t.isFinite && $0.t >= 0 }) else {
+                    return "A sample has a coordinate or time that is not a finite number."
+                }
+                guard zip(finger.samples, finger.samples.dropFirst()).allSatisfy({ $0.t <= $1.t }) else {
+                    return "A finger's samples must not go back in time."
+                }
+            }
+            guard duration <= Self.maximumDuration else { return "A touch lasts at most \(Int(Self.maximumDuration)) seconds." }
+            return nil
+        }
+    }
+
+    /// One finger: it touches down at the first sample, moves through the ones in between and
+    /// lifts at the last.
+    struct Finger: Codable, Hashable, Sendable {
+        var samples: [Sample]
+    }
+
+    /// Where a finger was, and when: `t` is seconds from the start of the gesture (the first
+    /// finger down), increasing along a finger's samples.
+    struct Sample: Codable, Hashable, Sendable {
+        var x: Double
+        var y: Double
+        var t: Double
+    }
+
+    /// A one-finger drag in a straight line from the first point to the last, for a driver whose
+    /// XCTest cannot play a `Touch`; points in between are ignored.
     struct Drag: Codable, Hashable, Sendable {
         var points: [Point]
         /// How long the finger rests on the first point before moving. Short for a swipe, long
@@ -171,6 +222,9 @@ enum DriverWire {
     /// Request paths. Every request is a POST with a JSON body, except `info` and `shutdown`.
     enum Path: String, CaseIterable, Sendable {
         case info = "/v1/info"
+        case touch = "/v1/touch"
+        /// `tap`, `press`, `drag` and `pinch` go through `XCUICoordinate` and wait for the app
+        /// to become idle; the Mac uses them only when `touch` is unsupported.
         case tap = "/v1/tap"
         case press = "/v1/press"
         case drag = "/v1/drag"

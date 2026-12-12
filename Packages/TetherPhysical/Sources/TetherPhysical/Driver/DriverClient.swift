@@ -48,6 +48,35 @@ public final class DriverClient: Sendable {
         let _: DriverWire.Empty = try await call(path, request, timeout: timeout)
     }
 
+    /// Plays a recorded gesture and returns once the device has played it, each finger resting a
+    /// moment on its touch down first (`DriverInput.settled`). A driver whose XCTest has no event
+    /// synthesizer answers `unsupported`, and gets the closest public XCUITest gesture instead.
+    func play(_ touch: DriverWire.Touch) async throws {
+        do {
+            let settled = DriverInput.settled(touch)
+            try await perform(.touch, settled, timeout: .seconds(settled.duration + 30))
+        } catch DeviceError.unsupported {
+            try await playWithoutSynthesizer(touch)
+        }
+    }
+
+    /// The closest public XCUITest gesture to `touch`: a tap, a press, a straight drag or a pinch,
+    /// each of which waits for the app to become idle.
+    func playWithoutSynthesizer(_ touch: DriverWire.Touch) async throws {
+        switch DriverInput.gesture(for: touch) {
+        case .tap(let point):
+            try await perform(.tap, DriverWire.Tap(point: DriverInput.wire(point), count: 1))
+        case .press(let point, let seconds):
+            try await perform(.press, DriverWire.Press(point: DriverInput.wire(point), seconds: seconds))
+        case .drag(let drag):
+            try await perform(.drag, drag)
+        case .pinch(let pinch):
+            try await perform(.pinch, pinch)
+        case nil:
+            break
+        }
+    }
+
     func screenshot(_ request: DriverWire.Screenshot, timeout: Duration = .seconds(30)) async throws -> Data {
         let response = try await send(.screenshot, body: try JSONEncoder().encode(request), timeout: timeout)
         try check(response, path: .screenshot)

@@ -3,9 +3,10 @@ import Network
 
 /// A small HTTP/1.1 server on Network.framework: one request per connection, JSON in and out.
 ///
-/// Requests are handled one at a time. XCUITest calls spin the main run loop while they wait for
-/// the app to settle, so two requests running at once could interleave their gestures; a serial
-/// queue that waits for each handler keeps them apart.
+/// Requests are handled one at a time, in the order they arrive. XCUITest calls spin the main run
+/// loop while they wait for the app to settle, and a recorded touch plays for as long as the
+/// gesture lasted, so two requests running at once could interleave their gestures; a serial
+/// queue that waits for each handler (and a touch until it has played) keeps them apart.
 final class DriverServer: @unchecked Sendable {
     struct Request: Sendable {
         var method: String

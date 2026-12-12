@@ -47,6 +47,10 @@ final class DriverActions {
 
     // MARK: Touch
 
+    // Recorded touches play through `TouchSynthesis`. These public calls wait for the app to
+    // become idle around every event; the Mac uses them only when this XCTest cannot play a
+    // recorded touch.
+
     /// A coordinate at a screen point. Coordinates hang off SpringBoard, whose frame is the whole
     /// screen, so they work whichever app is in front.
     private func coordinate(_ point: DriverWire.Point) -> XCUICoordinate {

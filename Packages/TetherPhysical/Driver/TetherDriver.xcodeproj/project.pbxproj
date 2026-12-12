@@ -10,6 +10,7 @@
 		D7A1000000000000000000B1 /* DriverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A1000000000000000000F1 /* DriverTests.swift */; };
 		D7A1000000000000000000B2 /* DriverServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A1000000000000000000F2 /* DriverServer.swift */; };
 		D7A1000000000000000000B3 /* DriverActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A1000000000000000000F3 /* DriverActions.swift */; };
+		D7A1000000000000000000B5 /* TouchSynthesis.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A1000000000000000000F5 /* TouchSynthesis.swift */; };
 		D7A1000000000000000000B4 /* DriverWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A1000000000000000000F4 /* DriverWire.swift */; };
 /* End PBXBuildFile section */
 
@@ -17,6 +18,7 @@
 		D7A1000000000000000000F1 /* DriverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriverTests.swift; sourceTree = "<group>"; };
 		D7A1000000000000000000F2 /* DriverServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriverServer.swift; sourceTree = "<group>"; };
 		D7A1000000000000000000F3 /* DriverActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriverActions.swift; sourceTree = "<group>"; };
+		D7A1000000000000000000F5 /* TouchSynthesis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchSynthesis.swift; sourceTree = "<group>"; };
 		D7A1000000000000000000F4 /* DriverWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DriverWire.swift; path = ../Sources/TetherPhysical/Driver/DriverWire.swift; sourceTree = SOURCE_ROOT; };
 		D7A1000000000000000000F9 /* TetherDriverUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TetherDriverUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -47,6 +49,7 @@
 				D7A1000000000000000000F1 /* DriverTests.swift */,
 				D7A1000000000000000000F2 /* DriverServer.swift */,
 				D7A1000000000000000000F3 /* DriverActions.swift */,
+				D7A1000000000000000000F5 /* TouchSynthesis.swift */,
 			);
 			path = TetherDriverUITests;
 			sourceTree = "<group>";
@@ -123,6 +126,7 @@
 				D7A1000000000000000000B1 /* DriverTests.swift in Sources */,
 				D7A1000000000000000000B2 /* DriverServer.swift in Sources */,
 				D7A1000000000000000000B3 /* DriverActions.swift in Sources */,
+				D7A1000000000000000000B5 /* TouchSynthesis.swift in Sources */,
 				D7A1000000000000000000B4 /* DriverWire.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

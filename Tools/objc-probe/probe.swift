@@ -8,6 +8,9 @@ let images = [
     "/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator",
     "/Applications/Xcode.app/Contents/SharedFrameworks/SimulatorKit.framework/SimulatorKit",
     "/System/Library/PrivateFrameworks/AccessibilityPlatformTranslation.framework/AccessibilityPlatformTranslation",
+    // XCTest's event synthesis, which the input driver uses to play recorded touches. The iOS
+    // runner links the iOS build of the same framework, whose classes match the macOS one.
+    "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks/XCUIAutomation.framework/XCUIAutomation",
 ]
 images.forEach(load)
 

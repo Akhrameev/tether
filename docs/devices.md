@@ -31,6 +31,11 @@ sections below it say how simulators, emulators and foldables are managed.
 A real iPhone or iPad must be paired with the Mac, have Developer Mode on and be unlocked.
 Controlling one (touch, typing, reading its screen as text) uses a small UI-test runner that Tether
 builds with Xcode, signs with your own developer team and installs when you choose Set Up Control….
+The runner plays a touch once the last finger lifts, as the whole gesture with its path and timing,
+so a scroll keeps its speed and curve and flings when released fast, and a pinch moves both
+fingers; it lands a moment after it ends in the window, and a second gesture plays after the
+first. When an update of Tether changes the runner, it is built and installed again the next time
+control starts.
 Over USB its mirror is the live screen stream macOS offers for connected iPhones and iPads, about
 60 frames a second, which macOS puts behind camera access and asks about once. Over Wi-Fi, or
 without that access, the mirror is a series of screenshots and much slower.

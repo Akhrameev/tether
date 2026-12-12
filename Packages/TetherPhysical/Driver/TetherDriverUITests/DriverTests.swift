@@ -55,6 +55,9 @@ final class DriverTests: XCTestCase {
             stop.set()
             return .json(DriverWire.Empty())
         }
+        if path == .touch {
+            return playTouch(request.body)
+        }
         let box = ResponseBox()
         let done = DispatchSemaphore(value: 0)
         let body = request.body
@@ -73,6 +76,49 @@ final class DriverTests: XCTestCase {
             done.signal()
         }
         done.wait()
+        return box.response ?? .failure("The request produced no response.", kind: "failed", status: 500)
+    }
+
+    /// Plays a recorded gesture and answers once the device has played it. The synthesizer calls
+    /// back on its own, so the main thread is not held while the gesture plays; this request
+    /// queue is, which keeps the next request (another gesture included) waiting until it ends.
+    private static func playTouch(_ body: Data) -> DriverServer.Response {
+        let touch: DriverWire.Touch
+        do {
+            touch = try JSONDecoder().decode(DriverWire.Touch.self, from: body)
+        } catch {
+            return .failure("The \(DriverWire.Path.touch.rawValue) body is not valid: \(error)", kind: "badRequest", status: 400)
+        }
+        if let problem = touch.problem {
+            return .failure(problem, kind: "badRequest", status: 400)
+        }
+        let box = ResponseBox()
+        let done = DispatchSemaphore(value: 0)
+        let queuedAt = ContinuousClock.now
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                let startedAt = ContinuousClock.now
+                do {
+                    try TouchSynthesis.play(touch) { error in
+                        if let error {
+                            box.response = .failure("XCTest could not play the touch: \(error.localizedDescription)", kind: "failed", status: 500)
+                        } else {
+                            box.response = .json(DriverWire.Empty())
+                        }
+                        let queueTime = queuedAt.duration(to: startedAt)
+                        let actionTime = startedAt.duration(to: .now)
+                        timingLog.info("\(DriverWire.Path.touch.rawValue, privacy: .public) queue=\(String(describing: queueTime), privacy: .public) action=\(String(describing: actionTime), privacy: .public) gesture=\(touch.duration, privacy: .public)s fingers=\(touch.fingers.count, privacy: .public)")
+                        done.signal()
+                    }
+                } catch {
+                    box.response = .failure(String(describing: error), kind: "unsupported", status: 501)
+                    done.signal()
+                }
+            }
+        }
+        guard done.wait(timeout: .now() + touch.duration + 30) == .success else {
+            return .failure("The device did not finish playing the touch.", kind: "failed", status: 500)
+        }
         return box.response ?? .failure("The request produced no response.", kind: "failed", status: 500)
     }
 
@@ -119,8 +165,8 @@ final class DriverTests: XCTestCase {
             case .screenshot:
                 let (data, type) = try actions.screenshot(try decode(DriverWire.Screenshot.self))
                 return DriverServer.Response(status: 200, contentType: type, body: data)
-            case .shutdown:
-                break
+            case .shutdown, .touch:
+                break  // Handled before the hop to the main thread.
             }
             return .json(DriverWire.Empty())
         } catch let error as UnsupportedRequest {
@@ -171,6 +217,7 @@ private final class StopFlag: @unchecked Sendable {
     func set() { lock.withLock { value = true } }
 }
 
+/// Written once before a semaphore is signalled and read after it is waited for.
 private final class ResponseBox: @unchecked Sendable {
     var response: DriverServer.Response?
 }

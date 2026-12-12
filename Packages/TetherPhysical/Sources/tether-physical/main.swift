@@ -32,11 +32,15 @@ let usage = """
       driver info|foreground|tree [--json] [--app BUNDLE] <device>
       driver tap <device> X Y
       driver press <device> X Y [SECONDS]
-      driver swipe <device> X1 Y1 X2 Y2 [VELOCITY]
-      driver pinch <device> X Y SCALE
+      driver swipe <device> X1 Y1 X2 Y2 [SECONDS]
+      driver pinch <device> X Y SCALE [SECONDS]
+      driver touch <device> FILE.json           Plays a recorded touch, as the driver's JSON.
+                                                Touches play as recorded paths; --public-calls
+                                                uses the public XCUITest calls instead.
       driver type <device> TEXT
       driver key <device> NAME [shift,command,…]
       driver button <device> home|volumeUp|volumeDown|action|camera
+      driver orientation <device> [portrait|landscapeLeft|landscapeRight|portraitUpsideDown]
       driver screenshot <device> -o file.png
 
     <device> is a devicectl identifier, a UDID or an exact device name. Simulators that
@@ -391,6 +395,7 @@ func driverCommand(_ sub: String, arguments: Arguments, client: DriverClient, ca
     func point(_ first: Int) throws -> CGPoint {
         CGPoint(x: try arguments.number(first, "X"), y: try arguments.number(first + 1, "Y"))
     }
+    let publicCalls = arguments.flags.contains("--public-calls")
     switch sub {
     case "info":
         print(try await client.describe())
@@ -405,19 +410,24 @@ func driverCommand(_ sub: String, arguments: Arguments, client: DriverClient, ca
             printTree(tree.root, depth: 0)
         }
     case "tap":
-        try await client.tap(try point(1))
+        try await client.tap(try point(1), publicCallsOnly: publicCalls)
         print("Tapped.")
     case "press":
         let seconds = arguments.positional.count > 3 ? try arguments.number(3, "SECONDS") : 1
-        try await client.longPress(try point(1), seconds: seconds)
+        try await client.longPress(try point(1), seconds: seconds, publicCallsOnly: publicCalls)
         print("Pressed.")
     case "swipe":
-        let velocity = arguments.positional.count > 5 ? try arguments.number(5, "VELOCITY") : 1500
-        try await client.swipe(from: try point(1), to: try point(3), velocity: velocity)
+        let seconds = arguments.positional.count > 5 ? try arguments.number(5, "SECONDS") : 0.3
+        try await client.swipe(from: try point(1), to: try point(3), seconds: seconds, publicCallsOnly: publicCalls)
         print("Swiped.")
     case "pinch":
-        try await client.pinch(at: try point(1), scale: try arguments.number(3, "SCALE"))
+        let seconds = arguments.positional.count > 4 ? try arguments.number(4, "SECONDS") : 0.5
+        try await client.pinch(at: try point(1), scale: try arguments.number(3, "SCALE"), seconds: seconds, publicCallsOnly: publicCalls)
         print("Pinched.")
+    case "touch":
+        let file = URL(filePath: try arguments.positional(1, "FILE"))
+        try await client.play(touchJSON: try Data(contentsOf: file), publicCallsOnly: publicCalls)
+        print("Touched.")
     case "type":
         try await client.typeText(try arguments.positional(1, "TEXT"))
         print("Typed.")
@@ -439,6 +449,8 @@ func driverCommand(_ sub: String, arguments: Arguments, client: DriverClient, ca
     case "button":
         try await client.pressButton(try arguments.positional(1, "BUTTON"))
         print("Pressed the button.")
+    case "orientation":
+        print(try await client.orientation(set: arguments.positional.count > 1 ? arguments.positional[1] : nil))
     case "screenshot":
         let output = URL(filePath: arguments.value("-o", "--output") ?? "driver-screenshot.png")
         let start = ContinuousClock.now

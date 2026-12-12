@@ -213,6 +213,7 @@ let project = Project(
                         "$(SRCROOT)/Packages/TetherPhysical/Driver/TetherDriverUITests/DriverServer.swift",
                         "$(SRCROOT)/Packages/TetherPhysical/Driver/TetherDriverUITests/DriverActions.swift",
                         "$(SRCROOT)/Packages/TetherPhysical/Driver/TetherDriverUITests/DriverTests.swift",
+                        "$(SRCROOT)/Packages/TetherPhysical/Driver/TetherDriverUITests/TouchSynthesis.swift",
                         "$(SRCROOT)/Packages/TetherPhysical/Sources/TetherPhysical/Driver/DriverWire.swift",
                     ],
                     outputPaths: [
