@@ -147,12 +147,17 @@ export function arrange(entries: ReadonlyArray<{ id: string; body: Size }>): Can
   });
 }
 
+/** What a sidebar row dragged towards the canvas carries: the device's identifier. */
+export const DEVICE_DRAG_TYPE = 'application/x-tether-device';
+
 /**
- * Where a device added to the canvas goes: at the end of the row, a gap to the right of whatever
- * stands furthest right, centred on the row's line (or on the origin when the canvas is empty).
+ * Where a device added to the canvas goes: centred on `at` when it was dropped there, and
+ * otherwise at the end of the row, a gap to the right of whatever stands furthest right, centred
+ * on the row's line (or on the origin when the canvas is empty).
  */
-export function placeNew(id: string, body: Size, boxes: readonly Rect[]): CanvasMember {
+export function placeNew(id: string, body: Size, boxes: readonly Rect[], at?: Point): CanvasMember {
   const scale = clampScale(ARRANGE_SCALE, body);
+  if (at) return { id, x: at.x, y: at.y, scale };
   const width = body.width * scale;
   if (!boxes.length) return { id, x: 0, y: 0, scale };
   const right = Math.max(...boxes.map((box) => box.x + box.width));

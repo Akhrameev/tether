@@ -46,6 +46,12 @@ test('A device added to the canvas goes a gap to the right of the furthest devic
   assert.equal(placed.y, 0);
 });
 
+test('A device dropped on the canvas is centred where it was dropped, at the size of an arranged one', () => {
+  const others = [{ x: -100, y: -200, width: 200, height: 400 }];
+  assert.deepEqual(placeNew('b', { width: 400, height: 800 }, others, { x: 640, y: -75 }), member('b', 640, -75));
+  assert.deepEqual(placeNew('a', { width: 400, height: 800 }, [], { x: 12, y: 34 }), member('a', 12, 34));
+});
+
 test('Resizing from the corner keeps the top-left corner and the proportions, within limits', () => {
   const body = { width: 400, height: 800 };
   const start = member('a', 0, 0, 0.5);

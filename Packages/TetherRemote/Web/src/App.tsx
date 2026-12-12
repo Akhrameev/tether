@@ -1611,9 +1611,9 @@ export function App() {
   };
   runRowActionRef.current = runRowAction;
 
-  /** Puts a device on the canvas, starting it first when asked; selects it there. */
-  const addToCanvas = (device: Device, start: boolean) => {
-    const refusal = canvas.add(device);
+  /** Puts a device on the canvas, where it was dropped if it was, starting it first when asked; selects it there. */
+  const addToCanvas = (device: Device, start: boolean, at?: Point) => {
+    const refusal = canvas.add(device, at);
     if (refusal) {
       showToast(refusal);
       return;
@@ -1991,7 +1991,7 @@ export function App() {
               createInput={createCanvasInput}
               onSelect={chooseSelection}
               onOpenAlone={openAlone}
-              onAdd={(device, start) => addToCanvasRef.current(device, start)}
+              onAdd={(device, start, at) => addToCanvasRef.current(device, start, at)}
               onRemove={(id) => removeFromCanvasRef.current(id)}
               onBoot={(device) => void bootDevice(device)}
               onStartMirroring={(device) => runRowActionRef.current(device, 'reconnect')}

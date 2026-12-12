@@ -19,6 +19,7 @@ import {
   inDisplayOrder,
 } from '../lib/devices.ts';
 import type { DeviceGroupFilter, DeviceSortOrder } from '../lib/devices.ts';
+import { DEVICE_DRAG_TYPE } from '../lib/canvas.ts';
 import { NO_DEVICES_ROW } from '../lib/selection.ts';
 import { MacFilterField } from '../ui/MacControls.tsx';
 import { MacContextMenu, MacMenu, MacMenuGroup, MacMenuItem, MacMenuRadioGroup, MacMenuSeparator } from '../ui/MacMenu.tsx';
@@ -118,6 +119,12 @@ function DeviceRow({ device, selected, liveId, onSelect, onBoot, actions }: {
       aria-current={selected ? 'true' : undefined}
       title={details}
       aria-label={`${device.name}, ${details}`}
+      draggable
+      onDragStart={(event) => {
+        // The canvas takes a row dropped on it; nothing else on the page does.
+        event.dataTransfer.setData(DEVICE_DRAG_TYPE, device.id);
+        event.dataTransfer.effectAllowed = 'copy';
+      }}
       onClick={() => onSelect(device.id)}
       onDoubleClick={() => {
         if (device.state === 'shutdown' && device.canBoot) onBoot(device);

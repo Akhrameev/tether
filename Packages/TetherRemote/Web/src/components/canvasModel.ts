@@ -8,7 +8,7 @@ import {
   readCanvasState, removeMember, replaceMember, saveCanvasActive, saveCanvasState,
 } from '../lib/canvas.ts';
 import type { Body, CanvasMember, CanvasState, DeviceShapeHint } from '../lib/canvas.ts';
-import type { Device } from '../types.ts';
+import type { Device, Point } from '../types.ts';
 
 const storage = (): Storage | null => {
   try {
@@ -71,17 +71,17 @@ export function useCanvasModel(hostId: string | null, devices: Device[], devices
     }));
   }, [active, ready, state.seeded, state.members.length, devices, body]);
 
-  /** Puts a device on the canvas; the reason it cannot be when it is full. */
+  /** Puts a device on the canvas, at `at` when it was dropped there; the reason it cannot be when it is full. */
   const membersRef = useRef(state.members);
   membersRef.current = state.members;
-  const add = useCallback((device: Device): string | null => {
+  const add = useCallback((device: Device, at?: Point): string | null => {
     if (membersRef.current.some((member) => member.id === device.id)) return null;
     const refusal = addRefusal(membersRef.current);
     if (refusal) return refusal;
     setState((prev) => {
       if (prev.members.some((member) => member.id === device.id) || addRefusal(prev.members)) return prev;
       const boxes = prev.members.map((member) => memberBox(member, body(member.id)));
-      return { seeded: true, members: [...prev.members, placeNew(device.id, body(device.id), boxes)] };
+      return { seeded: true, members: [...prev.members, placeNew(device.id, body(device.id), boxes, at)] };
     });
     return null;
   }, [body]);

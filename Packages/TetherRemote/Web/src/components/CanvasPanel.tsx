@@ -10,10 +10,11 @@ import {
   memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
 } from 'react';
 import type {
-  CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode, Ref,
+  CSSProperties, DragEvent as ReactDragEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent,
+  ReactNode, Ref,
 } from 'react';
 import {
-  MAX_ZOOM, MIN_ZOOM, ZOOM_STEP, addCandidates, addRefusal, canvasFrameRate, fitViewport, memberBox, moveMember,
+  DEVICE_DRAG_TYPE, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP, addCandidates, addRefusal, canvasFrameRate, fitViewport, memberBox, moveMember,
   panBy, resizeFromCorner, revealBox, sameViewport, stageMargin, toCanvas, wheelZoomFactor, zoomAbout, zoomTo,
 } from '../lib/canvas.ts';
 import type { Body, CanvasMember, DeviceShapeHint, Viewport } from '../lib/canvas.ts';
@@ -23,7 +24,7 @@ import { InputController } from '../lib/input.ts';
 import { TouchStore } from '../lib/liveStore.ts';
 import { Mirror } from '../lib/mirror.ts';
 import type { StreamCodecPreference } from '../lib/streamCodec.ts';
-import type { Device, MirrorStatus, Protocol, Rect, Size } from '../types.ts';
+import type { Device, MirrorStatus, Point, Protocol, Rect, Size } from '../types.ts';
 import {
   MacContextMenu, MacMenu, MacMenuGroup, MacMenuItem, MacMenuSeparator,
 } from '../ui/MacMenu.tsx';
@@ -90,7 +91,8 @@ interface CanvasPanelProps {
   createInput: (mirror: Mirror, stage: HTMLDivElement, touches: TouchStore) => InputController;
   onSelect: (id: string) => void;
   onOpenAlone: (id: string) => void;
-  onAdd: (device: Device, start: boolean) => void;
+  /** `at` is the canvas point a device dragged from the sidebar was dropped on. */
+  onAdd: (device: Device, start: boolean, at?: Point) => void;
   onRemove: (id: string) => void;
   onBoot: (device: Device) => void;
   onStartMirroring: (device: Device) => void;
@@ -360,6 +362,29 @@ export function CanvasPanel(props: CanvasPanelProps) {
 
   const waiting = !ready || !connection || !protocol;
 
+  // A device dragged from the sidebar is added where it is dropped; anything else dropped here
+  // is a file for the selected device.
+  const onSurfaceDragOver = (event: ReactDragEvent<HTMLElement>) => {
+    if (!event.dataTransfer.types.includes(DEVICE_DRAG_TYPE)) {
+      media.onDragOver(event);
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+  const onSurfaceDrop = (event: ReactDragEvent<HTMLElement>) => {
+    const id = event.dataTransfer.getData(DEVICE_DRAG_TYPE);
+    if (!id) {
+      media.onDrop(event);
+      return;
+    }
+    event.preventDefault();
+    const device = byId.get(id);
+    if (!device || membersRef.current.some((member) => member.id === id)) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    onAdd(device, false, toCanvas(viewportRef.current, { x: event.clientX - bounds.left, y: event.clientY - bounds.top }));
+  };
+
   return (
     <section
       ref={surfaceRef}
@@ -370,8 +395,8 @@ export function CanvasPanel(props: CanvasPanelProps) {
       onPointerMove={onBackgroundMove}
       onPointerUp={onBackgroundUp}
       onPointerCancel={onBackgroundUp}
-      onDragOver={media.onDragOver}
-      onDrop={media.onDrop}
+      onDragOver={onSurfaceDragOver}
+      onDrop={onSurfaceDrop}
     >
       <MediaInput inputRef={mediaInputRef} media={media} />
       <div ref={worldRef} className="canvas-world">
@@ -711,6 +736,8 @@ const CanvasDevice = memo(function CanvasDevice({
   const onLabelDown = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     onSelect(id);
+    // Not every browser gives a clicked button the keyboard, and Delete here removes the device.
+    event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY, member, moved: false };
   };
@@ -843,7 +870,7 @@ const CanvasDevice = memo(function CanvasDevice({
               aria-label={`${name}, ${describeSystem(device)}${selected ? ', selected' : ''}`}
               aria-pressed={selected}
               aria-keyshortcuts="ArrowLeft ArrowRight Delete"
-              title={`${name}. Drag to move; arrow keys choose another device.`}
+              title={`${name}. Drag to move; arrow keys choose another device, Delete removes this one.`}
               onPointerDown={onLabelDown}
               onPointerMove={onLabelMove}
               onPointerUp={onLabelUp}

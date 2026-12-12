@@ -34,8 +34,10 @@ shows, which devices are on it and where, separately for each Mac it pairs with.
 
 - The first time it shows, the canvas takes the running devices. The + button beside the toolbar
   adds a running device, or starts a stopped simulator or emulator and adds it; a device's context
-  menu, in the sidebar or on its name, has Add to Canvas and Remove from Canvas. A device on the
-  canvas that is not running shows a Start button in its place.
+  menu, in the sidebar or on its name, has Add to Canvas and Remove from Canvas. A sidebar row
+  dragged onto the canvas is added where it is dropped, and Delete removes a device while its name
+  has the keyboard (after a click on the name; a click on the device itself gives the device the
+  keyboard). A device on the canvas that is not running shows a Start button in its place.
 - The canvas holds four devices. Neither the Mac app nor `tether serve` limits the streams one
   browser runs; each device on the canvas costs the Mac a capture and an encoder and the browser a
   decoder, so the page stops at the number the Grid shows at once.
