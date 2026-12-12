@@ -137,6 +137,13 @@ final class DeviceCanvasModel {
         if devices.selection == nil, let first = shownDevices.first { devices.selection = first.id }
     }
 
+    /// Leaves the canvas for one of its devices alone. The device stays on the canvas.
+    func openAlone(_ id: DeviceID) {
+        guard contains(id) else { return }
+        select(id)
+        hide()
+    }
+
     /// The window title's second line: "4 devices · Apple Watch Ultra".
     var subtitle: String {
         let count = shownDevices.count
@@ -214,6 +221,18 @@ final class DeviceCanvasModel {
     func select(_ id: DeviceID) {
         isRestoring = false
         if devices.selection != id { devices.selection = id }
+    }
+
+    /// Selects the device after the selected one (`offset` 1) or before it (-1), going around at
+    /// the ends; with nothing selected, the first or the last.
+    func selectNeighbour(offset: Int) {
+        let ids = shownDevices.map(\.id)
+        guard !ids.isEmpty else { return }
+        guard let selected = devices.selection, let index = ids.firstIndex(of: selected) else {
+            select(offset < 0 ? ids[ids.count - 1] : ids[0])
+            return
+        }
+        select(ids[((index + offset) % ids.count + ids.count) % ids.count])
     }
 
     /// A click on the canvas's empty space: no device is selected until one is clicked. The

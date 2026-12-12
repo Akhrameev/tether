@@ -3,7 +3,8 @@ import SwiftUI
 import TetherCore
 
 /// The device canvas's surface: the dotted background and one live mirror per device on it,
-/// each with its name above it, the selected one outlined and with a corner to resize it by.
+/// each with its name above it and a button beside the name that takes it off the canvas, the
+/// selected one outlined and with a corner to resize it by.
 ///
 /// The view owns the viewport. Panning and zooming change the model's viewport and move the
 /// mirror views here, in AppKit, without SwiftUI laying anything out; a mirror view is resized
@@ -55,6 +56,9 @@ final class DeviceCanvasNSView: NSView {
     private let grip = CanvasResizeGrip()
     private var drag: Drag?
     private var hasColors = false
+    /// The device the pointer is over, whose remove button shows as the selected device's does.
+    private var hovered: DeviceID?
+    private var hoverArea: NSTrackingArea?
     /// The mouse-down that last selected a device, so one click selects once.
     private var selectingEvent: TimeInterval?
     /// A pinch or scroll on the canvas is going on: its events keep coming here even when the
@@ -67,6 +71,8 @@ final class DeviceCanvasNSView: NSView {
         case move(DeviceID, last: CGPoint)
         /// Resizing by the corner; `offset` is from the pointer to the drawing's corner.
         case resize(DeviceID, offset: CGVector)
+        /// The mouse went down on a device's remove button; it acts when the mouse comes up on it.
+        case pressRemove(DeviceID)
     }
 
     init(model: DeviceCanvasModel) {
@@ -91,8 +97,8 @@ final class DeviceCanvasNSView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override var isFlipped: Bool { true }
-    /// The canvas takes the keyboard when a device's name is clicked, so that Delete then takes
-    /// the selected device off the canvas; a click on a device gives the keyboard to the device.
+    /// The canvas takes the keyboard when a device's name or the empty space is clicked, for
+    /// its own keys (see `keyDown`); a click on a device gives the keyboard to the device.
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -148,6 +154,8 @@ final class DeviceCanvasNSView: NSView {
         addSubview(mirrorView, positioned: .below, relativeTo: outline)
         addSubview(item.overlayHost, positioned: .below, relativeTo: outline)
         addSubview(item.label, positioned: .below, relativeTo: outline)
+        addSubview(item.removeButton, positioned: .below, relativeTo: outline)
+        item.removeButton.onPress = { [weak self] in self?.model.remove(id) }
         return item
     }
 
@@ -197,8 +205,68 @@ final class DeviceCanvasNSView: NSView {
             item.layout(in: frame, scale: viewport.zoom * placement.scale)
         }
         layoutSelection()
+        showRemoveButtons()
         CATransaction.commit()
         window?.invalidateCursorRects(for: self)
+    }
+
+    /// A device's remove button shows while the device is selected or under the pointer.
+    private func showRemoveButtons() {
+        for (id, item) in items {
+            item.removeButton.isHidden = item.label.isHidden || !(id == content.selection || id == hovered)
+        }
+    }
+
+    // MARK: Hovering
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self
+        )
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        setHovered(device(at: convert(event.locationInWindow, from: nil)))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        setHovered(nil)
+    }
+
+    private func setHovered(_ id: DeviceID?) {
+        guard hovered != id else { return }
+        hovered = id
+        showRemoveButtons()
+        window?.invalidateCursorRects(for: self)
+    }
+
+    /// The topmost device whose body, name or remove button a point in this view is on.
+    private func device(at location: CGPoint) -> DeviceID? {
+        order.reversed().first { id in
+            guard let item = items[id], !item.mirrorView.isHidden else { return false }
+            if item.nameRow.insetBy(dx: -4, dy: -4).contains(location) { return true }
+            return item.mirrorView.frame.contains(location) && item.contains(convert(location, to: item.mirrorView))
+        }
+    }
+
+    /// The device whose showing remove button a point in this view is on.
+    private func removeButton(at location: CGPoint) -> DeviceID? {
+        order.reversed().first { id in
+            guard let button = items[id]?.removeButton, !button.isHidden else { return false }
+            return button.frame.insetBy(dx: -2, dy: -2).contains(location)
+        }
+    }
+
+    /// The device whose name a point in this view is on.
+    private func name(at location: CGPoint) -> DeviceID? {
+        order.reversed().first { id in
+            guard let item = items[id], !item.label.isHidden else { return false }
+            return item.label.frame.contains(location)
+        }
     }
 
     private func layoutSelection() {
@@ -290,6 +358,7 @@ final class DeviceCanvasNSView: NSView {
         }
         if let event, gestureOnCanvas, [.magnify, .scrollWheel].contains(event.type) { return self }
         if !grip.isHidden, grip.frame.insetBy(dx: -4, dy: -4).contains(location) { return self }
+        if removeButton(at: location) != nil { return self }
         for id in order.reversed() {
             guard let item = items[id], !item.mirrorView.isHidden else { continue }
             if item.label.frame.contains(location) {
@@ -335,7 +404,11 @@ final class DeviceCanvasNSView: NSView {
             drag = .resize(id, offset: CGVector(dx: corner.x - location.x, dy: corner.y - location.y))
             return
         }
-        if let id = order.reversed().first(where: { items[$0]?.label.frame.contains(location) == true }) {
+        if let id = removeButton(at: location) {
+            drag = .pressRemove(id)
+            return
+        }
+        if let id = name(at: location) {
             window?.makeFirstResponder(self)
             drag = .move(id, last: location)
             NSCursor.closedHand.push()
@@ -358,7 +431,7 @@ final class DeviceCanvasNSView: NSView {
         case .resize(let id, let offset):
             let corner = CGPoint(x: location.x + offset.dx, y: location.y + offset.dy)
             model.resize(id, draggingBottomRightTo: model.viewport.canvasPoint(forView: corner))
-        case nil:
+        case .pressRemove, nil:
             return
         }
         layoutItems()
@@ -375,19 +448,27 @@ final class DeviceCanvasNSView: NSView {
             window?.makeFirstResponder(self)
             onDeselect()
         }
+        if case .pressRemove(let id) = drag, removeButton(at: convert(event.locationInWindow, from: nil)) == id {
+            model.remove(id)
+        }
         drag = nil
     }
 
     // MARK: Context menus
 
-    /// A right-click on a device's name offers to take it off the canvas, and one on the empty
-    /// space offers what the bar under the canvas does. A right-click on a device itself is the
-    /// device's: a long press where it lands.
+    /// A right-click on a device's name offers to show the device alone, to start it and to take
+    /// it off the canvas, and one on the empty space offers what the bar under the canvas does.
+    /// A right-click on a device itself is the device's: a long press where it lands.
     override func menu(for event: NSEvent) -> NSMenu? {
         let location = convert(event.locationInWindow, from: nil)
         let menu = NSMenu()
         menu.autoenablesItems = false
-        if let id = order.reversed().first(where: { items[$0]?.label.frame.contains(location) == true }) {
+        if let id = name(at: location) ?? removeButton(at: location) {
+            menu.addItem(CanvasMenuItem("Open Alone") { [model] in model.openAlone(id) })
+            if let device = model.devices.device(id), device.state == .shutdown, device.kind != .physical {
+                menu.addItem(CanvasMenuItem("Start") { [model] in model.devices.boot(id) })
+            }
+            menu.addItem(.separator())
             menu.addItem(CanvasMenuItem("Remove from Canvas") { [model] in model.remove(id) })
             return menu
         }
@@ -422,16 +503,35 @@ final class DeviceCanvasNSView: NSView {
 
     // MARK: Keyboard
 
-    /// Delete takes the selected device off the canvas. It gets here only while the canvas has
-    /// the keyboard (after a click on a device's name); a device that has it types it.
+    /// The canvas's keys, which get here only while the canvas has the keyboard (after a click on
+    /// a device's name or on the empty space); a device that has it types them. Delete takes the
+    /// selected device off the canvas, the arrow keys select the device before or after it, and
+    /// Return or Space gives the keyboard to the selected device.
     override func keyDown(with event: NSEvent) {
-        let isPlain = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
-        let isDelete = event.specialKey == .delete || event.specialKey == .deleteForward
-        guard isPlain, isDelete, let id = content.selection, model.contains(id) else {
+        guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty else {
             super.keyDown(with: event)
             return
         }
-        model.remove(id)
+        switch event.specialKey {
+        case .delete, .deleteForward:
+            guard let id = content.selection, model.contains(id) else { break }
+            model.remove(id)
+            return
+        case .leftArrow, .upArrow:
+            model.selectNeighbour(offset: -1)
+            return
+        case .rightArrow, .downArrow:
+            model.selectNeighbour(offset: 1)
+            return
+        default:
+            let isReturn = [.carriageReturn, .enter, .newline].contains(event.specialKey)
+            guard isReturn || event.charactersIgnoringModifiers == " ",
+                  let view = content.selection.flatMap({ items[$0] })?.mirrorView, !view.isHidden
+            else { break }
+            window?.makeFirstResponder(view)
+            return
+        }
+        super.keyDown(with: event)
     }
 
     // MARK: Devices dragged from the sidebar
@@ -462,6 +562,7 @@ final class DeviceCanvasNSView: NSView {
         super.resetCursorRects()
         for item in items.values where !item.mirrorView.isHidden {
             addCursorRect(item.label.frame, cursor: .openHand)
+            if !item.removeButton.isHidden { addCursorRect(item.removeButton.frame, cursor: .arrow) }
         }
         if !grip.isHidden {
             addCursorRect(grip.frame.insetBy(dx: -4, dy: -4), cursor: .frameResize(position: .bottomRight, directions: .all))
@@ -516,6 +617,7 @@ extension DeviceCanvasNSView {
         let mirrorView = MirrorNSView()
         let overlayHost = CanvasOverlayHost(rootView: AnyView(EmptyView()))
         let label = CanvasNameLabel()
+        let removeButton = CanvasRemoveButton()
         /// The mirror this item is a viewer of. Every device on the canvas is shown, so every one
         /// keeps its mirror connected.
         private var viewing: MirrorModel?
@@ -557,6 +659,7 @@ extension DeviceCanvasNSView {
             overlayHost.rootView = member.overlay
             hasOverlay = member.hasOverlay
             label.update(name: member.device.name, isSelected: isSelected, canvas: canvas)
+            removeButton.setAccessibilityLabel("Remove \(member.device.name) from Canvas")
         }
 
         func setDepth(_ depth: CGFloat) {
@@ -565,6 +668,7 @@ extension DeviceCanvasNSView {
             mirrorView.layer?.zPosition = depth * 3
             overlayHost.layer?.zPosition = depth * 3 + 1
             label.layer?.zPosition = depth * 3 + 2
+            removeButton.layer?.zPosition = depth * 3 + 2
         }
 
         /// View points around the drawing that its view also covers, so the device's shadow is
@@ -593,6 +697,8 @@ extension DeviceCanvasNSView {
             let labelWidth = min(labelSize.width, max(drawing.width, 220))
             label.frame = CGRect(x: drawing.midX - labelWidth / 2, y: drawing.minY - labelSize.height - 8,
                                  width: labelWidth, height: labelSize.height)
+            let side = CanvasRemoveButton.size
+            removeButton.frame = CGRect(x: label.frame.maxX + 5, y: label.frame.midY - side / 2, width: side, height: side)
             let overlaySize = hasOverlay ? overlayHost.fittingSize : .zero
             overlayHost.isHidden = overlaySize.width < 1 || overlaySize.height < 1
             if !overlayHost.isHidden {
@@ -607,7 +713,11 @@ extension DeviceCanvasNSView {
             mirrorView.isHidden = true
             overlayHost.isHidden = true
             label.isHidden = true
+            removeButton.isHidden = true
         }
+
+        /// The name and the remove button beside it, in the canvas view.
+        var nameRow: CGRect { label.frame.union(removeButton.frame) }
 
         /// Whether a point in the mirror view is on the device (its body, side buttons included)
         /// rather than the empty corners of its view.
@@ -624,6 +734,7 @@ extension DeviceCanvasNSView {
             mirrorView.removeFromSuperview()
             overlayHost.removeFromSuperview()
             label.removeFromSuperview()
+            removeButton.removeFromSuperview()
         }
     }
 }
@@ -698,6 +809,53 @@ final class CanvasNameLabel: NSView {
         let height = text.fittingSize.height
         text.frame = CGRect(x: Self.padding.width, y: (bounds.height - height) / 2,
                             width: max(0, bounds.width - 2 * Self.padding.width), height: height)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// The small round button beside a device's name that takes the device off the canvas. The
+/// canvas draws it for the selected device and the one under the pointer, and takes its clicks.
+final class CanvasRemoveButton: NSView {
+    static let size: CGFloat = 18
+
+    /// Called when the button is pressed through Accessibility; the canvas handles the mouse.
+    var onPress: () -> Void = {}
+    private let symbol = NSImageView()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        isHidden = true
+        let configuration = NSImage.SymbolConfiguration(pointSize: 8, weight: .bold)
+        symbol.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(configuration)
+        symbol.contentTintColor = .secondaryLabelColor
+        symbol.imageScaling = .scaleNone
+        addSubview(symbol)
+        toolTip = "Remove from Canvas"
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.quaternarySystemFill.cgColor
+        layer?.cornerRadius = bounds.height / 2
+    }
+
+    override func layout() {
+        super.layout()
+        symbol.frame = bounds
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onPress()
+        return true
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }

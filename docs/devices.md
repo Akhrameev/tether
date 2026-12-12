@@ -76,10 +76,16 @@ compact window have no canvas.
   menu add more: a running device is added as it is, and a stopped simulator or emulator chosen
   from + is started and added. A device dragged from the sidebar onto the canvas is added where
   it is dropped. A device on the list that is not running shows Start. Remove from Canvas takes
-  one off: it is in the same menus and in the one a right-click on the device's name opens.
-  Delete does the same after a click on the name (a click on the device itself gives it the
-  keyboard, and Delete is then typed on it). A device that no longer exists drops off by itself.
-  A right-click on the empty space offers Add Device, Arrange Devices and Zoom to Fit.
+  one off: it is in the same menus, and the small button beside the name of the selected device,
+  or of the one under the pointer, does the same. A device that no longer exists drops off by
+  itself.
+- **Menus and keys.** A right-click on a device's name offers Open Alone, which leaves the canvas
+  for that device, Start for a stopped simulator or emulator, and Remove from Canvas; a
+  right-click on the empty space offers Add Device, Arrange Devices and Zoom to Fit. After a click
+  on a name or on the empty space the canvas has the keyboard: Delete removes the selected device,
+  the arrow keys select the one before or after it, and Return or Space gives the keyboard to the
+  selected device. A click on a device itself also gives it the keyboard, and keys are then typed
+  on it.
 - **Layout.** Arrange (beside +, or View > Arrange Devices) puts the devices in one row at their
   relative physical sizes with even gaps. Drag a device's name to move it; drag the handle at the
   selected device's corner to resize it, keeping its proportions. Turning or folding a device

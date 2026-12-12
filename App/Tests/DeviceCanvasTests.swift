@@ -193,6 +193,26 @@ struct DeviceCanvasModelTests {
         #expect(devices.selection == "a")
     }
 
+    @Test func theArrowKeysGoAroundTheDevicesAndOpenAloneLeavesTheCanvas() {
+        let (devices, canvas) = make()
+        canvas.add("a")
+        canvas.add("b")
+        canvas.select("a")
+        canvas.selectNeighbour(offset: 1)
+        #expect(devices.selection == "b")
+        canvas.selectNeighbour(offset: 1)
+        #expect(devices.selection == "a")
+        canvas.selectNeighbour(offset: -1)
+        #expect(devices.selection == "b")
+        canvas.deselect()
+        canvas.selectNeighbour(offset: 1)
+        #expect(devices.selection == "a")
+        canvas.openAlone("b")
+        #expect(!canvas.isShown)
+        #expect(devices.selection == "b")
+        #expect(canvas.members == ["a", "b"])
+    }
+
     @Test func offersRunningDevicesThenStoppedOnesToStart() {
         let (_, canvas) = make()
         canvas.add("a")
