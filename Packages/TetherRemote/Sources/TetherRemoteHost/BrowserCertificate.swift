@@ -12,9 +12,9 @@ import TetherRemoteKit
 /// certificate buys is a secure context (browsers decode video only on secure pages) and a
 /// connection nobody on the network can read or change once the fingerprint was checked.
 ///
-/// It names the Mac's local host name (`name.local`) and `localhost`, is valid for 397 days (the
-/// longest browsers accept for a server certificate) and is made again, with the same key, when
-/// the name changes or it nears its end. The DER is written here and signed with CryptoKit: a
+/// It names the Mac's local host name (`name.local`), its MagicDNS name while Tailscale is allowed,
+/// and `localhost`, is valid for 397 days (the longest browsers accept for a server certificate)
+/// and is made again, with the same key, when it does not name all of them or it nears its end. The DER is written here and signed with CryptoKit: a
 /// certificate this simple does not justify a dependency.
 struct BrowserCertificate: Sendable, Equatable {
     /// How long a new certificate is valid, counting from a day before it was made.
@@ -130,17 +130,28 @@ struct BrowserCertificateStore: Sendable {
         var notAfter: Date
     }
 
-    /// The certificate kept for `dnsNames`, or a new one, made with the kept key when there is one
-    /// and saved before it is returned. Throws when the store cannot be read or written.
+    /// The certificate kept, when it names every one of `dnsNames` (it may name more: turning
+    /// Tailscale off keeps the certificate that names the Mac's MagicDNS name, so its fingerprint
+    /// stays), or a new one for exactly `dnsNames`, made with the kept key when there is one and
+    /// saved before it is returned. Throws when the store cannot be read or written.
     func certificate(for dnsNames: [String], now: Date = Date()) throws -> BrowserCertificate {
+        try certificateNoting(for: dnsNames, now: now).certificate
+    }
+
+    /// `certificate(for:now:)`, with the fingerprint of the certificate kept before when a new one
+    /// replaced it (nil when it was kept, or there was none).
+    func certificateNoting(for dnsNames: [String], now: Date = Date()) throws -> (certificate: BrowserCertificate, replaced: String?) {
         // A store that cannot be read is an error; a record that does not decode is replaced.
         let record = try store.data(for: Self.account).flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
         let keptKey = record.flatMap { try? P256.Signing.PrivateKey(rawRepresentation: $0.privateKey) }
-        if let record, let keptKey, record.dnsNames == dnsNames, record.notAfter.timeIntervalSince(now) > BrowserCertificate.renewalMargin,
+        if let record, let keptKey, Set(record.dnsNames).isSuperset(of: dnsNames),
+           record.notAfter.timeIntervalSince(now) > BrowserCertificate.renewalMargin,
            Self.certificate(record.certificate, matches: keptKey)
         {
-            return BrowserCertificate(der: record.certificate, privateKey: keptKey, dnsNames: record.dnsNames, notAfter: record.notAfter)
+            let kept = BrowserCertificate(der: record.certificate, privateKey: keptKey, dnsNames: record.dnsNames, notAfter: record.notAfter)
+            return (kept, nil)
         }
+        let replaced = record.map { BrowserCertificate.formatFingerprint(Data(SHA256.hash(data: $0.certificate))) }
         let issued = try BrowserCertificate.issue(
             privateKey: keptKey ?? P256.Signing.PrivateKey(), dnsNames: dnsNames, commonName: commonName, now: now
         )
@@ -148,7 +159,7 @@ struct BrowserCertificateStore: Sendable {
             privateKey: issued.privateKey.rawRepresentation, certificate: issued.der, dnsNames: issued.dnsNames, notAfter: issued.notAfter
         )
         try store.setCodable(updated, for: Self.account)
-        return issued
+        return (issued, replaced)
     }
 
     /// Whether `der` parses as a certificate whose public key is `key`'s.

@@ -14,8 +14,14 @@ struct BrowserNetwork {
     let loop: BrowserLoopback
     let access: BrowserNetworkAccess
 
-    init(localHostName: (@Sendable () -> String?)? = nil, store: any RemoteSecureStore = MemorySecureStore()) async throws {
-        loop = try await BrowserLoopback(allowsBrowserNetwork: true, localHostName: localHostName, store: store)
+    init(
+        localHostName: (@Sendable () -> String?)? = nil, store: any RemoteSecureStore = MemorySecureStore(),
+        allowsLocalNetwork: Bool = true, allowsTailscale: Bool = false, tailnet: TailnetNameResolver? = nil
+    ) async throws {
+        loop = try await BrowserLoopback(
+            allowsBrowserNetwork: allowsLocalNetwork, localHostName: localHostName, store: store, allowsTailscale: allowsTailscale,
+            tailnet: tailnet
+        )
         let server = loop.server
         try await eventually("the page to be served on the network") { server.browserNetworkStatus.isRunning }
         guard case .running(let access) = server.browserNetworkStatus else { throw TestFailure("\(server.browserNetworkStatus)") }
@@ -201,6 +207,9 @@ struct BrowserNetworkTests {
         guard case .running(let access) = network.server.browserNetworkStatus else { throw TestFailure("not running") }
         #expect(access.pageURL?.host() == "renamed-mac.local")
         #expect(network.server.browserNetworkCertificate?.dnsNames == ["renamed-mac.local", "localhost"])
+        // The status names the certificate it replaced, so the person knows browsers warn again.
+        #expect(access.replacedFingerprint == network.access.certificateFingerprint)
+        #expect(network.access.replacedFingerprint == nil)
         let page = try await HTTPReply.fetch(
             "GET / HTTP/1.1\r\nHost: renamed-mac.local:\(access.port)\r\n\r\n", port: access.port,
             using: NWParameters(tls: BrowserNetwork.tls(pinning: access.certificateFingerprint), tcp: NWProtocolTCP.Options())

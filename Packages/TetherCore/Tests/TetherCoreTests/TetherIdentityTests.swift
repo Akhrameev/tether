@@ -27,6 +27,7 @@ struct TetherIdentityTests {
             == "/Users/a/Library/Application Support/Tether/Remote Control/")
         #expect(release.remoteBrowserPort == 48631)
         #expect(release.remoteBrowserSecurePort == 48633)
+        #expect(release.remoteCompanionPort == 48637)
     }
 
     @Test func aDebugBuildHasItsOwn() {
@@ -51,11 +52,13 @@ struct TetherIdentityTests {
         #expect(debug.remoteBrowserPort == 48632)
         #expect(debug.remoteBrowserPort != TetherIdentity.release.remoteBrowserPort)
         #expect(debug.remoteBrowserSecurePort == 48634)
+        #expect(debug.remoteCompanionPort == 48638)
         let ports: Set = [
-            debug.remoteBrowserPort, debug.remoteBrowserSecurePort,
+            debug.remoteBrowserPort, debug.remoteBrowserSecurePort, debug.remoteCompanionPort,
             TetherIdentity.release.remoteBrowserPort, TetherIdentity.release.remoteBrowserSecurePort,
+            TetherIdentity.release.remoteCompanionPort,
         ]
-        #expect(ports.count == 4)
+        #expect(ports.count == 6)
     }
 
     @Test func otherBundlesAreTheRelease() {

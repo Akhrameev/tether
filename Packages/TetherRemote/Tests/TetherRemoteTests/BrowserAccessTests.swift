@@ -21,7 +21,7 @@ struct BrowserLoopback {
         browserPort: NWEndpoint.Port = .any, allowedHosts: [String] = [], allowsBrowserNetwork: Bool = false,
         browserNetworkPort: NWEndpoint.Port = .any, localHostName: (@Sendable () -> String?)? = nil,
         store: any RemoteSecureStore = MemorySecureStore(), toolRunner: (any RemoteToolRunner)? = nil,
-        agents: AgentActivityFeed? = nil
+        agents: AgentActivityFeed? = nil, allowsTailscale: Bool = false, tailnet: TailnetNameResolver? = nil
     ) async throws {
         registry = DeviceRegistry(backends: [FakeBackend()])
         await registry.start()
@@ -54,8 +54,10 @@ struct BrowserLoopback {
         server = try RemoteControlServer(
             registry: registry, store: store, hostName: "Test Mac", advertises: false, browserPort: browserPort, webRoot: webRoot,
             browserAllowedHosts: allowedHosts, allowsBrowserNetwork: allowsBrowserNetwork, browserNetworkPort: browserNetworkPort,
-            localHostName: localHostName ?? { "test-mac.local" }, toolRunner: toolRunner, agents: agents
+            allowsTailscale: allowsTailscale, localHostName: localHostName ?? { "test-mac.local" }, toolRunner: toolRunner,
+            agents: agents
         )
+        server.useTailnetResolver(tailnet ?? .fake(addresses: []))
         try await server.start()
         guard case .running(let pageURL) = server.browserStatus, let port = pageURL.port else {
             throw TestFailure("browser access did not start: \(server.browserStatus)")

@@ -143,8 +143,13 @@ struct BrowserHostsTests {
 
     private let names = LocalNetworkNames(localHostName: "Test-Mac.local", addresses: ["192.0.2.4", "[fd00::4]"])
 
+    /// The page server's rules with only the local network allowed.
+    private func localOnly(_ names: LocalNetworkNames) -> NetworkReach {
+        NetworkReach(local: names, allowsLocalNetwork: true, allowsTailscale: false)
+    }
+
     private func networkHost(_ text: String, port: UInt16 = 48634) -> BrowserHosts.Authority? {
-        BrowserHosts.allowedNetworkHost(text, port: port, names: names, extra: listed)
+        BrowserHosts.allowedNetworkHost(text, port: port, reach: localOnly(names), extra: listed)
     }
 
     private func networkOrigin(_ origins: [String], host text: String, port: UInt16 = 48634) throws -> Bool {
@@ -178,12 +183,12 @@ struct BrowserHostsTests {
         }
         // The addresses are those of the moment: one that is gone no longer counts.
         let later = LocalNetworkNames(localHostName: "test-mac.local", addresses: ["192.0.2.9"])
-        #expect(BrowserHosts.allowedNetworkHost("192.0.2.4:48634", port: 48634, names: later, extra: []) == nil)
-        #expect(BrowserHosts.allowedNetworkHost("192.0.2.9:48634", port: 48634, names: later, extra: []) != nil)
+        #expect(BrowserHosts.allowedNetworkHost("192.0.2.4:48634", port: 48634, reach: localOnly(later), extra: []) == nil)
+        #expect(BrowserHosts.allowedNetworkHost("192.0.2.9:48634", port: 48634, reach: localOnly(later), extra: []) != nil)
         // A Mac without a local host name still answers to its addresses.
         let unnamed = LocalNetworkNames(localHostName: nil, addresses: ["192.0.2.4"])
-        #expect(BrowserHosts.allowedNetworkHost("192.0.2.4:48634", port: 48634, names: unnamed, extra: []) != nil)
-        #expect(BrowserHosts.allowedNetworkHost(".local:48634", port: 48634, names: unnamed, extra: []) == nil)
+        #expect(BrowserHosts.allowedNetworkHost("192.0.2.4:48634", port: 48634, reach: localOnly(unnamed), extra: []) != nil)
+        #expect(BrowserHosts.allowedNetworkHost(".local:48634", port: 48634, reach: localOnly(unnamed), extra: []) == nil)
     }
 
     @Test func theNetworkListenerTakesOnlyItsOwnHTTPSOrigin() throws {

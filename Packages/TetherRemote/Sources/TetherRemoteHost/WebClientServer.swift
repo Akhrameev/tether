@@ -50,11 +50,13 @@ final class WebClientServer: Sendable {
         /// Plain HTTP on the loopback interface, from loopback addresses only. `Host` and `Origin`
         /// follow `BrowserHosts.allowedHost` and `isAllowedOrigin`.
         case loopback
-        /// HTTPS on every interface, from loopback and local network addresses only (the rule
-        /// `remoteIsLocalNetworkAddress` applies to iPhones). `Host` and `Origin` follow
-        /// `BrowserHosts.allowedNetworkHost` and `isAllowedNetworkOrigin`, with the names
-        /// `names` returns, read on every request.
-        case localNetwork(tls: NWProtocolTLS.Options, names: @Sendable () -> LocalNetworkNames)
+        /// HTTPS on every interface, for other machines on the local network, on a Tailscale
+        /// tailnet or both: `reach` says which and under which names, and is read for every
+        /// connection and request (see `NetworkReach`). `Host` and `Origin` follow
+        /// `BrowserHosts.allowedNetworkHost` and `isAllowedNetworkOrigin`. The system refuses
+        /// routed peers itself when `acceptsLocalOnly` was true at the start; a change of
+        /// permissions needs a new server.
+        case network(tls: NWProtocolTLS.Options, reach: @Sendable () -> NetworkReach)
     }
 
     /// The most connections still sending their request (or, over HTTPS, still in the TLS
@@ -140,7 +142,7 @@ final class WebClientServer: Sendable {
         do {
             let parameters = switch scope {
             case .loopback: BrowserAccess.loopbackParameters()
-            case .localNetwork(let tls, _): BrowserAccess.localNetworkParameters(tls: tls)
+            case .network(let tls, let reach): BrowserAccess.networkParameters(tls: tls, acceptLocalOnly: reach().acceptsLocalOnly)
             }
             listener = try NWListener(using: parameters, on: requestedPort)
         } catch {
@@ -170,16 +172,16 @@ final class WebClientServer: Sendable {
 
     // MARK: Connections
 
-    /// Whether a peer at `address` may connect in this scope.
-    private func admits(_ address: String) -> Bool {
+    /// Whether the peer at `address` of `connection` may connect in this scope.
+    private func admits(_ address: String, on connection: NWConnection) -> Bool {
         switch scope {
         case .loopback: BrowserAccess.isLoopbackAddress(address)
-        case .localNetwork: remoteIsLocalNetworkAddress(address: address)
+        case .network(_, let reach): reach().admits(peer: address, localEndpoint: BrowserAccess.localAddress(of: connection))
         }
     }
 
     private func serve(_ connection: NWConnection) {
-        guard let address = BrowserAccess.remoteAddress(of: connection), admits(address) else {
+        guard let address = BrowserAccess.remoteAddress(of: connection), admits(address, on: connection) else {
             connection.cancel()
             return
         }
@@ -350,7 +352,7 @@ final class WebClientServer: Sendable {
         let listeningPort = port ?? requestedPort.rawValue
         let allowedHost: BrowserHosts.Authority? = switch scope {
         case .loopback: BrowserHosts.allowedHost(hosts[0], extra: extra)
-        case .localNetwork(_, let names): BrowserHosts.allowedNetworkHost(hosts[0], port: listeningPort, names: names(), extra: extra)
+        case .network(_, let reach): BrowserHosts.allowedNetworkHost(hosts[0], port: listeningPort, reach: reach(), extra: extra)
         }
         guard let host = allowedHost else { return .respond(.error(403, "Forbidden")) }
 
@@ -365,7 +367,7 @@ final class WebClientServer: Sendable {
             }
             let originAllowed = switch scope {
             case .loopback: BrowserHosts.isAllowedOrigin(values("Origin"), host: host, extra: extra)
-            case .localNetwork: BrowserHosts.isAllowedNetworkOrigin(values("Origin"), host: host, port: listeningPort)
+            case .network: BrowserHosts.isAllowedNetworkOrigin(values("Origin"), host: host, port: listeningPort)
             }
             guard originAllowed else { return .respond(.error(403, "Forbidden")) }
             guard let upstream = upstream() else { return .respond(.error(503, "Service Unavailable")) }
@@ -377,7 +379,7 @@ final class WebClientServer: Sendable {
             return .relay(head: Data((replayed.joined(separator: "\r\n") + "\r\n\r\n").utf8), upstream: upstream)
         }
 
-        let pagePolicy: String = if case .localNetwork = scope {
+        let pagePolicy: String = if case .network = scope {
             BrowserHosts.contentSecurityPolicy(host: host, extra: [], secureOnly: true)
         } else {
             BrowserHosts.contentSecurityPolicy(host: host, extra: extra)

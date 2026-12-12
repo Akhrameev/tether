@@ -24,11 +24,12 @@ public enum BrowserAccessStatus: Sendable, Equatable {
     }
 }
 
-/// Whether other machines on the local network can open the page over HTTPS, which the person
-/// turns on separately (`RemoteControlServer.setAllowsBrowserNetwork(_:)`). It needs browser
+/// Whether other machines can open the page over HTTPS: on the local network
+/// (`RemoteControlServer.setAllowsBrowserNetwork(_:)`), on a Tailscale tailnet
+/// (`setAllowsTailscale(_:)`), or both, which the person turns on separately. It needs browser
 /// access running, and failing leaves browser access on this Mac as it is.
 public enum BrowserNetworkStatus: Sendable, Equatable {
-    /// Not allowed, or browser access is not running.
+    /// Neither is allowed, or browser access is not running.
     case off
     case starting
     case running(BrowserNetworkAccess)
@@ -41,26 +42,42 @@ public enum BrowserNetworkStatus: Sendable, Equatable {
     }
 }
 
-/// How other machines on the local network reach the page while that runs.
+/// How other machines reach the page while that runs.
 public struct BrowserNetworkAccess: Sendable, Equatable {
     /// The HTTPS port.
     public var port: UInt16
-    /// `https://<name>.local:<port>/` first, then the same with each of the Mac's IPv4 addresses on
-    /// the local network, for devices that do not resolve `.local` names. Refreshed as they change.
+    /// While the local network is allowed: `https://<name>.local:<port>/` first, then the same with
+    /// each of the Mac's IPv4 addresses on the local network, for devices that do not resolve
+    /// `.local` names. Refreshed as they change.
     public var pageURLs: [URL]
+    /// While Tailscale is allowed: `https://<MagicDNS name>:<port>/` when the name is known, then
+    /// the same with each of the Mac's tailnet IPv4 addresses. Empty while the Mac is on no
+    /// tailnet. Refreshed as they change.
+    public var tailnetPageURLs: [URL]
     /// The SHA-256 fingerprint of the certificate the page is served with, as browsers show it
     /// (upper-case hex pairs separated by spaces). The browser warns about the certificate the
     /// first time; the person compares this with the fingerprint on its warning page.
     public var certificateFingerprint: String
+    /// The fingerprint of the certificate this one replaced since the server started, when it had
+    /// to be made again (the Mac was renamed, or Tailscale gave it a name the old one did not
+    /// cover). Browsers that accepted the old one warn again.
+    public var replacedFingerprint: String?
 
-    public init(port: UInt16, pageURLs: [URL], certificateFingerprint: String) {
+    public init(
+        port: UInt16, pageURLs: [URL], tailnetPageURLs: [URL] = [], certificateFingerprint: String, replacedFingerprint: String? = nil
+    ) {
         self.port = port
         self.pageURLs = pageURLs
+        self.tailnetPageURLs = tailnetPageURLs
         self.certificateFingerprint = certificateFingerprint
+        self.replacedFingerprint = replacedFingerprint
     }
 
-    /// The address to show first.
-    public var pageURL: URL? { pageURLs.first }
+    /// The address to show first: on the local network, else on the tailnet.
+    public var pageURL: URL? { pageURLs.first ?? tailnetPageURLs.first }
+
+    /// The address to show first for machines on the tailnet.
+    public var tailnetPageURL: URL? { tailnetPageURLs.first }
 }
 
 /// The rules that keep browser access to this Mac: both listeners take connections only on the
@@ -68,9 +85,9 @@ public struct BrowserNetworkAccess: Sendable, Equatable {
 /// Mac connects from there too); the page server answers only under the host names
 /// `BrowserHosts` allows and relays a WebSocket upgrade only from the page's own origin; and the
 /// internal WebSocket listener takes only upgrades the page server relayed. When the person allows
-/// the local network, a second page server listens on every interface, over TLS 1.3 with Tether's
-/// own certificate, takes connections only from local network addresses and answers only under
-/// this Mac's own names. None of this is authentication: a browser still pairs with a code and
+/// the local network or Tailscale, a second page server listens on every interface, over TLS 1.3
+/// with Tether's own certificate, takes connections only from the peers `NetworkReach` admits and
+/// answers only under this Mac's own names. None of this is authentication: a browser still pairs with a code and
 /// proves its key like any other client.
 enum BrowserAccess {
     /// The largest WebSocket message the host accepts from a browser. Protocol frames are at most
@@ -123,6 +140,17 @@ enum BrowserAccess {
         }
     }
 
+    /// The address an accepted connection arrived on, without the port, when the system says.
+    static func localAddress(of connection: NWConnection) -> String? {
+        guard case .hostPort(let host, _) = connection.currentPath?.localEndpoint else { return nil }
+        return switch host {
+        case .ipv4(let address): "\(address)"
+        case .ipv6(let address): "\(address)"
+        case .name: nil
+        @unknown default: nil
+        }
+    }
+
     /// Plain TCP on the loopback interface only.
     static func loopbackParameters() -> NWParameters {
         let tcp = NWProtocolTCP.Options()
@@ -146,12 +174,14 @@ enum BrowserAccess {
         return tls
     }
 
-    /// TCP with `tls` on every interface, accepting only peers on the local network.
-    static func localNetworkParameters(tls: NWProtocolTLS.Options) -> NWParameters {
+    /// TCP with `tls` on every interface, for the network page server. With `acceptLocalOnly` the
+    /// system refuses routed peers; without it (Tailscale is allowed, and tailnet peers are
+    /// routed) `NetworkReach.admits` does that for local peers.
+    static func networkParameters(tls: NWProtocolTLS.Options, acceptLocalOnly: Bool) -> NWParameters {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let parameters = NWParameters(tls: tls, tcp: tcp)
-        parameters.acceptLocalOnly = true
+        parameters.acceptLocalOnly = acceptLocalOnly
         return parameters
     }
 

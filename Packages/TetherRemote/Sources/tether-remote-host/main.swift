@@ -43,6 +43,9 @@ let usage = """
                              HTTPS port), with a certificate the host makes and keeps with
                              its key; prints the address and the certificate's fingerprint.
                              Implies --browser
+      --tailscale            also let machines on this Mac's Tailscale tailnet connect:
+                             iPhones and iPads by address, and with --browser, browsers at
+                             https://<MagicDNS name>:<port>/ over HTTPS as above
       --state-dir <dir>      where the host key and paired devices are kept
                              (default: ~/Library/Application Support/Tether/remote-host)
       --keychain             keep them in the login Keychain instead, as a release does
@@ -64,6 +67,7 @@ struct Options {
     var browserPort: NWEndpoint.Port?
     var browserHosts: [String] = []
     var browserNetworkPort: NWEndpoint.Port?
+    var tailscale = false
     var stateDir: URL?
     var keychain = false
     var verbose = false
@@ -134,6 +138,7 @@ func parse(_ arguments: [String]) -> Options {
             } else {
                 options.browserNetworkPort = RemoteControlServer.defaultBrowserNetworkPort
             }
+        case "--tailscale": options.tailscale = true
         case "--browser-host":
             let entry = value(argument)
             guard BrowserHostName(parsing: entry) != nil else { fail("not a host name: \(entry)") }
@@ -257,7 +262,8 @@ func describe(_ status: BrowserNetworkStatus) -> String {
     case .off: "network: off"
     case .starting: "network: starting"
     case .running(let access):
-        "network: running page=\(access.pageURLs.map(\.absoluteString).joined(separator: " "))\n"
+        "network: running page=\(access.pageURLs.map(\.absoluteString).joined(separator: " "))"
+            + " tailnet=\(access.tailnetPageURLs.map(\.absoluteString).joined(separator: " "))\n"
             + "network: certificate SHA-256 fingerprint \(access.certificateFingerprint)"
     case .failed(let message): "network: failed \(message)"
     }
@@ -342,6 +348,7 @@ func run(_ options: Options) async {
             browserPort: options.browserPort, browserAllowedHosts: options.browserHosts,
             allowsBrowserNetwork: options.browserNetworkPort != nil,
             browserNetworkPort: options.browserNetworkPort ?? RemoteControlServer.defaultBrowserNetworkPort,
+            allowsTailscale: options.tailscale,
             toolRunner: demoTools, agents: agents, log: log,
             logsStreamStatistics: verbose
         )
@@ -382,7 +389,18 @@ func run(_ options: Options) async {
             }
         }
     }
-    if options.browserNetworkPort != nil {
+    if options.tailscale {
+        Task {
+            for await names in server.tailnetUpdates() {
+                if names.isAvailable {
+                    say("tailscale: \(([names.magicDNSName].compactMap(\.self) + names.addresses).joined(separator: " "))")
+                } else {
+                    say("tailscale: this Mac is on no tailnet now")
+                }
+            }
+        }
+    }
+    if options.browserNetworkPort != nil || (options.tailscale && options.browserPort != nil) {
         // Every change, from the status now on: starting, then running or failed.
         Task {
             for await status in server.browserNetworkStatusUpdates() {

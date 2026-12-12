@@ -31,7 +31,8 @@ public enum RemoteCloseReason: Sendable, Equatable {
 public enum RemoteSessionError: Error, LocalizedError, Equatable {
     case closed(RemoteCloseReason)
     case timedOut
-    /// The address is not on the local network; remote control does not leave it.
+    /// The address is neither on the local network nor on a Tailscale tailnet; remote control
+    /// goes nowhere else.
     case notLocalNetwork
     case failed(RemoteError)
     case unexpectedReply
@@ -40,7 +41,7 @@ public enum RemoteSessionError: Error, LocalizedError, Equatable {
         switch self {
         case .closed(let reason): reason.message
         case .timedOut: "The Mac did not answer in time."
-        case .notLocalNetwork: "That Mac is not on this local network."
+        case .notLocalNetwork: "That Mac is not on this local network or your tailnet."
         case .failed(let error): error.message
         case .unexpectedReply: "The Mac sent an unexpected reply."
         }
@@ -102,7 +103,10 @@ public final class RemoteSession: Sendable {
     ) async throws -> RemoteSession {
         let channel = channel ?? RemoteChannel(connection: NWConnection(to: endpoint, using: RemoteChannel.parameters()))
         try await channel.start(timeout: timeout)
-        guard let address = channel.remoteAddress, remoteIsLocalNetworkAddress(address: address) else {
+        // The Mac admits a tailnet address only while it allows Tailscale; this side need not ask.
+        guard let address = channel.remoteAddress,
+              remoteIsLocalNetworkAddress(address: address) || remoteIsTailscaleAddress(address: address)
+        else {
             channel.close()
             throw RemoteSessionError.notLocalNetwork
         }

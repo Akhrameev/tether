@@ -241,25 +241,26 @@ enum BrowserHosts {
 
     // MARK: The local network listener
 
-    /// The `Host` rule of the HTTPS listener other machines on the local network use (see
-    /// `WebClientServer.Scope.localNetwork`). The parsed header if it is allowed, else nil.
+    /// The `Host` rule of the HTTPS listener other machines use (see
+    /// `WebClientServer.Scope.network`). The parsed header if it is allowed, else nil.
     ///
-    /// The host must be one this Mac answers to: its `.local` name, one of its interface addresses
-    /// now, a loopback name, or a listed name (whose port, if the entry gives one, must be this
-    /// listener's). Any other name is refused, which keeps the defence against DNS rebinding: a
-    /// web page that points its own name at this Mac cannot get its name past this rule. The port
-    /// must be the listener's own. A `Host` without one means 443, except with a loopback name:
-    /// browsers always send a port that is not the scheme's default, and some other clients on
-    /// this Mac (Network.framework's WebSocket client among them) leave it out.
-    static func allowedNetworkHost(_ header: String, port: UInt16, names: LocalNetworkNames, extra: [BrowserHostName]) -> Authority? {
+    /// The host must be one this Mac answers to under the permissions in `reach`: its `.local`
+    /// name or one of its local addresses now when the local network is allowed, its MagicDNS name
+    /// or one of its tailnet addresses when Tailscale is; or a loopback name, or a listed name
+    /// (whose port, if the entry gives one, must be this listener's). Any other name is refused,
+    /// which keeps the defence against DNS rebinding: a web page that points its own name at this
+    /// Mac cannot get its name past this rule. The port must be the listener's own. A `Host`
+    /// without one means 443, except with a loopback name: browsers always send a port that is not
+    /// the scheme's default, and some other clients on this Mac (Network.framework's WebSocket
+    /// client among them) leave it out.
+    static func allowedNetworkHost(_ header: String, port: UInt16, reach: NetworkReach, extra: [BrowserHostName]) -> Authority? {
         guard let authority = Authority(parsing: header.trimmingCharacters(in: .whitespaces)),
               validHost(authority.host) != nil,
               authority.port.map({ $0 == port }) ?? (port == 443 || authority.isLoopback)
         else { return nil }
         let host = authority.host
         let allowed = authority.isLoopback
-            || host == names.localHostName
-            || names.addresses.contains(host)
+            || reach.answers(to: host)
             || extra.contains { $0.host == host && ($0.port == nil || $0.port == port) }
         return allowed ? authority : nil
     }

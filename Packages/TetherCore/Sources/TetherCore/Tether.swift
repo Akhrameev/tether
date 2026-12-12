@@ -140,4 +140,12 @@ public struct TetherIdentity: Sendable, Hashable {
         if isRelease { return 48633 }
         return 48634
     }
+
+    /// The port the listener iPhones and iPads connect to is on: 48637 for the release and 48638
+    /// for any other build. Bonjour finds it on any port, but a device that reaches the Mac by
+    /// address (over Tailscale, or an address typed in) keeps the port, so it stays the same.
+    public var remoteCompanionPort: UInt16 {
+        if isRelease { return 48637 }
+        return 48638
+    }
 }

@@ -26,6 +26,7 @@ struct Loopback {
         server = try RemoteControlServer(
             registry: registry, store: MemorySecureStore(), hostName: "Test Mac", advertises: false, toolRunner: toolRunner, agents: agents
         )
+        server.useTailnetResolver(.fake(addresses: []))
         try await server.start()
         guard case .running(let port, _) = server.status else {
             throw TestFailure("server did not start: \(server.status)")

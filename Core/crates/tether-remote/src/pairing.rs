@@ -244,27 +244,142 @@ pub fn normalize_code(input: &str) -> String {
     input.chars().filter(char::is_ascii_digit).collect()
 }
 
-/// What a QR code on the Mac carries: `tether-remote://pair?v=1&host=<id>&code=<digits>&name=<name>`.
+/// What a QR code on the Mac carries:
+/// `tether-remote://pair?v=1&host=<id>&code=<digits>&name=<name>`, then optionally `addr=<host>:<port>`
+/// once for each address the Mac's remote control listener may be reached at, in the order to try
+/// them (see [`PairingAddress`]).
+///
+/// The addresses only say where to try when Bonjour finds nothing, as on a Tailscale tailnet: the
+/// code and the Mac's key still decide whom the device pairs with. They kept `v=1` because a parser
+/// that predates them skips parameters it does not know, so an older app still pairs on the local
+/// network from a link that carries them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairingLink {
     pub host_id: String,
     pub host_name: String,
     pub code: String,
+    /// Where to reach the Mac, at most [`MAX_PAIRING_ADDRESSES`], without repeats.
+    pub addresses: Vec<PairingAddress>,
+}
+
+/// The most addresses a pairing link carries; any after that are left out when it is written and
+/// skipped when it is read.
+pub const MAX_PAIRING_ADDRESSES: usize = 6;
+
+/// A host and port to try for a Mac's remote control listener.
+///
+/// `host` is a DNS name (lowercase, without a trailing dot), an IPv4 address, or an IPv6 address in
+/// brackets (`[fd7a:115c:a1e0::5]`), as it appears in a URL. [`PairingAddress::new`] is the only way
+/// to make one, so every address in a [`PairingLink`] passed that check.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PairingAddress {
+    pub host: String,
+    pub port: u16,
+}
+
+impl PairingAddress {
+    /// The address if `host` is a DNS name, an IPv4 address or an IPv6 address (with or without
+    /// brackets, without a scope) and `port` is not 0. Surrounding space and letter case are
+    /// ignored.
+    pub fn new(host: &str, port: u16) -> Option<PairingAddress> {
+        if port == 0 {
+            return None;
+        }
+        Some(PairingAddress {
+            host: normalize_host(host)?,
+            port,
+        })
+    }
+
+    /// Reads `host:port`, or `[v6]:port` for an IPv6 address.
+    pub fn parse(text: &str) -> Option<PairingAddress> {
+        let text = text.trim();
+        let (host, port) = if let Some(rest) = text.strip_prefix('[') {
+            let (inner, after) = rest.split_once(']')?;
+            (format!("[{inner}]"), after.strip_prefix(':')?)
+        } else {
+            let (host, port) = text.rsplit_once(':')?;
+            if host.contains(':') {
+                return None;
+            }
+            (host.to_owned(), port)
+        };
+        if port.is_empty() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        PairingAddress::new(&host, port.parse().ok()?)
+    }
+
+    /// `host:port`, as [`PairingAddress::parse`] reads it.
+    pub fn text(&self) -> String {
+        format!("{}:{}", self.host, self.port)
+    }
+
+    /// The host without brackets, for a socket API.
+    pub fn bare_host(&self) -> &str {
+        self.host.trim_start_matches('[').trim_end_matches(']')
+    }
+}
+
+/// The host as [`PairingAddress::host`] keeps it, or `None` when it is not a name or an address.
+fn normalize_host(host: &str) -> Option<String> {
+    let host = host.trim().to_ascii_lowercase();
+    let unbracketed = host
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'));
+    if let Some(inner) = unbracketed {
+        return inner
+            .parse::<std::net::Ipv6Addr>()
+            .ok()
+            .map(|_| format!("[{inner}]"));
+    }
+    if host.contains(':') {
+        return host
+            .parse::<std::net::Ipv6Addr>()
+            .ok()
+            .map(|_| format!("[{host}]"));
+    }
+    if host.parse::<std::net::Ipv4Addr>().is_ok() {
+        return Some(host);
+    }
+    if host.is_empty() || host.len() > 253 {
+        return None;
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    let label_ok = |label: &&str| {
+        (1..=63).contains(&label.len())
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    };
+    // All digits and dots that are not a whole IPv4 address ("1.2", "999.1.1.1") are refused.
+    let numeric = labels
+        .iter()
+        .all(|label| label.bytes().all(|b| b.is_ascii_digit()));
+    (labels.iter().all(label_ok) && !numeric).then_some(host)
 }
 
 impl PairingLink {
     pub fn to_uri(&self) -> String {
-        format!(
+        let mut uri = format!(
             "tether-remote://pair?v=1&host={}&code={}&name={}",
             percent_encode(&self.host_id),
             percent_encode(&self.code),
             percent_encode(&self.host_name)
-        )
+        );
+        for address in self.addresses.iter().take(MAX_PAIRING_ADDRESSES) {
+            uri.push_str("&addr=");
+            uri.push_str(&percent_encode(&address.text()));
+        }
+        uri
     }
 
     pub fn parse(uri: &str) -> Option<PairingLink> {
         let query = uri.strip_prefix("tether-remote://pair?")?;
         let (mut host, mut code, mut name, mut version) = (None, None, None, None);
+        let mut addresses: Vec<PairingAddress> = Vec::new();
         for pair in query.split('&') {
             let (key, value) = pair.split_once('=')?;
             let value = percent_decode(value)?;
@@ -273,6 +388,16 @@ impl PairingLink {
                 "host" => host = Some(value),
                 "code" => code = Some(normalize_code(&value)),
                 "name" => name = Some(value),
+                // A bad address or one past the limit is skipped: the link still pairs through
+                // Bonjour, and nothing it carries is trusted beyond where to try.
+                "addr" => {
+                    if let Some(address) = PairingAddress::parse(&value)
+                        && addresses.len() < MAX_PAIRING_ADDRESSES
+                        && !addresses.contains(&address)
+                    {
+                        addresses.push(address);
+                    }
+                }
                 _ => {}
             }
         }
@@ -284,6 +409,7 @@ impl PairingLink {
             host_id: host.filter(|h| !h.is_empty())?,
             host_name: name.unwrap_or_default(),
             code,
+            addresses,
         })
     }
 }
@@ -425,6 +551,7 @@ mod tests {
             host_id: "abc123".into(),
             host_name: "Studio Mac’s “Tether”".into(),
             code: "042917".into(),
+            addresses: Vec::new(),
         };
         let uri = link.to_uri();
         assert!(uri.starts_with("tether-remote://pair?v=1&host=abc123&code=042917&name="));
@@ -438,6 +565,130 @@ mod tests {
             None
         );
         assert_eq!(PairingLink::parse("https://example.com"), None);
+    }
+
+    fn address(host: &str, port: u16) -> PairingAddress {
+        PairingAddress::new(host, port).unwrap()
+    }
+
+    #[test]
+    fn links_carry_addresses_in_order() {
+        let link = PairingLink {
+            host_id: "abc123".into(),
+            host_name: "Test Mac".into(),
+            code: "042917".into(),
+            addresses: vec![
+                address("test-mac.example-tailnet.ts.net", 48637),
+                address("100.64.0.5", 48637),
+                address("fd7a:115c:a1e0::5", 48637),
+                address("192.0.2.4", 48637),
+            ],
+        };
+        let uri = link.to_uri();
+        assert!(
+            uri.starts_with("tether-remote://pair?v=1&host=abc123&code=042917&name=Test%20Mac&addr=test-mac.example-tailnet.ts.net%3A48637&addr=100.64.0.5%3A48637&addr=%5Bfd7a%3A115c%3Aa1e0%3A%3A5%5D%3A48637"),
+            "{uri}"
+        );
+        assert_eq!(PairingLink::parse(&uri), Some(link));
+    }
+
+    #[test]
+    fn a_link_without_addresses_reads_as_before() {
+        let parsed =
+            PairingLink::parse("tether-remote://pair?v=1&host=a&code=123456&name=Mac").unwrap();
+        assert!(parsed.addresses.is_empty());
+    }
+
+    #[test]
+    fn unknown_parameters_are_ignored() {
+        let parsed = PairingLink::parse(
+            "tether-remote://pair?v=1&host=a&code=123456&future=yes&name=Mac&addr=192.0.2.4%3A1",
+        )
+        .unwrap();
+        assert_eq!(parsed.host_name, "Mac");
+        assert_eq!(parsed.addresses, [address("192.0.2.4", 1)]);
+    }
+
+    #[test]
+    fn bad_addresses_are_skipped() {
+        for bad in [
+            "192.0.2.4",
+            "192.0.2.4%3A0",
+            "192.0.2.4%3A65536",
+            "192.0.2.4%3A-1",
+            "192.0.2.4%3A12a",
+            "999.1.1.1%3A1",
+            "1.2%3A1",
+            "-bad.example%3A1",
+            "bad_name.example%3A1",
+            "bad..example%3A1",
+            "trailing.example.%3A1",
+            "user%40example.com%3A1",
+            "fd7a%3A%3A5%3A1",
+            "%5Bfd7a%3A%3Azz%5D%3A1",
+            "%5Bfe80%3A%3A1%25en0%5D%3A1",
+            "example.com%2Fpath%3A1",
+            "%3A1",
+        ] {
+            let uri = format!("tether-remote://pair?v=1&host=a&code=123456&addr={bad}");
+            let parsed = PairingLink::parse(&uri).unwrap();
+            assert!(parsed.addresses.is_empty(), "{bad}: {:?}", parsed.addresses);
+        }
+    }
+
+    #[test]
+    fn addresses_are_limited_and_not_repeated() {
+        let mut uri = "tether-remote://pair?v=1&host=a&code=123456".to_owned();
+        uri.push_str("&addr=Mac.Example.ts.net%3A9&addr=mac.example.ts.net%3A9");
+        for last in 1..=10 {
+            uri.push_str(&format!("&addr=192.0.2.{last}%3A9"));
+        }
+        let parsed = PairingLink::parse(&uri).unwrap();
+        assert_eq!(parsed.addresses.len(), MAX_PAIRING_ADDRESSES);
+        assert_eq!(parsed.addresses[0], address("mac.example.ts.net", 9));
+        assert_eq!(parsed.addresses[1], address("192.0.2.1", 9));
+
+        let many = PairingLink {
+            host_id: "a".into(),
+            host_name: String::new(),
+            code: "123456".into(),
+            addresses: (1..=10)
+                .map(|last| address(&format!("192.0.2.{last}"), 9))
+                .collect(),
+        };
+        assert_eq!(
+            many.to_uri().matches("&addr=").count(),
+            MAX_PAIRING_ADDRESSES
+        );
+    }
+
+    #[test]
+    fn addresses_read_as_people_type_them() {
+        assert_eq!(
+            PairingAddress::new(" Test-Mac.Example-Tailnet.TS.net ", 1)
+                .unwrap()
+                .host,
+            "test-mac.example-tailnet.ts.net"
+        );
+        assert_eq!(
+            PairingAddress::new("FD7A:115C:A1E0::5", 1).unwrap().host,
+            "[fd7a:115c:a1e0::5]"
+        );
+        assert_eq!(
+            PairingAddress::new("[fd7a:115c:a1e0::5]", 1)
+                .unwrap()
+                .bare_host(),
+            "fd7a:115c:a1e0::5"
+        );
+        assert_eq!(PairingAddress::new("example.com", 0), None);
+        assert_eq!(PairingAddress::new("", 1), None);
+        assert_eq!(
+            PairingAddress::parse("[fd7a:115c:a1e0::5]:48637")
+                .unwrap()
+                .text(),
+            "[fd7a:115c:a1e0::5]:48637"
+        );
+        assert_eq!(PairingAddress::parse("fd7a:115c:a1e0::5:48637"), None);
     }
 
     #[test]

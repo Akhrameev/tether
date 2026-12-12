@@ -74,6 +74,11 @@ public typealias RemoteDeviceOrder = @Sendable ([DeviceDescriptor]) async -> [De
 /// `https://<name>.local:<port>/` directly. `browserNetworkStatus` reports it, with the
 /// certificate's fingerprint for the person to compare with the browser's warning page.
 ///
+/// With `setAllowsTailscale(true)` (or `allowsTailscale` at init), a separate permission, machines
+/// on the same Tailscale tailnet may connect too: iPhones and iPads to the listener they use, and
+/// browsers to the HTTPS page server, which then also runs when only Tailscale is allowed and
+/// answers under the Mac's MagicDNS name (`tailnetNames`). See `NetworkReach` for who is admitted.
+///
 /// Made with a `toolRunner`, it also lets paired browsers call the debugging tools the runner
 /// lists (protocol version 2), while `allowsBrowserTools` is on. iPhones and iPads are offered
 /// none.
@@ -93,8 +98,16 @@ public final class RemoteControlServer: Sendable {
         NWEndpoint.Port(rawValue: Tether.identity.remoteBrowserSecurePort)!
     }
 
-    /// How often, while the page is served on the local network, the Mac's name and addresses are
-    /// read again: a new name means a new certificate, a new address a new page URL.
+    /// The running build's port for the listener iPhones and iPads use
+    /// (`TetherIdentity.remoteCompanionPort`). Fixed, so an address a device kept still works after
+    /// the Mac restarts; when another program has it, the system chooses one.
+    public static var defaultPort: NWEndpoint.Port {
+        NWEndpoint.Port(rawValue: Tether.identity.remoteCompanionPort)!
+    }
+
+    /// How often, while the page is served on the network, the Mac's names and addresses are read
+    /// again: a new name means a new certificate, a new address a new page URL. Tailnet names are
+    /// read as often while the server runs.
     static let networkRefreshInterval: Duration = .seconds(10)
 
     /// The web client's files as built into this package, or nil if they are missing.
@@ -138,6 +151,7 @@ public final class RemoteControlServer: Sendable {
     private let requestedNetworkPort: NWEndpoint.Port
     private let certificates: BrowserCertificateStore
     private let localHostName: @Sendable () -> String?
+    private let tailnetResolver: Mutex<TailnetNameResolver>
     private let toolRunner: (any RemoteToolRunner)?
     /// The host's MCP server as paired browsers see it; nil sends none.
     let agentFeed: AgentActivityFeed?
@@ -158,6 +172,7 @@ public final class RemoteControlServer: Sendable {
     private let clientsBroadcaster: Broadcaster<[PairedClient]>
     private let browserBroadcaster: Broadcaster<BrowserAccessStatus>
     private let networkBroadcaster: Broadcaster<BrowserNetworkStatus>
+    private let tailnetBroadcaster: Broadcaster<TailnetNames>
 
     /// Connections that have not finished their handshake, at most this many at once.
     static let maxPendingConnections = 8
@@ -168,11 +183,21 @@ public final class RemoteControlServer: Sendable {
 
     private struct State {
         var listener: NWListener?
+        /// Whether `listener` was made to accept local peers only.
+        var listenerAcceptsLocalOnly = true
+        /// The addresses the pairing link offers while pairing is open.
+        var pairingAddresses: [PairingAddress] = []
+        /// Whether machines on a Tailscale tailnet may connect.
+        var tailscaleAllowed: Bool
+        var tailnet = TailnetNames()
+        var tailnetMonitor: Task<Void, Never>?
         var status: RemoteServerStatus = .stopped
         var pairing: RemotePairingState = .closed
         var pairingTask: Task<Void, Never>?
         var clients: [PairedClient]
         var sessions: [UUID: HostClientSession] = [:]
+        /// The sessions of devices that connected from the tailnet.
+        var tailnetSessions: Set<UUID> = []
         var established: [UUID: String] = [:]
         var browserStatus: BrowserAccessStatus = .off
         var browserSilenceLimit = RemoteControlServer.browserSilenceLimit
@@ -191,6 +216,8 @@ public final class RemoteControlServer: Sendable {
         var networkToken: UUID?
         var networkServer: WebClientServer?
         var networkCertificate: BrowserCertificate?
+        /// The fingerprint of the certificate a new one replaced while this server ran.
+        var networkReplacedFingerprint: String?
         var networkRefresh: Task<Void, Never>?
         /// Whether paired browsers may call the tool runner's tools.
         var toolsAllowed: Bool
@@ -210,7 +237,8 @@ public final class RemoteControlServer: Sendable {
     ///   - store: where the Mac's key and the paired devices are kept; the Keychain by default.
     ///     The app passes files instead in a build signed ad hoc (see `CodeSigningKind`).
     ///   - hostName: the name clients see; the Mac's computer name by default.
-    ///   - port: a fixed port, or `.any` (the default) to let the system choose.
+    ///   - port: a fixed port, usually `defaultPort`, or `.any` (the default) to let the system
+    ///     choose. A fixed port another program has gives way to one the system chooses.
     ///   - advertises: whether to announce the Mac over Bonjour. Off for tests that connect by
     ///     address.
     ///   - browserPort: the loopback port to serve the web client on, usually
@@ -224,6 +252,8 @@ public final class RemoteControlServer: Sendable {
     ///     local network; off by default. Change it later with `setAllowsBrowserNetwork(_:)`.
     ///   - browserNetworkPort: the HTTPS port for that, usually `defaultBrowserNetworkPort`;
     ///     `.any` lets the system choose.
+    ///   - allowsTailscale: whether machines on the Mac's Tailscale tailnet may connect, iPhones
+    ///     and browsers alike; off by default. Change it later with `setAllowsTailscale(_:)`.
     ///   - localHostName: reads the Mac's `.local` name, which the certificate and the page's
     ///     address use; `LocalNetworkNames.systemLocalHostName` by default. For tests.
     ///   - toolRunner: runs the debugging tools paired browsers may call. Nil (the default)
@@ -249,6 +279,7 @@ public final class RemoteControlServer: Sendable {
         browserAllowedHosts: [String] = [],
         allowsBrowserNetwork: Bool = false,
         browserNetworkPort: NWEndpoint.Port = RemoteControlServer.defaultBrowserNetworkPort,
+        allowsTailscale: Bool = false,
         localHostName: (@Sendable () -> String?)? = nil,
         toolRunner: (any RemoteToolRunner)? = nil,
         allowsBrowserTools: Bool = true,
@@ -263,6 +294,7 @@ public final class RemoteControlServer: Sendable {
         self.requestedNetworkPort = browserNetworkPort
         self.certificates = BrowserCertificateStore(store: store, commonName: Tether.identity.displayName)
         self.localHostName = localHostName ?? { LocalNetworkNames.systemLocalHostName() }
+        self.tailnetResolver = Mutex(TailnetNameResolver())
         self.log = log
         self.logsStreamStatistics = logsStreamStatistics
         let liveCounts = HostLiveCounts()
@@ -288,12 +320,15 @@ public final class RemoteControlServer: Sendable {
         self.hostName = hostName ?? Self.advertisedName(computerName: Self.computerName(), identity: Tether.identity)
         self.requestedPort = port
         let clients = try credentials.loadClients()
-        self.state = Mutex(State(clients: clients, networkAllowed: allowsBrowserNetwork, toolsAllowed: allowsBrowserTools))
+        self.state = Mutex(State(
+            tailscaleAllowed: allowsTailscale, clients: clients, networkAllowed: allowsBrowserNetwork, toolsAllowed: allowsBrowserTools
+        ))
         self.statusBroadcaster = Broadcaster(delivery: .everyValue, replaysLatest: true, initial: .stopped)
         self.pairingBroadcaster = Broadcaster(delivery: .everyValue, replaysLatest: true, initial: .closed)
         self.clientsBroadcaster = Broadcaster(delivery: .latestOnly, replaysLatest: true, initial: clients)
         self.browserBroadcaster = Broadcaster(delivery: .everyValue, replaysLatest: true, initial: .off)
         self.networkBroadcaster = Broadcaster(delivery: .everyValue, replaysLatest: true, initial: .off)
+        self.tailnetBroadcaster = Broadcaster(delivery: .latestOnly, replaysLatest: true, initial: TailnetNames())
     }
 
     deinit {
@@ -313,6 +348,7 @@ public final class RemoteControlServer: Sendable {
     /// Browser access failing does not make this throw; it shows in `browserStatus`.
     public func start() async throws {
         try await startNetworkListener()
+        startTailnetMonitor()
         // Again when browser access failed before: `start()` retries it.
         if let requestedBrowserPort, isListening {
             await startBrowserAccess(port: requestedBrowserPort)
@@ -324,17 +360,25 @@ public final class RemoteControlServer: Sendable {
     private var isListening: Bool { state.withLock { $0.listener != nil } }
 
     private func startNetworkListener() async throws {
-        let listener: NWListener
+        if isListening { return }
         do {
-            let alreadyStarted = state.withLock { $0.listener != nil }
-            if alreadyStarted { return }
-            let parameters = RemoteChannel.parameters()
-            parameters.acceptLocalOnly = true
-            listener = try NWListener(using: parameters, on: requestedPort)
-        } catch {
-            setStatus(.failed(error.localizedDescription))
-            throw RemoteServerError.listenerFailed(error.localizedDescription)
+            try await listen(on: requestedPort)
+        } catch RemoteServerError.listenerFailed(let message) where requestedPort != .any {
+            log("remote: port \(requestedPort) could not be used (\(message)); listening on a port the system chooses")
+            try await listen(on: .any)
         }
+    }
+
+    /// A listener for iPhones and iPads on `port`, advertised over Bonjour unless `advertises` is
+    /// off. `acceptLocalOnly` lets the system refuse routed peers, which it must not while tailnet
+    /// peers are admitted (`NetworkReach.acceptsLocalOnly`).
+    private func makeListener(on port: NWEndpoint.Port, acceptLocalOnly: Bool, reusingPort: Bool = false) throws -> NWListener {
+        let parameters = RemoteChannel.parameters()
+        parameters.acceptLocalOnly = acceptLocalOnly
+        // A listener that replaces one on the same port binds it while connections the old one
+        // accepted still use it.
+        parameters.allowLocalEndpointReuse = reusingPort
+        let listener = try NWListener(using: parameters, on: port)
         var txt = NWTXTRecord()
         txt[RemoteService.hostIDKey] = hostID
         txt[RemoteService.versionsKey] = RemoteService.versionsText
@@ -344,30 +388,54 @@ public final class RemoteControlServer: Sendable {
         listener.newConnectionHandler = { [weak self] connection in
             self?.accept(connection, framing: .stream)
         }
-        state.withLock { $0.listener = listener }
-        setStatus(.starting)
+        return listener
+    }
+
+    /// Starts the listener iPhones and iPads use on `port` and returns once it is ready, or throws
+    /// if it fails first (and is then forgotten, so the caller may try another port).
+    private func listen(on port: NWEndpoint.Port, reusingPort: Bool = false) async throws {
+        let acceptLocalOnly = state.withLock { !$0.tailscaleAllowed }
+        let listener: NWListener
+        do {
+            listener = try makeListener(on: port, acceptLocalOnly: acceptLocalOnly, reusingPort: reusingPort)
+        } catch {
+            setStatus(.failed(error.localizedDescription))
+            throw RemoteServerError.listenerFailed(error.localizedDescription)
+        }
+        state.withLock { state in
+            state.listener = listener
+            state.listenerAcceptsLocalOnly = acceptLocalOnly
+        }
+        if !status.isRunning { setStatus(.starting) }
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             let once = OnceFlag()
-            let resume: @Sendable (Result<Void, any Error>) -> Void = { result in
-                if once.claim() { continuation.resume(with: result) }
-            }
-            listener.stateUpdateHandler = { [weak self] newState in
-                guard let self else { return }
+            listener.stateUpdateHandler = { [weak self, weak listener] newState in
+                guard let self, let listener else { return }
                 switch newState {
                 case .ready:
                     self.updateRunningStatus()
-                    resume(.success(()))
+                    if once.claim() { continuation.resume() }
                 case .failed(let error):
-                    self.stop()
-                    self.setStatus(.failed(error.localizedDescription))
-                    resume(.failure(RemoteServerError.listenerFailed(error.localizedDescription)))
+                    if once.claim() {
+                        // Failed before it was ready: forget it and let the caller decide.
+                        listener.stateUpdateHandler = nil
+                        listener.cancel()
+                        self.state.withLock { state in
+                            if state.listener === listener { state.listener = nil }
+                        }
+                        self.setStatus(.failed(error.localizedDescription))
+                        continuation.resume(throwing: RemoteServerError.listenerFailed(error.localizedDescription))
+                    } else {
+                        self.stop()
+                        self.setStatus(.failed(error.localizedDescription))
+                    }
                 case .waiting(let error):
                     // No usable network yet: keep waiting, but tell the caller it is up.
                     self.setStatus(.failed(error.localizedDescription))
-                    resume(.success(()))
+                    if once.claim() { continuation.resume() }
                 case .cancelled:
-                    resume(.failure(RemoteServerError.notRunning))
+                    if once.claim() { continuation.resume(throwing: RemoteServerError.notRunning) }
                 default:
                     break
                 }
@@ -376,17 +444,56 @@ public final class RemoteControlServer: Sendable {
         }
     }
 
+    /// Replaces the listener iPhones and iPads use when whether it accepts local peers only no
+    /// longer matches the permissions, on the same port (connected devices stay connected). If
+    /// the port cannot be had again, the system chooses one; Bonjour advertises it either way.
+    private func matchListenerToPermissions() async {
+        let replaced = state.withLock { state -> (NWListener, NWEndpoint.Port)? in
+            guard let listener = state.listener, state.listenerAcceptsLocalOnly == state.tailscaleAllowed,
+                  let port = listener.port
+            else { return nil }
+            state.listener = nil
+            return (listener, port)
+        }
+        guard let (old, port) = replaced else { return }
+        await Self.cancel(old)
+        do {
+            try await listen(on: port, reusingPort: true)
+        } catch {
+            log("remote: port \(port) could not be used again (\(Self.message(error))); listening on a port the system chooses")
+            try? await listen(on: .any)
+        }
+    }
+
+    /// Cancels `listener` and returns once it has let go of its port (or after a second).
+    private static func cancel(_ listener: NWListener) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let once = OnceFlag()
+            listener.stateUpdateHandler = { state in
+                if case .cancelled = state, once.claim() { continuation.resume() }
+            }
+            listener.cancel()
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+                if once.claim() { continuation.resume() }
+            }
+        }
+        listener.stateUpdateHandler = nil
+    }
+
     /// Stops listening, browser access too, disconnects every client and closes pairing.
     public func stop() {
-        let (listener, sessions, pairingTask) = state.withLock { state in
+        let (listener, sessions, pairingTask, monitor) = state.withLock { state in
             defer {
                 state.listener = nil
                 state.sessions = [:]
+                state.tailnetSessions = []
                 state.established = [:]
                 state.pairingTask = nil
+                state.tailnetMonitor = nil
             }
-            return (state.listener, Array(state.sessions.values), state.pairingTask)
+            return (state.listener, Array(state.sessions.values), state.pairingTask, state.tailnetMonitor)
         }
+        monitor?.cancel()
         stopBrowserAccess()
         setBrowserStatus(.off)
         guard listener != nil || !sessions.isEmpty else { return }
@@ -427,9 +534,10 @@ public final class RemoteControlServer: Sendable {
     @discardableResult
     public func beginPairing() throws -> RemotePairingState {
         guard status.isRunning || status == .starting else { throw RemoteServerError.notRunning }
-        let offer = gate.open()
-        let pairing = Self.pairingState(gate.status(), hostID: hostID, hostName: hostName) ?? .closed
-        _ = offer
+        let addresses = currentPairingAddresses()
+        state.withLock { $0.pairingAddresses = addresses }
+        _ = gate.open()
+        let pairing = Self.pairingState(gate.status(), hostID: hostID, hostName: hostName, addresses: addresses) ?? .closed
         setPairing(pairing)
         let task = Task { [weak self] in
             var spentPolls = 0
@@ -465,7 +573,8 @@ public final class RemoteControlServer: Sendable {
         case .closed, .expired, .paired: return false
         case .open, .coolingDown: break
         }
-        guard let next = Self.pairingState(gate.status(), hostID: hostID, hostName: hostName) else { return false }
+        let addresses = state.withLock { $0.pairingAddresses }
+        guard let next = Self.pairingState(gate.status(), hostID: hostID, hostName: hostName, addresses: addresses) else { return false }
         if next == .expired {
             // A successful pairing spends the code too, and reports itself a moment later. Only a
             // code still spent without a pairing after that expired or ran out of attempts.
@@ -483,10 +592,19 @@ public final class RemoteControlServer: Sendable {
         return true
     }
 
-    static func pairingState(_ status: PairingStatus, hostID: String, hostName: String) -> RemotePairingState? {
+    /// The addresses a new pairing link offers: see `NetworkReach.pairingAddresses`, for the
+    /// listener's port now.
+    private func currentPairingAddresses() -> [PairingAddress] {
+        guard let port = state.withLock({ $0.listener?.port?.rawValue }) else { return [] }
+        return companionReach().pairingAddresses(port: port)
+    }
+
+    static func pairingState(
+        _ status: PairingStatus, hostID: String, hostName: String, addresses: [PairingAddress] = []
+    ) -> RemotePairingState? {
         let now = Date()
         func uri(_ code: String) -> String {
-            remotePairingUri(link: PairingLink(hostId: hostID, hostName: hostName, code: code))
+            remotePairingUri(link: PairingLink(hostId: hostID, hostName: hostName, code: code, addresses: addresses))
         }
         switch status {
         case .closed:
@@ -524,11 +642,12 @@ public final class RemoteControlServer: Sendable {
     // MARK: Connections
 
     private func accept(_ connection: NWConnection, framing: RemoteChannel.Framing = .stream) {
-        // acceptLocalOnly already refuses routed peers; this is a second check on the address.
-        // Browsers come only over loopback, and the WebSocket listener takes nothing else.
+        // iPhones and iPads come from the local network, or from the tailnet while that is
+        // allowed (`NetworkReach`). Browsers come only over loopback, and the WebSocket listener
+        // takes nothing else.
         let channel = RemoteChannel(connection: connection, label: "dev.tether.remote.client", framing: framing)
         let allowed: (String) -> Bool = switch framing {
-        case .stream: { remoteIsLocalNetworkAddress(address: $0) }
+        case .stream: { [self] in companionReach().admits(peer: $0, localEndpoint: BrowserAccess.localAddress(of: connection)) }
         case .webSocket: BrowserAccess.isLoopbackAddress
         }
         guard let address = channel.remoteAddress, allowed(address) else {
@@ -550,6 +669,7 @@ public final class RemoteControlServer: Sendable {
             let pending = state.sessions.count - state.established.count
             guard pending < Self.maxPendingConnections else { return false }
             state.sessions[session.id] = session
+            if remoteIsTailscaleAddress(address: address) { state.tailnetSessions.insert(session.id) }
             return true
         }
         guard admitted else {
@@ -607,6 +727,7 @@ public final class RemoteControlServer: Sendable {
         let (removed, gone) = state.withLock { state -> (Bool, String?) in
             let clientID = state.established.removeValue(forKey: session.id)
             let removed = state.sessions.removeValue(forKey: session.id) != nil
+            state.tailnetSessions.remove(session.id)
             // The client is gone once its last session is: a page open in two tabs is not.
             let gone = clientID.flatMap { state.established.values.contains($0) ? nil : $0 }
             return (removed, gone)
@@ -782,6 +903,101 @@ public final class RemoteControlServer: Sendable {
     /// Whether the page is to be served on the local network while browser access runs.
     public var allowsBrowserNetwork: Bool { state.withLock { $0.networkAllowed } }
 
+    // MARK: Tailscale
+
+    /// Whether machines on this Mac's Tailscale tailnet may connect: iPhones and iPads to the
+    /// listener they use, browsers to the page over HTTPS while browser access runs.
+    public var allowsTailscale: Bool { state.withLock { $0.tailscaleAllowed } }
+
+    /// This Mac's tailnet addresses and MagicDNS name as last read: at `start()`, then every
+    /// `networkRefreshInterval` while the server runs, whether Tailscale is allowed or not (so the
+    /// app can say when it is not connected).
+    public var tailnetNames: TailnetNames { state.withLock { $0.tailnet } }
+
+    /// The tailnet names now, then every change.
+    public func tailnetUpdates() -> AsyncStream<TailnetNames> { tailnetBroadcaster.stream() }
+
+    /// Allows or stops connections from the tailnet, running or not. The listener iPhones use is
+    /// replaced on the same port, and the page server on the network starts again (a certificate
+    /// that does not name the MagicDNS name is made again, which `BrowserNetworkAccess` reports);
+    /// connections that came over the tailnet end when it is turned off.
+    public func setAllowsTailscale(_ allowed: Bool) {
+        let changed = state.withLock { state -> Bool in
+            defer { state.tailscaleAllowed = allowed }
+            return state.tailscaleAllowed != allowed
+        }
+        guard changed else { return }
+        if !allowed { closeTailnetSessions() }
+        Task {
+            await self.matchListenerToPermissions()
+            await self.restartNetworkAccess()
+        }
+    }
+
+    /// The rules for the listener iPhones and iPads use: the local network always, the tailnet
+    /// while allowed.
+    func companionReach() -> NetworkReach {
+        let (allowsTailscale, tailnet) = state.withLock { ($0.tailscaleAllowed, $0.tailnet) }
+        return NetworkReach.current(
+            localHostName: localHostName, tailnet: tailnet, allowsLocalNetwork: true, allowsTailscale: allowsTailscale
+        )
+    }
+
+    /// The rules for the page server on the network, under the permissions now.
+    func networkReach() -> NetworkReach {
+        let (allowsLocal, allowsTailscale, tailnet) = state.withLock { ($0.networkAllowed, $0.tailscaleAllowed, $0.tailnet) }
+        return NetworkReach.current(
+            localHostName: localHostName, tailnet: tailnet, allowsLocalNetwork: allowsLocal, allowsTailscale: allowsTailscale
+        )
+    }
+
+    /// Ends the sessions of devices that connected from the tailnet.
+    private func closeTailnetSessions() {
+        let sessions = state.withLock { state in state.tailnetSessions.compactMap { state.sessions[$0] } }
+        for session in sessions {
+            Task { await session.close(reason: .serverStopping) }
+        }
+    }
+
+    /// Reads the tailnet names now and every `networkRefreshInterval` until `stop()`.
+    private func startTailnetMonitor() {
+        let task = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.refreshTailnet()
+                try? await Task.sleep(for: Self.networkRefreshInterval)
+            }
+        }
+        let previous = state.withLock { state in
+            defer { state.tailnetMonitor = task }
+            return state.tailnetMonitor
+        }
+        previous?.cancel()
+    }
+
+    /// Looks the tailnet names up (see `TailnetNameResolver.refresh`) and publishes a change.
+    @discardableResult
+    func refreshTailnet() async -> TailnetNames {
+        let names = await tailnetResolver.withLock { $0 }.refresh()
+        let changed = state.withLock { state in
+            defer { state.tailnet = names }
+            return state.tailnet != names
+        }
+        if changed { tailnetBroadcaster.send(names) }
+        return names
+    }
+
+    /// Replaces where tailnet names come from, for tests.
+    func useTailnetResolver(_ resolver: TailnetNameResolver) {
+        tailnetResolver.withLock { $0 = resolver }
+    }
+
+    /// Whether the listener iPhones use now accepts local peers only, for tests.
+    var listenerAcceptsLocalOnly: Bool? { state.withLock { $0.listener == nil ? nil : $0.listenerAcceptsLocalOnly } }
+
+    /// The port of the listener iPhones use, for tests.
+    var listenerPort: UInt16? { state.withLock { $0.listener?.port?.rawValue } }
+
     // MARK: Debugging tools
 
     /// Whether paired browsers may call the tool runner's tools.
@@ -853,23 +1069,43 @@ public final class RemoteControlServer: Sendable {
 
     /// Allows or stops serving the page over HTTPS on the local network, running or not. Stopping
     /// is immediate; starting happens in the background once browser access runs, and shows in
-    /// `browserNetworkStatus`. Allowing it again after it failed tries again.
+    /// `browserNetworkStatus`. Allowing it again after it failed tries again. While Tailscale is
+    /// allowed the server keeps running for the tailnet, and only its page addresses change.
     public func setAllowsBrowserNetwork(_ allowed: Bool) {
-        state.withLock { $0.networkAllowed = allowed }
-        if allowed {
-            Task { await self.startNetworkAccess() }
+        let tailscale = state.withLock { state -> Bool in
+            state.networkAllowed = allowed
+            return state.tailscaleAllowed
+        }
+        if allowed || tailscale {
+            Task {
+                await self.startNetworkAccess()
+                await self.refreshBrowserNetworkNow()
+            }
         } else {
             stopNetworkAccess()
             setNetworkStatus(.off)
         }
     }
 
-    /// Starts the local network page server if it is allowed, browser access runs and it is not
-    /// already starting or running.
+    /// Stops the network page server and starts it again if anything still allows it, after a
+    /// change that the running server cannot take (whether the system refuses routed peers).
+    private func restartNetworkAccess() async {
+        let wasOn = state.withLock { $0.networkToken != nil || $0.networkStatus != .off }
+        if wasOn {
+            stopNetworkAccess()
+            setNetworkStatus(.off)
+        }
+        await startNetworkAccess()
+    }
+
+    /// Starts the network page server if the local network or Tailscale is allowed, browser access
+    /// runs and it is not already starting or running.
     private func startNetworkAccess() async {
         let token = UUID()
         let proceed = state.withLock { state -> Bool in
-            guard state.networkAllowed, state.networkToken == nil, state.webSocketUpstream != nil, state.browserStatus.isRunning else {
+            guard state.networkAllowed || state.tailscaleAllowed, state.networkToken == nil, state.webSocketUpstream != nil,
+                  state.browserStatus.isRunning
+            else {
                 return false
             }
             state.networkToken = token
@@ -896,12 +1132,16 @@ public final class RemoteControlServer: Sendable {
     /// Makes (or loads) the certificate for the Mac's names now and starts the HTTPS page server
     /// with it. Returns whether it runs; on failure the status says why.
     private func startNetworkListener(token: UUID) async -> Bool {
-        let localHostName = self.localHostName
-        let names = LocalNetworkNames.current(localHostName: localHostName)
+        if state.withLock({ $0.tailscaleAllowed }) { await refreshTailnet() }
+        let reach = networkReach()
         let certificate: BrowserCertificate
         let tls: NWProtocolTLS.Options
         do {
-            certificate = try certificates.certificate(for: names.certificateNames)
+            let (made, replaced) = try certificates.certificateNoting(for: reach.certificateNames)
+            certificate = made
+            if let replaced, replaced != made.fingerprint {
+                state.withLock { $0.networkReplacedFingerprint = replaced }
+            }
             tls = try BrowserAccess.tlsOptions(identity: certificate.identity())
         } catch {
             networkAccessFailed("The certificate could not be made: \(error.localizedDescription)", token: token)
@@ -909,7 +1149,9 @@ public final class RemoteControlServer: Sendable {
         }
         let server = WebClientServer(
             root: webRoot, port: requestedNetworkPort,
-            scope: .localNetwork(tls: tls, names: { LocalNetworkNames.current(localHostName: localHostName) }),
+            scope: .network(tls: tls, reach: { [weak self] in
+                self?.networkReach() ?? NetworkReach(local: LocalNetworkNames(localHostName: nil, addresses: []), allowsLocalNetwork: false, allowsTailscale: false)
+            }),
             policy: browserHosts,
             config: { [weak self] in self?.browserConfig() ?? Data("{}".utf8) },
             upstream: { [weak self] in self?.state.withLock { $0.webSocketUpstream } },
@@ -931,22 +1173,30 @@ public final class RemoteControlServer: Sendable {
             server.stop()
             return false
         }
-        setNetworkStatus(.running(BrowserNetworkAccess(
-            port: port, pageURLs: names.pageURLs(port: port), certificateFingerprint: certificate.fingerprint
-        )))
+        setNetworkStatus(.running(access(port: port, reach: reach, certificate: certificate)))
         return true
     }
 
-    /// Reads the Mac's names again: a renamed Mac gets a new certificate and the page server starts
-    /// again with it; new addresses update the page URLs.
+    private func access(port: UInt16, reach: NetworkReach, certificate: BrowserCertificate) -> BrowserNetworkAccess {
+        BrowserNetworkAccess(
+            port: port, pageURLs: reach.pageURLs(port: port), tailnetPageURLs: reach.tailnetPageURLs(port: port),
+            certificateFingerprint: certificate.fingerprint,
+            replacedFingerprint: state.withLock { $0.networkReplacedFingerprint }
+        )
+    }
+
+    /// Reads the Mac's names again: a renamed Mac, or a MagicDNS name the certificate does not
+    /// name, gets a new certificate and the page server starts again with it; new addresses
+    /// update the page URLs.
     private func refreshNetworkAccess(token: UUID) async {
-        let names = LocalNetworkNames.current(localHostName: localHostName)
+        if state.withLock({ $0.tailscaleAllowed }) { await refreshTailnet() }
+        let reach = networkReach()
         guard let running = state.withLock({ state -> (certificate: BrowserCertificate?, server: WebClientServer?)? in
             state.networkToken == token ? (state.networkCertificate, state.networkServer) : nil
         }) else { return }
         let (certificate, server) = running
-        if certificate?.dnsNames != names.certificateNames {
-            log("browser: the Mac's name changed; serving the page on the local network with a new certificate")
+        if let certificate, !Set(certificate.dnsNames).isSuperset(of: reach.certificateNames) {
+            log("browser: the Mac's names changed; serving the page on the network with a new certificate")
             state.withLock { state in
                 if state.networkToken == token, state.networkServer === server { state.networkServer = nil }
             }
@@ -955,11 +1205,9 @@ public final class RemoteControlServer: Sendable {
             _ = await startNetworkListener(token: token)
             return
         }
-        guard let server, let port = server.port,
-              case .running(var access) = browserNetworkStatus
-        else { return }
-        access.pageURLs = names.pageURLs(port: port)
-        if state.withLock({ $0.networkToken == token }) { setNetworkStatus(.running(access)) }
+        guard let server, let port = server.port, let certificate, browserNetworkStatus.isRunning else { return }
+        let updated = access(port: port, reach: reach, certificate: certificate)
+        if state.withLock({ $0.networkToken == token }) { setNetworkStatus(.running(updated)) }
     }
 
     /// Stops the local network page server started under `token` (if nothing stopped it already)

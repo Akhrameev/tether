@@ -12,7 +12,7 @@ use tether_remote::bitrate::LinkObservation;
 use tether_remote::connection::{ClientConfig, HostConfig, PairedHost, TrustedClient};
 use tether_remote::geometry::{Point, Rect, Size};
 use tether_remote::latency::{ClockSync, FrameStats, FrameStatsSnapshot};
-use tether_remote::pairing::PairingLink;
+use tether_remote::pairing::{PairingAddress, PairingLink};
 use tether_remote::*;
 
 uniffi::setup_scaffolding!("tether_remote_ffi");
@@ -600,6 +600,13 @@ pub struct PairingLink {
     pub host_id: String,
     pub host_name: String,
     pub code: String,
+    pub addresses: Vec<PairingAddress>,
+}
+
+#[uniffi::remote(Record)]
+pub struct PairingAddress {
+    pub host: String,
+    pub port: u16,
 }
 
 #[uniffi::remote(Record)]
@@ -913,6 +920,31 @@ pub fn remote_parse_pairing_uri(uri: String) -> Option<PairingLink> {
 #[uniffi::export]
 pub fn remote_is_local_network_address(address: String) -> bool {
     network::is_local_network_address(&address)
+}
+
+/// Whether `address` is in one of Tailscale's ranges (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`).
+#[uniffi::export]
+pub fn remote_is_tailscale_address(address: String) -> bool {
+    network::is_tailscale_address(&address)
+}
+
+/// `host` and `port` as a pairing link carries them, or nil when the host is not a DNS name or an
+/// IP address or the port is 0.
+#[uniffi::export]
+pub fn remote_pairing_address(host: String, port: u16) -> Option<PairingAddress> {
+    PairingAddress::new(&host, port)
+}
+
+/// `host:port`, with an IPv6 address in brackets, as a person would type it.
+#[uniffi::export]
+pub fn remote_pairing_address_text(address: PairingAddress) -> String {
+    address.text()
+}
+
+/// The most addresses a pairing link carries; a longer list is cut when the link is made or read.
+#[uniffi::export]
+pub fn remote_max_pairing_addresses() -> u32 {
+    tether_remote::pairing::MAX_PAIRING_ADDRESSES as u32
 }
 
 #[uniffi::export]
