@@ -120,7 +120,8 @@ tether headless --device-set /tmp/sims        # 不显示窗口；在终端里�
 
 ### 镜像与操控
 
-- 设备的屏幕实时显示在 Mac 窗口里，并绘制在设备外框之中。
+- 设备的屏幕实时显示在 Mac 窗口里，并绘制在设备外框之中；
+  也可以显示在支持 Kitty 图形协议的终端里（`tether watch`）。
 - 点击即点按，拖动即滑动，双指捏合，用 Mac 的键盘输入（Capture Keyboard 会把每一次按键，包括快捷键，都发送
   给设备）。
 - 在 iPhone 或 iPad 模拟器的镜像上从底部边缘向上拖动即可回到主屏幕，在 iPhone Duo 内屏的底部同样适用。

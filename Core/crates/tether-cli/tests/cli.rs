@@ -1070,6 +1070,32 @@ fn build_commands_name_their_tools() {
     assert_eq!(denying.tether(&["build-run", "no-such-project"]).code, 4);
 }
 
+// MARK: The live screen
+
+#[test]
+fn watch_needs_a_terminal() {
+    // No server needed: it looks at its output before it connects.
+    let socket = scratch_socket_path("cli");
+    for args in [
+        &["watch"][..],
+        &["watch", "--force", "--device", "Test iPhone"],
+    ] {
+        let ran = run(&socket, args, &[]);
+        assert_eq!(ran.code, 1, "{args:?}");
+        assert_eq!(ran.stdout, "");
+        assert_eq!(
+            ran.stderr,
+            "tether: watch needs a terminal: standard output is not one.\n"
+        );
+    }
+    let ran = run(&socket, &["watch", "--fps", "60"], &[]);
+    assert_eq!(ran.code, 2, "{}", ran.stderr);
+    let help = run(&socket, &["watch", "--help"], &[]);
+    assert!(help.stdout.contains("--fps <count>"), "{}", help.stdout);
+    assert!(!help.stdout.contains("--json"), "{}", help.stdout);
+    let _ = std::fs::remove_dir_all(socket.parent().unwrap());
+}
+
 // MARK: Help and the protocol trace
 
 #[test]

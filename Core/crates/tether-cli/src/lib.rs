@@ -24,6 +24,7 @@ pub mod spec;
 pub mod status;
 pub mod terminal;
 pub mod tunnel;
+pub mod watch;
 
 use std::time::Duration;
 
@@ -357,6 +358,9 @@ fn execute(command: &'static Cmd, parsed: &Parsed) -> i32 {
         )
         .print();
     }
+    if let Action::Watch(request) = &plan.action {
+        return watch::run(request, globals.options, globals.device.as_deref());
+    }
     let mut options = globals.options;
     options.no_launch |= plan.never_launches;
     let mut session = match Session::open(&options) {
@@ -411,7 +415,8 @@ fn execute(command: &'static Cmd, parsed: &Parsed) -> i32 {
         | Action::Headless(_)
         | Action::Serve(_)
         | Action::RemoteBrowser(_)
-        | Action::SimulatorRun(_) => {
+        | Action::SimulatorRun(_)
+        | Action::Watch(_) => {
             unreachable!("handled above")
         }
     };

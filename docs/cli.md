@@ -12,6 +12,7 @@ tether elements --refs                        # the screen as text with @eN elem
 tether tap @e2 --settle                       # tap and wait for the UI to settle with a diff
 tether wait-for "Welcome" --within 20
 tether screenshot -o shot.png
+tether watch                                  # the live screen in the terminal, view only
 tether record start --index                   # record with a frame/input timeline sidecar
 tether record changes movie.mp4               # inspect recordings offline (frame, diff, changes)
 tether buffer start --seconds 15              # opt-in rolling frame history
@@ -45,6 +46,21 @@ lists the tools, `tether tools <tool>` shows one with its arguments and `tether 
 key=value …` runs any of them by name. Exit statuses tell a failed tool (1) from Tether not running
 (3), from a person declining an approval (4) and from nobody being there to approve (7), so a
 script can stop instead of retrying.
+
+## The live screen in a terminal
+
+`tether watch` shows a device's screen inside the terminal and keeps it current, which is handy
+next to an agent or over SSH. It works in terminals with the Kitty graphics protocol, such as
+Ghostty, kitty and WezTerm; in others it says so and exits. It is view only: no taps or keys reach
+the device. `q`, Esc or Control-C quits.
+
+`--fps <count>` sets the most frames asked for each second (1 to 30, 10 by default), `--native`
+asks for every device pixel instead of one per point, and `--force` skips the question it puts to
+the terminal first. `--device` picks the device, as for `tether screenshot`, and after
+`tether connect` it shows a device on the other Mac.
+
+Each frame is a `screenshot` call, listed like any other: while it runs, these calls soon push older
+ones out of Tether's activity list, and `tether headless` prints a line for each.
 
 ## Approvals in a terminal
 

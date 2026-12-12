@@ -92,6 +92,8 @@ pub fn command(command: &Cmd) -> String {
                 && option.long == "url")
             && !(matches!(command.name, "app" | "mcp" | "headless" | "disconnect")
                 && option.long == "auth-token")
+            // `watch` draws on the terminal: there is no result to print as JSON.
+            && !(command.name == "watch" && option.long == "json")
             // `app` and `mcp` act on Tether itself, not on a device.
             && !(matches!(command.name, "app" | "mcp" | "simulator") && option.long == "device")
             // headless serves every device, starts Tether itself and runs until it quits.

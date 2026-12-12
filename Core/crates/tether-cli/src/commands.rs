@@ -1009,6 +1009,30 @@ fn screenshot(p: &Parsed) -> Built {
     })
 }
 
+fn watch(p: &Parsed) -> Built {
+    if p.has("json") {
+        return Err("--json makes no sense here: watch draws on the terminal".into());
+    }
+    let fps = match p.value("fps") {
+        Some(text) => text
+            .parse::<u32>()
+            .ok()
+            .filter(|fps| (1..=crate::watch::MAXIMUM_FPS).contains(fps))
+            .ok_or_else(|| {
+                format!(
+                    "--fps must be a whole number from 1 to {}, not \"{text}\"",
+                    crate::watch::MAXIMUM_FPS
+                )
+            })?,
+        None => crate::watch::DEFAULT_FPS,
+    };
+    Ok(Plan::of(Action::Watch(crate::watch::Request {
+        fps,
+        native: p.has("native"),
+        force: p.has("force"),
+    })))
+}
+
 fn elements(p: &Parsed) -> Built {
     let mut args = Map::new();
     set_flag(&mut args, "interactive_only", p.has("interactive"));
@@ -3305,6 +3329,28 @@ A name is 1 to 64 letters, digits, spaces and - _ . , ( ) ' +; load and delete a
         build: screenshot,
     },
     Cmd {
+        name: "watch",
+        group: Group::Screen,
+        summary: "Show the device's live screen in this terminal.",
+        usage: "[--fps <count>] [--native]",
+        options: &[
+            Opt::value(
+                "fps",
+                "count",
+                "Ask for at most this many frames a second, 1 to 30. Default 10.",
+            ),
+            Opt::flag("native", "Every device pixel, not one pixel per point."),
+            Opt::flag(
+                "force",
+                "Do not ask the terminal whether it shows Kitty graphics.",
+            ),
+        ],
+        max_positionals: 0,
+        notes: "View only: nothing is sent to the device. q, Esc or Control-C quits. It needs a terminal with the Kitty graphics protocol, such as Ghostty, kitty or WezTerm.",
+        example: "tether watch --fps 15",
+        build: watch,
+    },
+    Cmd {
         name: "elements",
         group: Group::Screen,
         summary: "Describe the UI on screen, with optional element refs.",
@@ -4826,6 +4872,31 @@ mod tests {
         // Other commands start Tether when it is not running, unless told not to.
         assert!(!built("devices", &[]).unwrap().never_launches);
         assert!(!built("mirror", &["start"]).unwrap().never_launches);
+    }
+
+    #[test]
+    fn watch_reads_its_options() {
+        let request =
+            |fps, native, force| Action::Watch(crate::watch::Request { fps, native, force });
+        assert_eq!(
+            built("watch", &[]).unwrap().action,
+            request(10, false, false)
+        );
+        assert_eq!(
+            built("watch", &["--fps", "30", "--native", "--force"])
+                .unwrap()
+                .action,
+            request(30, true, true)
+        );
+        for bad in [
+            &["--fps", "0"][..],
+            &["--fps", "31"],
+            &["--fps", "2.5"],
+            &["--fps", "fast"],
+            &["--json"],
+        ] {
+            assert!(plan_for("watch", bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
