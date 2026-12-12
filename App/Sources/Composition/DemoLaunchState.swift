@@ -28,6 +28,8 @@ import TetherCore
 ///   Duplicate… sheet, or a sheet picturing its context menu as a column of buttons (a real menu
 ///   can't be photographed). `-DemoAndroid YES -DemoSelect "Test Pixel"` gives the demo one.
 ///   Photograph it with `-DemoSnapshotWindow sheet`.
+/// - `-DemoNetworkMode proxy` opens the Network tab on the proxy's requests instead of app
+///   metrics.
 /// - `-DemoAppearance light|dark` overrides the system appearance (`-AppleInterfaceStyle Light`
 ///   cannot turn a dark system light).
 ///
@@ -46,6 +48,7 @@ enum DemoLaunchState {
     static let targetAppPickerKey = "DemoTargetAppPicker"
     static let targetAppSearchKey = "DemoTargetAppSearch"
     static let emulatorSheetKey = "DemoEmulatorSheet"
+    static let networkModeKey = "DemoNetworkMode"
 
     private static var hasApplied = false
 
@@ -71,6 +74,11 @@ enum DemoLaunchState {
     static func targetAppPickerQuery(options: LaunchOptions = .current, defaults: UserDefaults = .standard) -> String? {
         guard !options.isTestHost, defaults.bool(forKey: targetAppPickerKey) else { return nil }
         return defaults.string(forKey: targetAppSearchKey) ?? ""
+    }
+
+    /// Whether `-DemoNetworkMode proxy` opens the Network tab on the proxy.
+    static func networkStartsOnProxy(options: LaunchOptions = .current, defaults: UserDefaults = .standard) -> Bool {
+        !options.isTestHost && defaults.string(forKey: networkModeKey)?.lowercased() == "proxy"
     }
 
     /// The appearance `-DemoAppearance` names, if any.

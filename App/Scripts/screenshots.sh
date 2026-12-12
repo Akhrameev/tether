@@ -61,7 +61,7 @@ shot main-dark $size -DemoAppearance dark -DemoInspectorTab info
 shot main-light $size -DemoAppearance light -DemoInspectorTab info
 # Each inspector tab (info is above).
 for tab in settings apps reports network build actions accessibility agent; do
-    shot "inspector-$tab-dark" $size -DemoAppearance dark -DemoInspectorTab "$tab"
+    shot "inspector-$tab-dark" $size -DemoAppearance dark -DemoInspectorTab "$tab" -DemoNetworkMode proxy
 done
 # Settings: each pane in dark, one in light, the search narrowed to one pane, and pairing.
 settings="-DemoOpenSettings YES -DemoSnapshotWindow settings"

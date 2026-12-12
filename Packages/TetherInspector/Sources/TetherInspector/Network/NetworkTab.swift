@@ -21,12 +21,13 @@ public struct NetworkTab: View {
         _mode = State(initialValue: .proxy)
     }
 
-    public init(session: any DeviceSession, service: (any NetworkCaptureService)?) {
+    /// `startsOnProxy` opens on the proxy's requests where the tab offers app metrics too.
+    public init(session: any DeviceSession, service: (any NetworkCaptureService)?, startsOnProxy: Bool = false) {
         let supportsMetrics = session.device.kind == .simulator && session.device.platform == .iOS
             && session.capabilities.contains(.logs)
         _proxy = State(initialValue: service.map { NetworkModel(session: session, service: $0) })
         _metrics = State(initialValue: supportsMetrics ? NetworkMetricsModel(session: session) : nil)
-        _mode = State(initialValue: supportsMetrics ? .metrics : .proxy)
+        _mode = State(initialValue: supportsMetrics && !(startsOnProxy && service != nil) ? .metrics : .proxy)
     }
 
     public var body: some View {

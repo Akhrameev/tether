@@ -743,7 +743,9 @@ struct DeviceSessionTab: View {
         case .reports:
             ReportsTab(session: session, summarizer: environment.reportSummarizer)
         case .network:
-            NetworkTab(session: session, service: environment.networkCapture)
+            NetworkTab(
+                session: session, service: environment.networkCapture,
+                startsOnProxy: DemoLaunchState.networkStartsOnProxy())
         case .build:
             if let service = environment.buildService {
                 BuildTab(
