@@ -12,12 +12,12 @@ import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as geometry from '../../Web/src/demo/geometry.ts';
-import { DemoHost, AGENT_PAUSE_MS, TRANSITION_MS } from '../../Web/src/demo/host.ts';
+import { DemoHost, AGENT_PAUSE_MS, FOLD_MS, POSTURE_ANGLES, TRANSITION_MS } from '../../Web/src/demo/host.ts';
 import { DemoClient, percentile } from '../../Web/src/demo/client.ts';
 import type { View } from '../../Web/src/demo/renderer.ts';
 import { FIRST_CALL_MS } from '../../Web/src/demo/agent.ts';
 import { RESERVE_MS, TEST_EMAIL, TEST_PASSWORD } from '../../Web/src/demo/lakeside.ts';
-import { DEVICES, FLOW, IPHONE_ID, PIXEL_ID, SCREEN_NAMES, type Box, type ScreenName } from '../../Web/src/demo/screens.ts';
+import { DEVICES, DUO_ID, FLOW, IPHONE_ID, PIXEL_ID, SCREEN_NAMES, type Box, type ScreenName } from '../../Web/src/demo/screens.ts';
 import { applyLandingMessage } from '../../Web/src/demo/start.ts';
 import { requestedAppearance, requestedTab, requestedTheme, seededStorage } from '../../Web/src/demo/storage.ts';
 import type { Orientation } from '../../Web/src/types.ts';
@@ -56,6 +56,16 @@ function connect(host: DemoHost) {
       session.handle({ ...message, requestId } as { type: string });
       return events.find((event) => event.type === 'reply' && event.requestId === requestId);
     },
+    /** A request whose reply comes later, as a fold's at its end. */
+    async requestAsync(message: Record<string, unknown>, timeout = 500): Promise<Event> {
+      const requestId = nextRequest++;
+      session.handle({ ...message, requestId } as { type: string });
+      for (const started = Date.now(); Date.now() - started < timeout; await new Promise((resolve) => setTimeout(resolve, 2))) {
+        const reply = events.find((event) => event.type === 'reply' && event.requestId === requestId);
+        if (reply) return reply;
+      }
+      return undefined;
+    },
     async requestAsync(message: Record<string, unknown>): Promise<Event> {
       const requestId = nextRequest++;
       session.handle({ ...message, requestId } as { type: string });
@@ -82,6 +92,8 @@ function tap(client: ReturnType<typeof connect>, deviceId: string, point: { x: n
   client.send({ type: 'touches', deviceId, touches: [{ ...touch, phase: 'ended' }] });
 }
 
+const PIXEL_SPEC = DEVICES.find((device) => device.id === PIXEL_ID)!;
+const DUO_SPEC = DEVICES.find((device) => device.id === DUO_ID)!;
 const iphonePlace = (place: keyof typeof DEVICES[0]['portrait']['places']) => centre(DEVICES[0].portrait.places[place]!);
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -117,13 +129,14 @@ test('the TypeScript geometry gives what the WebAssembly module gives', () => {
 
 // MARK: Lakeside through touches
 
-test('opens on the listing, with the iPhone listed first and both devices booted', () => {
+test('opens on the listing, with the iPhone listed first and every device booted', () => {
   const host = makeHost();
   const client = connect(host);
   client.send({ type: 'subscribeDevices' });
   const devices = client.events.find((event) => event.type === 'devices').devices;
   assert.deepEqual(devices.map((device: Event) => [device.id, device.modelName, device.state]), [
     [IPHONE_ID, 'iPhone 17', 'booted'],
+    [DUO_ID, 'iPhone Duo', 'booted'],
     [PIXEL_ID, 'Pixel 9', 'booted'],
   ]);
   for (const device of host.devices) assert.equal(device.app.state.screen, 'listing');
@@ -256,14 +269,14 @@ test('answers the page’s requests from demo data', async () => {
 
   const turned = client.request({ type: 'setOrientation', deviceId: PIXEL_ID, orientation: 'landscapeLeft' });
   assert.equal(turned.result.type, 'done');
-  assert.equal(host.device(PIXEL_ID)!.layout(), DEVICES[1].landscape);
+  assert.equal(host.device(PIXEL_ID)!.layout(), PIXEL_SPEC.landscape);
 
   // The toolbar's Rotate Left asks for upside down next; the demo stands the device upright
   // instead, so repeated clicks never leave it stuck on its side.
   const upright = client.request({ type: 'setOrientation', deviceId: PIXEL_ID, orientation: 'portraitUpsideDown' });
   assert.equal(upright.result.type, 'done');
   assert.equal(host.device(PIXEL_ID)!.orientation, 'portrait');
-  assert.equal(host.device(PIXEL_ID)!.layout(), DEVICES[1].portrait);
+  assert.equal(host.device(PIXEL_ID)!.layout(), PIXEL_SPEC.portrait);
 });
 
 test('declines what the demo cannot do with a sentence, as a real host declines', () => {
@@ -389,7 +402,7 @@ test('follows the embedding page’s messages: running, and taps from another cl
   assert.equal(host.agent.paused, false, 'no agent in this host');
 
   // The Pixel too, at its own points.
-  const pixelHeart = centre(DEVICES[1].portrait.places.heart!);
+  const pixelHeart = centre(PIXEL_SPEC.portrait.places.heart!);
   assert.equal(apply({ source: 'tether-landing', device: PIXEL_ID, tap: pixelHeart }), 'tap');
   assert.equal(host.device(PIXEL_ID)!.app.state.favorite, true);
   for (const device of host.devices) device.app.dispose();
@@ -497,9 +510,126 @@ test('the demo client reports frames, and the latency from capture to screen, ov
   host.agent.dispose();
 });
 
+// MARK: The iPhone Duo
+
+/** A touch on a foldable's display, as the page sends it: by stream and display, in native coordinates. */
+function foldTap(client: ReturnType<typeof connect>, streamId: number, displayRevision: number, layout: { size: { width: number; height: number } }, orientation: Orientation, point: { x: number; y: number }) {
+  const native = geometry.uprightToNative({ x: point.x / layout.size.width, y: point.y / layout.size.height }, orientation);
+  const touch = { finger: 0, x: native.x, y: native.y };
+  client.send({ type: 'foldableTouches', streamId, displayRevision, touches: [{ ...touch, phase: 'began' }] });
+  client.send({ type: 'foldableTouches', streamId, displayRevision, touches: [{ ...touch, phase: 'ended' }] });
+}
+
+test('the iPhone Duo folds between its inner and cover displays, running the same Lakeside on each', async () => {
+  const host = makeHost();
+  const client = connect(host);
+  const duo = host.device(DUO_ID)!;
+  const inner = DUO_SPEC.inner!;
+  const cover = DUO_SPEC.portrait;
+
+  // It opens flat, on its inner display: portrait natively, streamed a quarter turn round.
+  const started = client.request({ type: 'startStream', deviceId: DUO_ID, maxFps: 60, maxLongSide: 4000, codecs: ['mjpeg'] });
+  const info = started.result.info;
+  assert.deepEqual([info.pointWidth, info.pointHeight, info.width, info.height, info.orientation], [669, 951, 669, 951, 'landscapeRight']);
+  assert.equal(info.capabilities.rotation, false);
+  assert.equal(client.events.some((event) => event.type === 'postureChanged'), false, 'the posture follows the first frame');
+  await wait(20);
+  const firstFrame = client.events.findIndex((event) => event.type === 'videoFrame');
+  const posture = client.events.findIndex((event) => event.type === 'postureChanged');
+  assert.ok(firstFrame >= 0 && posture > firstFrame);
+  assert.deepEqual(client.events[posture], {
+    type: 'postureChanged', streamId: info.streamId, posture: 'open', hingeAngle: 180,
+    settable: ['closed', 'halfOpen', 'open'], angleSettable: true, displayRevision: 0,
+  });
+
+  // No 3D model: the page draws the Duo in 2D.
+  client.send({ type: 'configureFoldableModel', streamId: info.streamId, enabled: true });
+  assert.deepEqual(client.events.at(-1), { type: 'foldableModelUnavailable', streamId: info.streamId });
+
+  // Touches on the inner display reach Lakeside's controls there; touches of another display do not.
+  foldTap(client, info.streamId, 1, inner, 'landscapeRight', centre(inner.places.heart!));
+  assert.equal(duo.app.state.favorite, false, 'a touch of a display no longer shown is dropped');
+  foldTap(client, info.streamId, 0, inner, 'landscapeRight', centre(inner.places.heart!));
+  assert.equal(duo.app.state.favorite, true);
+
+  // Closing it switches to the cover display: its format first, then the posture, then a frame.
+  const before = client.events.length;
+  const closed = await client.requestAsync({ type: 'setPosture', deviceId: DUO_ID, target: { type: 'posture', posture: 'closed' } });
+  assert.deepEqual(closed.result, { type: 'done' });
+  await wait(20);
+  const after = client.events.slice(before);
+  const format = after.findIndex((event) => event.type === 'streamFormat');
+  const closedPosture = after.findIndex((event) => event.type === 'postureChanged');
+  const nextFrame = after.findIndex((event) => event.type === 'videoFrame');
+  assert.ok(format >= 0 && format < closedPosture && closedPosture < nextFrame, after.map((event) => event.type).join(','));
+  const coverInfo = after[format].info;
+  assert.deepEqual([coverInfo.pointWidth, coverInfo.pointHeight, coverInfo.width, coverInfo.height, coverInfo.orientation], [466, 678, 466, 678, 'portrait']);
+  assert.equal(after[closedPosture].posture, 'closed');
+  assert.equal(after[closedPosture].hingeAngle, 0);
+  assert.equal(after[closedPosture].displayRevision, 1);
+  assert.equal(duo.layout(), cover);
+  assert.deepEqual(host.screenSize(duo), { width: 466, height: 678 });
+
+  // The same Lakeside, now on the cover: Reserve there books the stay.
+  foldTap(client, info.streamId, 1, cover, 'portrait', centre(cover.places.reserve!));
+  assert.equal(duo.app.state.screen, 'reserving');
+  assert.equal(duo.app.state.favorite, true, 'the heart saved on the inner display is still saved');
+
+  // Between 20° and 40° the display in use stays; past them it switches.
+  await client.requestAsync({ type: 'setPosture', deviceId: DUO_ID, target: { type: 'hingeAngle', degrees: 30 } });
+  assert.equal(duo.display, 'cover');
+  assert.equal(duo.posture, 'halfOpen');
+  await client.requestAsync({ type: 'setPosture', deviceId: DUO_ID, target: { type: 'hingeAngle', degrees: 45 } });
+  assert.equal(duo.display, 'inner');
+  assert.equal(duo.displayRevision, 2);
+  await client.requestAsync({ type: 'setPosture', deviceId: DUO_ID, target: { type: 'hingeAngle', degrees: 30 } });
+  assert.equal(duo.display, 'inner');
+  assert.equal(client.events.filter((event) => event.type === 'streamFormat').length, 2);
+
+  // A parent's tap reaches the display in use, in its points.
+  await client.requestAsync({ type: 'setPosture', deviceId: DUO_ID, target: { type: 'posture', posture: 'open' } });
+  assert.equal(host.tapFromParent(DUO_ID, 940, 600), true);
+  assert.equal(host.tapFromParent(DUO_ID, 960, 600), false, 'off the inner display');
+
+  // The other devices do not fold.
+  const refused = await client.requestAsync({ type: 'setPosture', deviceId: PIXEL_ID, target: { type: 'posture', posture: 'closed' } });
+  assert.equal(refused.result.type, 'failed');
+  assert.equal(refused.result.code, 'unsupported');
+  client.session.close();
+  for (const device of host.devices) device.app.dispose();
+});
+
+test('the Duo’s hinge moves as a hand moves it, and a newer fold takes over', async () => {
+  const host = new DemoHost({ render: fakeRender, screenshot: fakeRender, agent: false, transitions: true });
+  const client = connect(host);
+  const duo = host.device(DUO_ID)!;
+  client.request({ type: 'startStream', deviceId: DUO_ID, maxFps: 60, maxLongSide: 4000, codecs: ['mjpeg'] });
+  await wait(20);
+  const start = performance.now();
+  let first: Event;
+  const firstDone = client.requestAsync({ type: 'setPosture', deviceId: DUO_ID, target: { type: 'posture', posture: 'closed' } }, 2000).then((reply) => { first = reply; });
+  await wait(FOLD_MS / 4);
+  const angles = client.events.filter((event) => event.type === 'postureChanged').map((event) => event.hingeAngle);
+  assert.ok(angles.length >= 3, `the hinge reports on the way: ${angles.join(', ')}`);
+  assert.ok(duo.hingeAngle < 180 && duo.hingeAngle > 0);
+  // A newer fold (the slider moved back) answers the earlier one and goes on from where it got to.
+  const second = await client.requestAsync({ type: 'setPosture', deviceId: DUO_ID, target: { type: 'hingeAngle', degrees: POSTURE_ANGLES.halfOpen } }, 2000);
+  await firstDone;
+  assert.deepEqual(first.result, { type: 'done' });
+  assert.deepEqual(second.result, { type: 'done' });
+  assert.equal(duo.hingeAngle, 130);
+  assert.equal(duo.display, 'inner');
+  assert.ok(performance.now() - start < FOLD_MS * 1.5);
+  const reported = client.events.filter((event) => event.type === 'postureChanged').map((event) => event.hingeAngle);
+  assert.equal(reported.at(-1), 130);
+  assert.equal(client.events.filter((event) => event.type === 'streamFormat').length, 0, 'it never got to the cover display');
+  client.session.close();
+  for (const device of host.devices) device.app.dispose();
+});
+
 test('every place a screen’s controls use is in each layout', () => {
   for (const device of DEVICES) {
-    for (const layout of [device.portrait, device.landscape].filter(Boolean)) {
+    for (const layout of [device.portrait, device.landscape, device.inner].filter(Boolean)) {
       for (const [screen, flow] of Object.entries(FLOW)) {
         for (const control of flow.controls) {
           assert.ok(layout!.places[control.place], `${device.name} ${screen} ${control.place}`);
@@ -570,7 +700,7 @@ test('the page’s Connection, with the demo’s protocol and transport, connect
     assert.equal(connection.state.name, 'connected');
     assert.equal(connection.config?.hostName, 'Demo Mac');
     assert.equal(connection.protocolVersion, 7);
-    assert.deepEqual(event.devices.map((device: Event) => device.modelName), ['iPhone 17', 'Pixel 9']);
+    assert.deepEqual(event.devices.map((device: Event) => device.modelName), ['iPhone 17', 'iPhone Duo', 'Pixel 9']);
     const reply = await connection.request((requestId) => ({ type: 'shutdown', requestId, deviceId: IPHONE_ID }))
       .then(() => 'answered', (error: Error) => error.message);
     assert.match(reply, /stays on/);

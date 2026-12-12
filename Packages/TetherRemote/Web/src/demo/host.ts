@@ -3,7 +3,7 @@
 // through `client.ts`) the way TetherRemoteHost answers them, streams each device's screen as
 // JPEG frames, runs Lakeside on the devices, and has an agent at work on the iPhone.
 
-import type { Orientation } from '../types.ts';
+import type { Orientation, Posture } from '../types.ts';
 import { nativeToUpright, uprightSize } from './geometry.ts';
 import { AgentLoop, type Activity } from './agent.ts';
 import type { ClientMessage, DemoHostLike, HostSession } from './client.ts';
@@ -25,6 +25,15 @@ const BUSY_FPS = 15;
 const DISPLAY_FPS = 60;
 /** How long a change of screen takes: a cross-fade about as long as Lakeside's own transitions. */
 export const TRANSITION_MS = 220;
+/** How long a foldable takes to go from closed to flat open, as a hand opens it. */
+export const FOLD_MS = 700;
+/** The rate of the hinge's reports while a foldable folds. */
+const FOLD_FPS = 30;
+/** The angles of the postures the page's buttons ask for. */
+export const POSTURE_ANGLES: Record<Posture, number> = { closed: 0, halfOpen: 130, open: 180 };
+/** A foldable uses its inner display from this angle up, and its cover display from the next down. */
+const INNER_FROM = 40;
+const COVER_FROM = 20;
 
 export interface HostOptions {
   /** Draws a frame; the default draws the screenshots with a canvas. */
@@ -55,9 +64,18 @@ export class DemoDevice implements ToolDevice {
   readonly settings: Record<string, unknown>;
   location: { latitude: number; longitude: number } | null = null;
   appearance: Appearance;
-  orientation: Orientation = 'portrait';
+  /** How the device is held; a foldable's inner display is on its side whatever this says. */
+  #orientation: Orientation = 'portrait';
   /** Goes up with every change to what the screen shows. */
   version = 0;
+  /** A foldable's hinge, in degrees from closed (0) to flat open (180). */
+  hingeAngle = POSTURE_ANGLES.open;
+  /** Whether a foldable uses its inner display. */
+  #inner = false;
+  /** Goes up with every switch between a foldable's displays, as touches name the display. */
+  displayRevision = 0;
+  /** The fold under way: from and to which angle, since when, and who waits for its end. */
+  #fold: { from: number; to: number; start: number; duration: number; timer: ReturnType<typeof setTimeout> | undefined; done: () => void } | null = null;
   #host: DemoHost;
   #pid: number;
   /** What the screen showed after the last change, for the fade from it to the next screen. */
@@ -77,18 +95,107 @@ export class DemoDevice implements ToolDevice {
       log: (level, message) => this.log(level, message),
       book: (attempt) => this.network.book(attempt),
     });
+    this.#inner = Boolean(spec.inner);
     this.#look = this.#settledView();
   }
 
+  /** Whether the device folds: it has a cover display and an inner one. */
+  get foldable(): boolean {
+    return Boolean(this.spec.inner);
+  }
+
+  /** The display in use, for a foldable. */
+  get display(): 'cover' | 'inner' | null {
+    return this.foldable ? (this.#inner ? 'inner' : 'cover') : null;
+  }
+
+  /**
+   * How the stream is turned from the display's native portrait: as the device is held, and for
+   * a foldable's inner display a quarter turn, as its real stream is.
+   */
+  get orientation(): Orientation {
+    return this.#inner ? 'landscapeRight' : this.#orientation;
+  }
+
   layout(): Layout {
-    return this.orientation === 'landscapeLeft' || this.orientation === 'landscapeRight'
+    if (this.#inner && this.spec.inner) return this.spec.inner;
+    return this.#orientation === 'landscapeLeft' || this.#orientation === 'landscapeRight'
       ? this.spec.landscape ?? this.spec.portrait
       : this.spec.portrait;
   }
 
-  /** The native display, in points: portrait. */
+  /** The native display in use, in points: portrait. */
   get nativeSize(): { width: number; height: number } {
+    if (this.#inner && this.spec.inner) {
+      return { width: this.spec.inner.size.height, height: this.spec.inner.size.width };
+    }
     return this.spec.portrait.size;
+  }
+
+  /** The posture the page's fold controls show, from the hinge's angle. */
+  get posture(): Posture {
+    return this.hingeAngle <= 5 ? 'closed' : this.hingeAngle >= 175 ? 'open' : 'halfOpen';
+  }
+
+  /** The `postureChanged` event for one of this foldable's streams. */
+  postureEvent(streamId: number): Record<string, unknown> {
+    return {
+      type: 'postureChanged', streamId, posture: this.posture, hingeAngle: Math.round(this.hingeAngle * 10) / 10,
+      settable: ['closed', 'halfOpen', 'open'], angleSettable: true, displayRevision: this.displayRevision,
+    };
+  }
+
+  /**
+   * Folds a foldable to an angle, moving the hinge as a hand does (at once without transitions).
+   * A newer fold takes over from one under way, which then ends where it got to. Resolves when
+   * the hinge reaches the angle or another fold takes over.
+   */
+  fold(degrees: number): Promise<void> {
+    const to = Math.min(180, Math.max(0, degrees));
+    this.#fold?.done();
+    return new Promise((resolve) => {
+      const from = this.hingeAngle;
+      const duration = this.#host.transitions ? Math.abs(to - from) / 180 * FOLD_MS : 0;
+      const fold = {
+        from, to, start: performance.now(), duration, timer: undefined as ReturnType<typeof setTimeout> | undefined,
+        done: () => {
+          clearTimeout(fold.timer);
+          if (this.#fold === fold) this.#fold = null;
+          resolve();
+        },
+      };
+      this.#fold = fold;
+      const step = () => {
+        if (this.#fold !== fold) return;
+        const progress = duration > 0 ? Math.min(1, (performance.now() - fold.start) / duration) : 1;
+        // Ease in and out, as a hinge starts and stops.
+        const eased = progress < 0.5 ? 2 * progress * progress : 1 - (-2 * progress + 2) ** 2 / 2;
+        this.#setHinge(from + (to - from) * eased);
+        if (progress >= 1) fold.done();
+        else fold.timer = setTimeout(step, 1000 / FOLD_FPS);
+      };
+      step();
+    });
+  }
+
+  /** Moves the hinge, switching displays past the thresholds, and tells the streams. */
+  #setHinge(angle: number): void {
+    this.hingeAngle = angle;
+    const inner = angle >= INNER_FROM ? true : angle <= COVER_FROM ? false : this.#inner;
+    const switched = inner !== this.#inner;
+    if (switched) {
+      this.#inner = inner;
+      this.displayRevision += 1;
+      preload(this.layout(), this.appearance);
+      // The other display shows the same screen of Lakeside at once, with no fade across.
+      this.#transition = null;
+      this.#look = this.#settledView();
+    }
+    this.#host.folded(this, switched);
+    if (switched) {
+      this.version += 1;
+      this.#host.deviceChanged(this);
+    }
   }
 
   log(level: LogLevel, message: string): void {
@@ -161,8 +268,8 @@ export class DemoDevice implements ToolDevice {
     if (landscape && !this.spec.landscape?.pictures[this.appearance].listing) {
       return `Lakeside’s landscape screens on the ${this.spec.name} are in light appearance only; switch it to light first.`;
     }
-    if (orientation === this.orientation) return null;
-    this.orientation = orientation;
+    if (orientation === this.#orientation) return null;
+    this.#orientation = orientation;
     preload(this.layout(), this.appearance);
     this.#changed();
     this.#host.orientationChanged(this);
@@ -210,6 +317,10 @@ interface Stream {
   /** The frame size in pixels, native portrait. */
   width: number;
   height: number;
+  /** The longest side the page asked for, in pixels. */
+  maxLongSide: number;
+  /** Whether a foldable's posture has been sent, which follows the stream's first frame. */
+  postureSent: boolean;
   /** The frame rate the page asked for. */
   maxFps: number;
   sequence: number;
@@ -223,6 +334,16 @@ interface Stream {
 }
 
 interface Touch { x: number; y: number }
+
+/** Sizes a stream's frames for the display in use, within the longest side the page asked for. */
+function sizeStream(stream: Stream): void {
+  const { device } = stream;
+  const native = device.nativeSize;
+  const longSide = Math.max(native.width, native.height) * device.spec.scale;
+  const factor = Math.min(1, stream.maxLongSide / longSide) * device.spec.scale;
+  stream.width = Math.max(1, Math.round(native.width * factor));
+  stream.height = Math.max(1, Math.round(native.height * factor));
+}
 
 class Session implements HostSession {
   #host: DemoHost;
@@ -286,6 +407,19 @@ class Session implements HostSession {
       case 'touches':
         if (device) this.#touch(device, message.touches as Array<{ finger: number; phase: string; x: number; y: number }>);
         return;
+      case 'foldableTouches': {
+        // A foldable's touches name the stream and the display they were made on; touches made
+        // on the display before a switch are dropped, as the real host drops them.
+        const stream = this.#streams.get(message.streamId as number);
+        if (stream && message.displayRevision === stream.device.displayRevision) {
+          this.#touch(stream.device, message.touches as Array<{ finger: number; phase: string; x: number; y: number }>);
+        }
+        return;
+      }
+      case 'configureFoldableModel':
+        // The demo draws no 3D model: the page shows the Duo in its 2D frame, bent at the hinge.
+        this.send({ type: 'foldableModelUnavailable', streamId: message.streamId });
+        return;
       case 'text':
         if (device && typeof message.text === 'string') {
           host.visitorInput();
@@ -323,9 +457,17 @@ class Session implements HostSession {
         if (!device) return this.#fail(requestId, 'deviceNotFound', 'There is no such device.');
         this.#fail(requestId, 'unsupported', `The demo’s ${device.spec.name} stays on: it is drawn in this page.`);
         return;
-      case 'setPosture':
-        this.#fail(requestId, 'unsupported', 'None of the demo’s devices fold.');
+      case 'setPosture': {
+        if (!device) return this.#fail(requestId, 'deviceNotFound', 'There is no such device.');
+        if (!device.foldable) return this.#fail(requestId, 'unsupported', `The demo’s ${device.spec.name} does not fold.`);
+        const target = message.target as { type?: string; posture?: Posture; degrees?: number } | undefined;
+        const degrees = target?.type === 'posture' ? POSTURE_ANGLES[target.posture as Posture]
+          : target?.type === 'hingeAngle' ? Number(target.degrees) : Number.NaN;
+        if (!Number.isFinite(degrees)) return this.#fail(requestId, 'failed', 'There is no such posture.');
+        host.visitorInput();
+        void device.fold(degrees).then(() => this.#reply(requestId, { type: 'done' }));
         return;
+      }
       case 'mediaUploadChunk':
         this.#fail(requestId, 'unsupported', 'The demo’s devices cannot take files: they are drawn in this page.');
         return;
@@ -350,17 +492,15 @@ class Session implements HostSession {
         'The demo sends the screen as JPEG pictures, and this browser asked for video only.');
     }
     const host = this.#host;
-    const native = device.nativeSize;
-    const longSide = Math.max(native.width, native.height) * device.spec.scale;
-    const asked = Number(message.maxLongSide) > 0 ? Number(message.maxLongSide) : longSide;
-    const factor = Math.min(1, asked / longSide) * device.spec.scale;
     const fps = Number(message.maxFps) > 0 ? Number(message.maxFps) : 60;
     const stream: Stream = {
       id: host.nextStreamId(),
       session: this,
       device,
-      width: Math.max(1, Math.round(native.width * factor)),
-      height: Math.max(1, Math.round(native.height * factor)),
+      width: 0,
+      height: 0,
+      maxLongSide: Number(message.maxLongSide) > 0 ? Number(message.maxLongSide) : Number.POSITIVE_INFINITY,
+      postureSent: false,
       maxFps: fps,
       sequence: 0,
       sentVersion: -1,
@@ -370,6 +510,7 @@ class Session implements HostSession {
       timer: undefined,
       lastSentAt: 0,
     };
+    sizeStream(stream);
     this.#streams.set(stream.id, stream);
     this.#reply(requestId, { type: 'streamStarted', info: host.streamInfo(stream) });
     host.pump(stream);
@@ -518,6 +659,23 @@ export class DemoHost implements DemoHostLike {
     }
   }
 
+  /**
+   * A foldable's hinge moved: its streams get the new posture, and on a switch of display the
+   * new display's format first, so that the page takes the frames that follow at their new size.
+   */
+  folded(device: DemoDevice, switched: boolean): void {
+    for (const stream of this.#streamsOf(device)) {
+      if (switched) {
+        sizeStream(stream);
+        // The page hides the picture until the new display's first frame: send it at once.
+        stream.sentVersion = -1;
+        stream.lastSentAt = 0;
+        stream.session.send({ type: 'streamFormat', info: this.streamInfo(stream) });
+      }
+      if (stream.postureSent) stream.session.send(device.postureEvent(stream.id));
+    }
+  }
+
   orientationChanged(device: DemoDevice): void {
     for (const stream of this.#streamsOf(device)) {
       stream.session.send({ type: 'orientationChanged', streamId: stream.id, orientation: device.orientation });
@@ -553,6 +711,7 @@ export class DemoHost implements DemoHostLike {
     stream.drawing = true;
     stream.again = false;
     const version = device.version;
+    const revision = device.displayRevision;
     // The frame's capture time is when the host begins to draw it, as a real host takes it when
     // the display hands over a picture, before encoding: the page measures its latency from it.
     const captureTimeUs = nowUs();
@@ -560,6 +719,11 @@ export class DemoHost implements DemoHostLike {
     this.#render(view, device.orientation, stream.width, stream.height).then((data) => {
       stream.drawing = false;
       if (stream.session.closed || !this.#running) return;
+      if (revision !== device.displayRevision) {
+        // Drawn for the display the foldable has just left: draw the new one instead.
+        this.pump(stream);
+        return;
+      }
       stream.sequence += 1;
       stream.sentVersion = version;
       stream.sentFading = Boolean(view.transition);
@@ -568,6 +732,12 @@ export class DemoHost implements DemoHostLike {
         type: 'videoFrame', streamId: stream.id, sequence: stream.sequence, captureTimeUs,
         keyframe: true, parameterSets: [], data,
       });
+      if (device.foldable && !stream.postureSent) {
+        // The posture follows the first frame, once the page has taken the stream as started:
+        // it tells the page the device folds, and the page shows its fold controls.
+        stream.postureSent = true;
+        stream.session.send(device.postureEvent(stream.id));
+      }
       if (stream.again || device.version !== version || device.animating || stream.sentFading) {
         clearTimeout(stream.timer);
         stream.timer = setTimeout(() => this.pump(stream), stream.again ? 0 : this.#interval(stream));

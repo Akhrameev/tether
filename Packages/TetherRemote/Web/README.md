@@ -104,7 +104,7 @@ in demo mode a Vite plugin hands the page `src/demo/protocol.ts` and `src/demo/t
 place of `src/lib/protocol.ts` and `src/lib/transport.ts` (`src/demo/seam.check.ts` makes the
 type checker hold them to the same exports). Behind them an in-page host, `src/demo/host.ts`,
 answers the page's messages as Tether's host would: a host called "Demo Mac" with an iPhone 17
-simulator and a Pixel 9 emulator, both running Lakeside, the sample app in
+and an iPhone Duo simulator and a Pixel 9 emulator, all running Lakeside, the sample app in
 `Tools/LakesideDemo`. The normal build contains none of it.
 
 ```sh
@@ -125,11 +125,16 @@ What the devices do:
   heart saves the listing, Sign out leads to a sign-in form that takes typing (Lakeside's test
   account is `sam@example.com`, password `lakeside42`), and a tap where nothing reacts does
   nothing. Appearance switches to the dark screens. The Pixel turns to landscape in light
-  appearance; a turn past landscape stands it upright again. The iPhone stays upright.
+  appearance; a turn past landscape stands it upright again. The iPhones stay upright.
+- The iPhone Duo folds from the page's posture buttons and hinge slider, its hinge moving as a
+  hand moves it (at once with reduced motion). It opens flat on its inner display and uses the
+  cover display once closed past 20°, the inner one again once opened past 40°, as the real one
+  does: the stream switches format and the page draws the Duo in its 2D frame, bent at the
+  hinge (the demo has no 3D model). Lakeside goes on where it was on whichever display is in use.
 - Network, Apps, Logs, UI elements, device settings and location answer from the demo's data;
   a booking appears in Network as `POST /bookings`.
 - What a drawing cannot do is declined with a sentence, as a real host declines: shutting a
-  device down, folding, sending files, the hardware buttons, Text Size, the emulator's own
+  device down, folding anything but the Duo, sending files, the hardware buttons, Text Size, the emulator's own
   settings on the iPhone, launching other apps, and video-only streams.
 - An agent books the cabin in a loop of about 20 seconds through the page's real tool names
   (`describe_ui`, `tap`, `wait_for`, `screenshot`, `type_text`), shown in the Agent tab. Any
@@ -170,15 +175,20 @@ whenever a device's screen changes:
 ```
 
 `screen` is one of `signin`, `signing-in`, `stays`, `listing`, `reserving`, `booked`, `trip` and
-`offline`. The iPhone is `00000000-0000-0000-0000-00000000A001` and the Pixel
-`00000000-0000-0000-0000-00000000A003`. On the iPhone (402 × 874 points), Reserve is at
-(201, 767), View trip, Done and Try again at (201, 801), Back at (35, 89) and the heart at
-(367, 88); `src/demo/screens.ts` has every control of both devices.
+`offline`. The iPhone is `00000000-0000-0000-0000-00000000A001`, the iPhone Duo
+`00000000-0000-0000-0000-00000000A002` and the Pixel `00000000-0000-0000-0000-00000000A003`.
+On the iPhone (402 × 874 points), Reserve is at (201, 767), View trip, Done and Try again at
+(201, 801), Back at (35, 89) and the heart at (367, 88). On the Duo's inner display (951 × 669
+points as it is held, open), Reserve is at (671, 407), View trip, Done and Try again at
+(671, 584), Back at (34, 26) and the heart at (441, 26); on its cover display (466 × 678),
+Reserve is at (191, 571), View trip, Done and Try again at (191, 605), Back at (34, 26) and the
+heart at (347, 26). A tap from the parent reaches the Duo's display in use.
+`src/demo/screens.ts` has every control of every device.
 
 ### Replacing the screens
 
-`src/demo/screens.ts` holds the devices and Lakeside's screens as data: for each device and way
-it is held, the screenshot of each screen in light and dark appearance, the rectangle of each
+`src/demo/screens.ts` holds the devices and Lakeside's screens as data: for each device, way
+it is held and display, the screenshot of each screen in light and dark appearance, the rectangle of each
 control, which is where a tap reaches it and where the demo draws what changes on it (a busy
 button, typed text, the heart), and where the screen's texts are. The screenshots are WebP files
 in `src/demo/screens/`, one pixel per point. A new screenshot of the same name and size replaces

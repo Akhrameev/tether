@@ -197,6 +197,11 @@ export interface DeviceSpec {
   portrait: Layout;
   /** The landscape layout, for a device that turns; it has pictures in light appearance only. */
   landscape?: Layout;
+  /**
+   * A foldable's inner display, in use while it is open; `portrait` is then its cover display. The
+   * inner display is portrait natively and held on its side, so its layout is landscape.
+   */
+  inner?: Layout;
   /** Lakeside's id on this platform. */
   bundleId: string;
   /** Lakeside's process, for the logs. */
@@ -233,8 +238,20 @@ const androidStyles: Styles = {
   sheet: { light: '#ffffff', dark: '#16171c' },
 };
 
+/** The iPhone Duo's error line is narrower than the iPhone's, between the password and the button. */
+const duoStyles: Styles = { ...appleStyles, errorFont: 13 };
+
 const IPHONE = '00000000-0000-0000-0000-00000000A001';
+const DUO = '00000000-0000-0000-0000-00000000A002';
 const PIXEL = '00000000-0000-0000-0000-00000000A003';
+
+/** The pictures of one of the iPhone Duo's displays, which has no picture of a wrong password. */
+const duoPictures = (display: 'cover' | 'inner'): Layout['pictures'] => {
+  const names = ['listing', 'booked', 'trip', 'offline', 'stays', 'signin'] as const;
+  const of = (appearance: Appearance) =>
+    Object.fromEntries(names.map((name) => [name, picture(`duo-${display}-${appearance}-${name}`)]));
+  return { light: of('light'), dark: of('dark') };
+};
 
 /** The devices of the demo, in the order the sidebar lists them. */
 export const DEVICES: readonly DeviceSpec[] = [
@@ -308,6 +325,95 @@ export const DEVICES: readonly DeviceSpec[] = [
       heartFrom: { saved: 'booked', empty: 'listing' },
       staysHeartIn: ['dark'],
       styles: appleStyles,
+    },
+  },
+  {
+    id: DUO,
+    name: 'iPhone Duo',
+    modelName: 'iPhone Duo',
+    kind: 'simulator',
+    platform: 'ios',
+    osVersion: '26.3',
+    scale: 1,
+    bundleId: 'com.example.LakesideDemo',
+    process: 'LakesideDemo',
+    platformName: 'ios',
+    // The cover display, in use while the Duo is closed.
+    portrait: {
+      size: { width: 466, height: 678 },
+      pictures: duoPictures('cover'),
+      places: {
+        back: [17, 9, 35, 35],
+        heart: [330, 9, 35, 35],
+        reserve: [21, 546, 340, 51],
+        viewTrip: [21, 580, 340, 51],
+        done: [21, 580, 340, 51],
+        tryAgain: [21, 580, 340, 51],
+        stay: [20, 82, 362, 107],
+        signOut: [288, 28, 93, 40],
+        email: [21, 451, 340, 48],
+        password: [21, 515, 340, 48],
+        signIn: [21, 580, 340, 51],
+        errorLine: [21, 564, 340, 15],
+      },
+      texts: {
+        listingTitle: [20, 334, 190, 32],
+        location: [20, 376, 122, 20],
+        rating: [318, 376, 44, 20],
+        dates: [20, 430, 165, 44],
+        guests: [207, 430, 155, 44],
+        total: [20, 504, 341, 26],
+        outcomeTitle: [120, 426, 142, 28],
+        outcomeMessage: [95, 459, 192, 20],
+        tripStatus: [20, 331, 104, 22],
+        tripTitle: [20, 361, 100, 32],
+        tripCode: [20, 452, 165, 44],
+        tripDates: [205, 452, 156, 44],
+        tripTotal: [20, 528, 341, 26],
+        staysTitle: [20, 30, 74, 36],
+        signInTitle: [20, 397, 182, 32],
+      },
+      savedHeartIn: [],
+      heartFrom: { empty: 'listing' },
+      styles: duoStyles,
+    },
+    inner: {
+      size: { width: 951, height: 669 },
+      pictures: duoPictures('inner'),
+      places: {
+        back: [17, 9, 35, 35],
+        heart: [424, 9, 35, 35],
+        reserve: [508, 382, 326, 51],
+        viewTrip: [508, 559, 326, 51],
+        done: [508, 559, 326, 51],
+        tryAgain: [508, 559, 326, 51],
+        stay: [2, 134, 845, 107],
+        signOut: [752, 25, 94, 47],
+        email: [509, 256, 325, 47],
+        password: [509, 319, 325, 48],
+        signIn: [508, 385, 326, 51],
+        errorLine: [509, 368, 325, 15],
+      },
+      texts: {
+        listingTitle: [508, 170, 190, 32],
+        location: [508, 212, 120, 20],
+        rating: [792, 212, 44, 20],
+        dates: [508, 266, 160, 44],
+        guests: [690, 266, 146, 44],
+        total: [508, 340, 326, 26],
+        outcomeTitle: [606, 120, 142, 28],
+        outcomeMessage: [578, 152, 196, 20],
+        tripStatus: [508, 22, 104, 22],
+        tripTitle: [508, 54, 100, 32],
+        tripCode: [508, 146, 160, 44],
+        tripDates: [690, 146, 146, 44],
+        tripTotal: [508, 220, 326, 26],
+        staysTitle: [4, 90, 90, 38],
+        signInTitle: [508, 202, 182, 32],
+      },
+      savedHeartIn: [],
+      heartFrom: { empty: 'listing' },
+      styles: duoStyles,
     },
   },
   {
@@ -408,6 +514,7 @@ export const DEVICES: readonly DeviceSpec[] = [
 ];
 
 export const IPHONE_ID = IPHONE;
+export const DUO_ID = DUO;
 export const PIXEL_ID = PIXEL;
 
 /** The name of a place's control, for the agent's summaries (`Tap "Reserve"`). */
