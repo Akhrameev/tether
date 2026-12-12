@@ -46,6 +46,15 @@ test('A device added to the canvas goes a gap to the right of the furthest devic
   assert.equal(placed.y, 0);
 });
 
+test('A closed foldable keeps its square hinge corners, wherever turning it puts them', () => {
+  const duo = device('iPhone Duo', 'booted', { model: 'iPhone Duo' } as Partial<Device>);
+  const upright = bodyPoints(duo, { pointWidth: 300, pointHeight: 650, turns: 0, foldable: true }, true);
+  const turned = bodyPoints(duo, { pointWidth: 300, pointHeight: 650, turns: 1, foldable: true }, true);
+  assert.equal(upright.corners.length, 4);
+  assert.deepEqual(turned.corners, [upright.corners[3], upright.corners[0], upright.corners[1], upright.corners[2]]);
+  assert.equal(Math.max(...upright.corners), upright.radius);
+});
+
 test('A device dropped on the canvas is centred where it was dropped, at the size of an arranged one', () => {
   const others = [{ x: -100, y: -200, width: 200, height: 400 }];
   assert.deepEqual(placeNew('b', { width: 400, height: 800 }, others, { x: 640, y: -75 }), member('b', 640, -75));

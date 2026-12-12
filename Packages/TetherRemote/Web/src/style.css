@@ -1173,6 +1173,12 @@
     cursor: grabbing;
   }
 
+  /* The empty space behind the devices: it takes the clicks that are not on a device. */
+  .canvas-backdrop {
+    position: absolute;
+    inset: 0;
+  }
+
   .canvas-world {
     --canvas-zoom: 1;
     position: absolute;

@@ -7,6 +7,7 @@
 import {
   Bell,
   ChevronLeft,
+  Check,
   Copy,
   Fingerprint,
   ImagePlus,
@@ -40,6 +41,7 @@ import type {
   MirrorStatus,
 } from '../types.ts';
 import {
+  MacContextMenu,
   MacMenu,
   MacMenuCheckboxItem,
   MacMenuItem,
@@ -61,12 +63,17 @@ export interface ZoomControlsState {
   canZoomOut: boolean;
 }
 
+/** The two ways the page shows several devices at once. */
+export type DevicesLayout = 'canvas' | 'grid';
+
 interface TitlebarProps {
   gridActive: boolean;
-  onToggleGrid: () => void;
   /** The canvas: several devices side by side. Exclusive with the Grid. */
   canvasActive: boolean;
-  onToggleCanvas: () => void;
+  /** How several devices are shown when the one button for it is clicked: the canvas, unless the Grid was chosen. */
+  devicesLayout: DevicesLayout;
+  /** Shows one device, or several on the canvas or in the Grid. */
+  onChooseView: (view: 'single' | DevicesLayout) => void;
   /** "4 devices · Apple Watch Ultra 4" while the canvas shows. */
   canvasSubtitle: string;
   device: Device | null;
@@ -127,9 +134,9 @@ interface TitlebarProps {
 
 export function Titlebar({
   gridActive,
-  onToggleGrid,
   canvasActive,
-  onToggleCanvas,
+  devicesLayout,
+  onChooseView,
   canvasSubtitle,
   device,
   activeDisplayLabel = null,
@@ -190,8 +197,18 @@ export function Titlebar({
   const inspectorLabel = inspectorShown ? 'Hide Inspector' : 'Show Inspector';
   const frameLabel = showsFrame ? 'Hide Device Frame' : 'Show Device Frame';
   const keyboardLabel = capturesKeyboard ? 'Release Keyboard' : 'Capture Keyboard';
-  const viewLabel = gridActive ? 'Switch to Single View' : 'Switch to Grid View';
-  const canvasLabel = canvasActive ? 'Show One Device' : 'Show Devices on a Canvas';
+  // One button shows several devices or goes back to one; its menu chooses between the canvas and the Grid.
+  const devicesShown = gridActive || canvasActive;
+  const shownLayout: DevicesLayout = gridActive ? 'grid' : canvasActive ? 'canvas' : devicesLayout;
+  const DevicesIcon = shownLayout === 'grid' ? LayoutGrid : LayoutFreeform;
+  const devicesLabel = devicesShown
+    ? 'Show One Device'
+    : shownLayout === 'grid' ? 'Show Devices in a Grid' : 'Show Devices on a Canvas';
+  const chosen = (view: 'single' | DevicesLayout) => (
+    (view === 'single' ? !devicesShown : devicesShown && shownLayout === view)
+      ? <Check className="w-3.5 h-3.5" strokeWidth={2} aria-hidden />
+      : <span className="inline-block w-3.5" aria-hidden />
+  );
   const subtitle = canvasActive ? canvasSubtitle : device
     ? [describeSystem(device), activeDisplayLabel].filter(Boolean).join(' · ')
     : '';
@@ -230,28 +247,28 @@ export function Titlebar({
       </div>
 
       <div className="flex flex-none items-center gap-2 ml-auto">
-        <MacTooltip label={viewLabel}>
-          <button
-            type="button"
-            className="glass-button"
-            aria-label="Grid View"
-            aria-pressed={gridActive}
-            onClick={onToggleGrid}
-          >
-            <LayoutGrid size={16} strokeWidth={1.8} aria-hidden="true" />
-          </button>
-        </MacTooltip>
-        <MacTooltip label={canvasLabel}>
-          <button
-            type="button"
-            className="glass-button"
-            aria-label="Canvas"
-            aria-pressed={canvasActive}
-            onClick={onToggleCanvas}
-          >
-            <LayoutFreeform size={16} strokeWidth={1.8} aria-hidden="true" />
-          </button>
-        </MacTooltip>
+        <MacContextMenu
+          trigger={(
+            <span className="contents">
+              <MacTooltip label={`${devicesLabel} (right-click for the layout)`}>
+                <button
+                  type="button"
+                  className="glass-button"
+                  aria-label="Several Devices"
+                  aria-pressed={devicesShown}
+                  onClick={() => onChooseView(devicesShown ? 'single' : devicesLayout)}
+                >
+                  <DevicesIcon size={16} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+              </MacTooltip>
+            </span>
+          )}
+        >
+          <MacMenuItem icon={chosen('single')} label="One Device" onClick={() => onChooseView('single')} />
+          <MacMenuSeparator />
+          <MacMenuItem icon={chosen('canvas')} label="Canvas" onClick={() => onChooseView('canvas')} />
+          <MacMenuItem icon={chosen('grid')} label="Grid" onClick={() => onChooseView('grid')} />
+        </MacContextMenu>
         <MacTooltip label={keyboardLabel}>
           <button
             id="button-capture-keyboard"

@@ -88,12 +88,21 @@ export function bodyPoints(device: Device, shape: DeviceShapeHint | null, showsF
   const width = frame.insets.left + screen.width + frame.insets.right;
   const height = frame.insets.top + screen.height + frame.insets.bottom;
   const radius = Math.max(frame.bodyRadius, ...(frame.bodyCorners ?? []));
-  return live && shape.turns % 2 ? { width: height, height: width, radius } : { width, height, radius };
+  const native = frame.bodyCorners?.length === 4 ? frame.bodyCorners : [radius, radius, radius, radius];
+  const turns = live ? ((shape.turns % 4) + 4) % 4 : 0;
+  // Turned clockwise, the corner that was at the top left is at the top right.
+  const corners = native.map((_, index) => native[(index - turns + 4) % 4]);
+  return turns % 2 ? { width: height, height: width, radius, corners } : { width, height, radius, corners };
 }
 
-/** A device's drawn body in points, with its largest corner radius for the selection's outline. */
+/**
+ * A device's drawn body in points, with its largest corner radius and each corner's (top left,
+ * top right, bottom right, bottom left, as it stands now) for the selection's outline: a closed
+ * foldable is square at its hinge and round on the other side.
+ */
 export interface Body extends Size {
   radius: number;
+  corners: number[];
 }
 
 

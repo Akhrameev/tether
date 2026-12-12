@@ -49,7 +49,7 @@ export function useCanvasModel(hostId: string | null, devices: Device[], devices
 
   const body = useCallback((id: string): Body => {
     const device = devicesRef.current.find((entry) => entry.id === id);
-    return device ? bodyPoints(device, shapes.current.get(id) ?? null, showsFrame) : { width: 400, height: 860, radius: 0 };
+    return device ? bodyPoints(device, shapes.current.get(id) ?? null, showsFrame) : { width: 400, height: 860, radius: 0, corners: [0, 0, 0, 0] };
   }, [showsFrame]);
 
   // A device the host no longer lists drops off; until the list arrives, every member stays.

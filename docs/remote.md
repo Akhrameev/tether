@@ -28,16 +28,20 @@ nothing to install. [`tether serve`](standalone.md) serves the same page on a Ma
 
 ### The canvas
 
-The Canvas button in the title bar, beside Grid, lays several devices side by side on one dotted
-surface, each live and controlled where it stands. The browser remembers whether the canvas
-shows, which devices are on it and where, separately for each Mac it pairs with.
+The Several Devices button in the title bar lays several devices side by side on one dotted
+surface, each live and controlled where it stands; a second click goes back to one device. Its
+context menu chooses between the canvas, which is what the button shows until you choose, and the
+Grid of equal tiles, and the browser remembers the choice. The browser also remembers whether the
+canvas shows, which devices are on it and where, separately for each Mac it pairs with.
 
 - The first time it shows, the canvas takes the running devices. The + button beside the toolbar
   adds a running device, or starts a stopped simulator or emulator and adds it; a device's context
-  menu, in the sidebar or on its name, has Add to Canvas and Remove from Canvas. A sidebar row
-  dragged onto the canvas is added where it is dropped, and Delete removes a device while its name
-  has the keyboard (after a click on the name; a click on the device itself gives the device the
-  keyboard). A device on the canvas that is not running shows a Start button in its place.
+  menu, in the sidebar or on its name, has Add to Canvas and Remove from Canvas, and the context
+  menu of the empty space adds a device, arranges the devices and zooms to fit. A sidebar row
+  dragged onto the canvas is added where it is dropped. Delete removes the selected device, unless
+  the device has the keyboard (after a click on the device itself, or with Capture Keyboard on); a
+  click on its name or on the empty space takes the keyboard back. A device on the canvas that is
+  not running shows a Start button in its place.
 - The canvas holds four devices. Neither the Mac app nor `tether serve` limits the streams one
   browser runs; each device on the canvas costs the Mac a capture and an encoder and the browser a
   decoder, so the page stops at the number the Grid shows at once.

@@ -68,6 +68,7 @@ import { Sidebar } from './components/Sidebar.tsx';
 import { Stage } from './components/Stage.tsx';
 import type { StageMode } from './components/Stage.tsx';
 import { Titlebar } from './components/Titlebar.tsx';
+import type { DevicesLayout } from './components/Titlebar.tsx';
 import { Toolbar } from './components/Toolbar.tsx';
 import { ToolsPanel } from './components/ToolsPanel.tsx';
 import { ShutdownDialog } from './components/ShutdownDialog.tsx';
@@ -111,6 +112,8 @@ declare global {
 
 /** The device shown last, chosen again when the page opens. */
 const SELECTION_KEY = 'tether.remote.selectedDevice';
+/** The layout the title bar's button shows several devices in: the canvas unless the Grid was chosen. */
+const DEVICES_LAYOUT_KEY = 'tether.remote.devicesLayout';
 /** Whether the debugging tools panel was left open. */
 const TOOLS_OPEN_KEY = 'tether.remote.toolsOpen';
 /** Whether the device frame bezel is shown around the screen. */
@@ -291,6 +294,13 @@ export function App() {
   const [devicesReady, setDevicesReady] = useState(false);
   const [selectedId, setSelectedId] = useState(() => readSelection());
   const [gridActive, setGridActive] = useState(false);
+  const [devicesLayout, setDevicesLayout] = useState<DevicesLayout>(() => {
+    try {
+      return localStorage.getItem(DEVICES_LAYOUT_KEY) === 'grid' ? 'grid' : 'canvas';
+    } catch {
+      return 'canvas';
+    }
+  });
   const gridActiveRef = useRef(false);
 
   const focusStageOnReturn = useRef(false);
@@ -635,6 +645,27 @@ export function App() {
     setSelectedId(null);
     setCapturesKeyboard(false);
   }, []);
+
+  /** One device, or several on the canvas or in the Grid; the layout chosen is the button's next time. */
+  const chooseView = useCallback((view: 'single' | DevicesLayout) => {
+    if (view !== 'single') {
+      setDevicesLayout(view);
+      try {
+        localStorage.setItem(DEVICES_LAYOUT_KEY, view);
+      } catch {
+        // Storage unavailable.
+      }
+    }
+    if (view === 'canvas') {
+      if (!canvasActiveRef.current) toggleCanvas();
+    } else if (view === 'grid') {
+      if (!gridActiveRef.current) toggleGrid();
+    } else if (gridActiveRef.current) {
+      toggleGrid();
+    } else if (canvasActiveRef.current) {
+      toggleCanvas();
+    }
+  }, [toggleCanvas, toggleGrid]);
 
   // On the canvas the selection is one of its devices, while it has any, unless a click on the
   // empty space selected nothing.
@@ -1879,9 +1910,9 @@ export function App() {
         <main className="relative flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden bg-canvas">
           <Titlebar
             gridActive={gridActive}
-            onToggleGrid={toggleGrid}
+            devicesLayout={devicesLayout}
+            onChooseView={chooseView}
             canvasActive={canvasActive}
-            onToggleCanvas={toggleCanvas}
             canvasSubtitle={canvasActive ? canvasSubtitle(canvas.members.length, selectedDevice) : ''}
             device={gridActive ? null : selectedDevice}
             activeDisplayLabel={activeDisplayLabel}

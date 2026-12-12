@@ -123,6 +123,8 @@ export function CanvasPanel(props: CanvasPanelProps) {
   } = props;
   const surfaceRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
+  /** The empty space behind the devices, which a right-click opens the canvas's menu on. */
+  const backdropRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<Viewport>({ x: 0, y: 0, zoom: 1 });
   /** Whether the viewport follows Zoom to Fit, refitting as the window or the devices change. */
   const fittingRef = useRef(true);
@@ -272,7 +274,7 @@ export function CanvasPanel(props: CanvasPanelProps) {
   /** Where the press that may turn out to be a click began; null once it is a pan or a pinch. */
   const click = useRef<{ pointer: number; x: number; y: number } | null>(null);
   const onBackgroundDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.target !== surfaceRef.current && event.target !== worldRef.current) return;
+    if (event.target !== surfaceRef.current && event.target !== worldRef.current && event.target !== backdropRef.current) return;
     if (event.pointerType === 'mouse' && event.button !== 0 && event.button !== 1) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -377,6 +379,33 @@ export function CanvasPanel(props: CanvasPanelProps) {
 
   const waiting = !ready || !connection || !protocol;
 
+  // Delete takes the selected device off the canvas, unless the keyboard is with a device (a
+  // click on its screen, or Capture Keyboard), which types it, or with a field or a menu. It is
+  // heard on the window: a browser may leave the focus on the page after a click on a name.
+  const selectedRef = useRef(selectedId);
+  selectedRef.current = selectedId;
+  const capturesRef = useRef(props.capturesKeyboard);
+  capturesRef.current = props.capturesKeyboard;
+  const removeRef = useRef(props.onRemove);
+  removeRef.current = props.onRemove;
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Backspace' && event.key !== 'Delete') return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || capturesRef.current) return;
+      const id = selectedRef.current;
+      if (!id || !membersRef.current.some((member) => member.id === id)) return;
+      const focused = document.activeElement;
+      const onPage = !focused || focused === document.body;
+      const onCanvas = focused instanceof HTMLElement && surfaceRef.current?.contains(focused)
+        && !focused.closest('.canvas-stage, input, textarea, select, [contenteditable="true"]');
+      if (!onPage && !onCanvas) return;
+      event.preventDefault();
+      removeRef.current(id);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   // A device dragged from the sidebar is added where it is dropped; anything else dropped here
   // is a file for the selected device.
   const onSurfaceDragOver = (event: ReactDragEvent<HTMLElement>) => {
@@ -414,6 +443,30 @@ export function CanvasPanel(props: CanvasPanelProps) {
       onDrop={onSurfaceDrop}
     >
       <MediaInput inputRef={mediaInputRef} media={media} />
+      <MacContextMenu trigger={<div ref={backdropRef} className="canvas-backdrop" />}>
+        {candidates.running.map((device) => (
+          <MacMenuItem key={device.id} label={`Add ${device.name}`} disabled={Boolean(refusal)} onClick={() => onAdd(device, false)} />
+        ))}
+        {candidates.startable.map((device) => (
+          <MacMenuItem
+            key={device.id}
+            icon={<Play size={13} aria-hidden="true" />}
+            label={`Start and Add ${device.name}`}
+            disabled={Boolean(refusal)}
+            onClick={() => onAdd(device, true)}
+          />
+        ))}
+        {(candidates.running.length > 0 || candidates.startable.length > 0) && <MacMenuSeparator />}
+        <MacMenuItem
+          label="Arrange Devices"
+          disabled={!members.length}
+          onClick={() => {
+            model.tidy();
+            fittingRef.current = true;
+          }}
+        />
+        <MacMenuItem label="Zoom to Fit" disabled={!members.length} onClick={fit} />
+      </MacContextMenu>
       <div ref={worldRef} className="canvas-world">
         {!waiting && members.map((member, index) => {
           const device = byId.get(member.id);
@@ -780,9 +833,6 @@ const CanvasDevice = memo(function CanvasDevice({
       event.preventDefault();
       onSelect(id);
       stageRef.current?.focus({ preventScroll: true });
-    } else if (event.key === 'Backspace' || event.key === 'Delete') {
-      event.preventDefault();
-      onRemove(id);
     }
   };
 
@@ -813,7 +863,7 @@ const CanvasDevice = memo(function CanvasDevice({
     width: `${box.width + 2 * margin}px`,
     height: `${box.height + 2 * margin}px`,
     '--box-width': `${box.width}px`,
-    '--outline-radius': `${showsFrame ? body.radius * member.scale : 4}px`,
+    '--outline-radius': showsFrame ? body.corners.map((radius) => `${radius * member.scale}px`).join(' ') : '4px',
     '--margin': `${margin}px`,
   } as CSSProperties;
 
