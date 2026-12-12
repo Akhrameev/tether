@@ -559,7 +559,7 @@ export class DemoHost implements DemoHostLike {
       server: { status: 'running', agents: this.agent.enabled ? 1 : 0 },
       driving: this.agent.driving ? [IPHONE_ID] : [],
       replaces,
-      activity,
+      activity: [...activity],
       setup: [],
     };
   }
