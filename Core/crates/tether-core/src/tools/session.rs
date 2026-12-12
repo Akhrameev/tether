@@ -13,6 +13,7 @@ use super::call::{BatchStep, ParsedCall, ToolCall, last_component};
 use super::catalog::Asking;
 use super::exec::Executor;
 use super::tether_app::TetherCall;
+use super::watch::WatchRuns;
 use super::{Content, Tool, ToolFailure, ToolHost, ToolOutput};
 use crate::activity::ActivityRecorder;
 use crate::device::current_cancellation;
@@ -40,6 +41,8 @@ pub struct ToolSession {
     /// for an agent connection whose client declared one ([`crate::terminal`]); never for a
     /// paired browser.
     terminal: Mutex<Option<Arc<dyn CallerTerminal>>>,
+    /// This connection's runs of `watch_frame` calls, each one activity entry.
+    watching: WatchRuns,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -106,6 +109,7 @@ impl ToolSession {
 
     pub fn new(host: Arc<ToolHost>, client: AgentClient) -> Self {
         let owner = host.temporary.new_owner();
+        let watching = WatchRuns::new(host.observer.clone());
         Self {
             host,
             client: Mutex::new(client),
@@ -114,6 +118,7 @@ impl ToolSession {
             owner,
             returns_app_files: AtomicBool::new(false),
             terminal: Mutex::new(None),
+            watching,
         }
     }
 
@@ -171,6 +176,7 @@ impl ToolSession {
 
     /// The connection is over: deletes the temporary simulators it made, by id. Returns their ids.
     pub async fn close(&self) -> Vec<String> {
+        self.watching.end_all();
         self.host
             .temporary
             .delete_owned_by(&self.host.registry, self.owner)
@@ -221,6 +227,11 @@ impl ToolSession {
         } else {
             None
         };
+        if let (ToolCall::WatchFrame(_), Some(device)) = (&parsed.call, &device) {
+            // Never begun, so dropping it publishes nothing: the frame is part of a run.
+            drop(recorder);
+            return self.watch_frame(tool, &parsed.call, device).await;
+        }
         recorder.begin(parsed.call.summary(), device.as_ref().map(|d| d.id.clone()));
 
         let result = match &parsed.call {
@@ -254,6 +265,26 @@ impl ToolSession {
                 parsed.call.carries_typed_text(),
             )),
         }
+    }
+
+    /// One `watch_frame` call, as part of this connection's run on `device` (see
+    /// [`super::watch`]): the run is in the activity list before the frame is taken, and a frame
+    /// that fails ends it with the failure. A cancelled frame (the viewer quit) is not one.
+    async fn watch_frame(
+        &self,
+        tool: Tool,
+        call: &ToolCall,
+        device: &DeviceDescriptor,
+    ) -> Result<ToolOutput, ToolFailure> {
+        let frame = self.watching.frame(&self.client(), &device.id);
+        let result = self
+            .run_one(tool, call, Some(device), false, &|_| {}, &|_| {})
+            .await;
+        match &result {
+            Ok(_) | Err(ToolFailure::Cancelled) => {}
+            Err(failure) => frame.failed(failure.to_string()),
+        }
+        result
     }
 
     /// Ends the call in the activity list. `hides_details` is for a call whose arguments are text

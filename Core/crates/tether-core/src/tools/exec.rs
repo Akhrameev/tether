@@ -182,6 +182,7 @@ impl Executor<'_> {
             ToolCall::SaveScreenshot { path } => {
                 self.save_screenshot(session, device, path.as_deref()).await
             }
+            ToolCall::WatchFrame(call) => super::watch::run(session, call).await,
             ToolCall::DescribeUi {
                 interactive_only,
                 refs,

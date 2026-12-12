@@ -113,8 +113,11 @@ public struct Screenshot: @unchecked Sendable {
         self.init(image: cgImage, scale: scale)
     }
 
-    public func encoded(_ format: Format = .png, resolution: Resolution = .native) throws -> Data {
-        let source = try resolution == .points && scale != 1 ? scaledToPoints() : image
+    /// The image encoded as `format` at `resolution`, scaled down further when its longest side
+    /// would be more than `maxLongEdge` pixels (a live view asks for no more than it can show).
+    public func encoded(_ format: Format = .png, resolution: Resolution = .native, maxLongEdge: Int? = nil) throws -> Data {
+        let size = encodedSize(resolution: resolution, maxLongEdge: maxLongEdge)
+        let source = try size.width == image.width && size.height == image.height ? image : scaled(to: size)
         let data = NSMutableData()
         let type: UTType
         var properties: [CFString: Any] = [:]
@@ -135,14 +138,28 @@ public struct Screenshot: @unchecked Sendable {
         return data as Data
     }
 
-    private func scaledToPoints() throws -> CGImage {
-        let width = max(1, Int((Double(image.width) / scale).rounded()))
-        let height = max(1, Int((Double(image.height) / scale).rounded()))
+    /// The pixel size `encoded(_:resolution:maxLongEdge:)` produces.
+    public func encodedSize(resolution: Resolution, maxLongEdge: Int? = nil) -> (width: Int, height: Int) {
+        var width = Double(image.width)
+        var height = Double(image.height)
+        if resolution == .points, scale != 1 {
+            width /= scale
+            height /= scale
+        }
+        if let maxLongEdge, maxLongEdge > 0, max(width, height) > Double(maxLongEdge) {
+            let ratio = Double(maxLongEdge) / max(width, height)
+            width *= ratio
+            height *= ratio
+        }
+        return (max(1, Int(width.rounded())), max(1, Int(height.rounded())))
+    }
+
+    private func scaled(to size: (width: Int, height: Int)) throws -> CGImage {
         guard
             let context = CGContext(
                 data: nil,
-                width: width,
-                height: height,
+                width: size.width,
+                height: size.height,
                 bitsPerComponent: 8,
                 bytesPerRow: 0,
                 space: image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
@@ -152,7 +169,7 @@ public struct Screenshot: @unchecked Sendable {
             throw DeviceError.operationFailed("Could not scale the screenshot.")
         }
         context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: size.width, height: size.height))
         guard let scaled = context.makeImage() else {
             throw DeviceError.operationFailed("Could not scale the screenshot.")
         }

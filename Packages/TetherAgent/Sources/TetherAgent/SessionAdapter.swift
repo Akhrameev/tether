@@ -107,8 +107,9 @@ final class SessionAdapter: FfiSessionHost {
                 case .native: .native
                 case .points: .points
                 }
-            let data = try turned.encoded(format, resolution: resolution)
-            let size = ScreenshotRotation.encodedSize(of: turned, resolution: resolution)
+            let limit = request.maxLongEdge.map { Int($0) }
+            let data = try turned.encoded(format, resolution: resolution, maxLongEdge: limit)
+            let size = turned.encodedSize(resolution: resolution, maxLongEdge: limit)
             return FfiScreenshot(
                 data: data, imageWidth: UInt32(size.width), imageHeight: UInt32(size.height),
                 pointWidth: turned.pointSize.width, pointHeight: turned.pointSize.height, scale: turned.scale
@@ -337,15 +338,5 @@ enum ScreenshotRotation {
             throw DeviceError.operationFailed("Could not turn the screenshot upright.")
         }
         return Screenshot(image: turned, scale: screenshot.scale)
-    }
-
-    /// The pixel size `Screenshot.encoded` produces.
-    static func encodedSize(of screenshot: Screenshot, resolution: Screenshot.Resolution) -> (width: Int, height: Int) {
-        let image = screenshot.image
-        guard resolution == .points, screenshot.scale != 1 else { return (image.width, image.height) }
-        return (
-            max(1, Int((Double(image.width) / screenshot.scale).rounded())),
-            max(1, Int((Double(image.height) / screenshot.scale).rounded()))
-        )
     }
 }

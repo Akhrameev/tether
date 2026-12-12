@@ -379,6 +379,19 @@ struct HeadlessEventTests {
             "Claude Code on iPhone 17 Pro: Tap “Sign In” — failed: no such element",
         ])
 
+        // Watching the screen is one line when it starts and one when it ends, however many
+        // frames it takes.
+        let viewer = AgentClient(name: "tether")
+        var watching = AgentActivity(client: viewer, tool: "watch_frame", summary: "Watching the screen", deviceID: "A")
+        harness.controller.activity(watching)
+        watching.summary = "Watched the screen for 2 minutes · 1200 frames"
+        watching.outcome = .succeeded
+        harness.controller.activity(watching)
+        #expect(harness.lines(.call).suffix(2) == [
+            "tether on iPhone 17 Pro: Watching the screen — started",
+            "tether on iPhone 17 Pro: Watched the screen for 2 minutes · 1200 frames — done",
+        ])
+
         harness.controller.stopped()
         harness.controller.stopped()
         #expect(harness.lines(.stopped) == ["Tether stopped."])

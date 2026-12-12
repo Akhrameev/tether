@@ -12,6 +12,7 @@ pub enum Tool {
     ShutdownDevice,
     Screenshot,
     SaveScreenshot,
+    WatchFrame,
     DescribeUi,
     Settle,
     AccessibilityAudit,
@@ -141,12 +142,13 @@ pub struct Annotations {
 }
 
 impl Tool {
-    pub const ALL: [Self; 120] = [
+    pub const ALL: [Self; 121] = [
         Self::ListDevices,
         Self::BootDevice,
         Self::ShutdownDevice,
         Self::Screenshot,
         Self::SaveScreenshot,
+        Self::WatchFrame,
         Self::DescribeUi,
         Self::Settle,
         Self::AccessibilityAudit,
@@ -316,6 +318,7 @@ impl Tool {
             Self::ShutdownDevice => "shutdown_device",
             Self::Screenshot => "screenshot",
             Self::SaveScreenshot => "save_screenshot",
+            Self::WatchFrame => "watch_frame",
             Self::DescribeUi => "describe_ui",
             Self::Settle => "settle",
             Self::AccessibilityAudit => super::accessibility::NAME,
@@ -594,6 +597,7 @@ impl Tool {
             Self::ShutdownDevice => "Shut down device",
             Self::Screenshot => "Screenshot",
             Self::SaveScreenshot => "Save screenshot",
+            Self::WatchFrame => "Watch frame",
             Self::DescribeUi => "Describe UI",
             Self::Settle => "Settle",
             Self::AccessibilityAudit => super::accessibility::TITLE,
@@ -719,6 +723,9 @@ impl Tool {
             Self::ShutdownDevice => "Shut down a simulator or device.",
             Self::Screenshot => {
                 "Take a screenshot of the device; by default one image pixel is one point, so coordinates read from the image can be passed straight to tap."
+            }
+            Self::WatchFrame => {
+                "One frame of a live view of the screen, for a viewer that shows the screen to a person over and over (`tether watch`); to look at the screen yourself, use screenshot. Returns a JSON line with the frame's token and size, and the PNG only when it differs from the frame named by have. A run of calls on one device is one entry in Tether's activity list, which ends a few seconds after the last call."
             }
             Self::SaveScreenshot => {
                 "Save a full-resolution screenshot to a file on this Mac (PNG or JPEG by extension, ~/Pictures/Tether by default) and return its path; use it when the user wants the image kept, not to look at the screen."
@@ -920,6 +927,7 @@ impl Tool {
             self,
             Self::ListDevices
                 | Self::Screenshot
+                | Self::WatchFrame
                 | Self::DescribeUi
                 | Self::Settle
                 | Self::AccessibilityAudit
@@ -1145,6 +1153,33 @@ impl Tool {
                     (
                         "format",
                         choice("\"png\" (default) or \"jpeg\" (smaller).", &["png", "jpeg"]),
+                    ),
+                ])),
+                &[],
+            ),
+            Self::WatchFrame => object(
+                with_device(props(&[
+                    (
+                        "resolution",
+                        choice(
+                            "\"points\" (default) gives one image pixel per point; \"native\" gives every device pixel.",
+                            &["points", "native"],
+                        ),
+                    ),
+                    (
+                        "max_long_edge",
+                        json!({
+                            "type": "integer",
+                            "description": "The longest side the image may have in pixels: a larger one is scaled down, keeping its shape. Default: no limit.",
+                            "minimum": super::watch::MIN_LONG_EDGE,
+                            "maximum": super::watch::MAX_LONG_EDGE,
+                        }),
+                    ),
+                    (
+                        "have",
+                        string(
+                            "The token of the frame the caller already has, from the last call's \"frame\": when the screen still looks the same, no image is sent.",
+                        ),
                     ),
                 ])),
                 &[],

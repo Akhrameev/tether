@@ -407,6 +407,10 @@ struct SessionState {
     posture: Option<PostureState>,
     /// Every touch waits this long, so tests can catch a gesture in the middle.
     touch_delay: Duration,
+    /// The bytes every screenshot comes back as; [`TINY_PNG`] unless a test changes the screen.
+    screen_image: Vec<u8>,
+    /// Set: every screenshot fails with this message.
+    screenshot_failure: Option<String>,
     /// False for a device that cannot be turned: `rotate_to` fails with `Unsupported`.
     rotation_supported: bool,
     /// What the UI tree becomes after the next tap, once.
@@ -528,6 +532,8 @@ impl FakeSession {
                 refuse_unfocused: false,
                 posture: None,
                 touch_delay: Duration::ZERO,
+                screen_image: TINY_PNG.to_vec(),
+                screenshot_failure: None,
                 rotation_supported: true,
                 tree_after_tap: None,
                 running: Some(Vec::new()),
@@ -621,6 +627,16 @@ impl FakeSession {
 
     pub fn set_touch_delay(&self, delay: Duration) {
         self.state().touch_delay = delay;
+    }
+
+    /// What screenshots return from now on, so a test can make the screen change.
+    pub fn set_screen_image(&self, data: Vec<u8>) {
+        self.state().screen_image = data;
+    }
+
+    /// Makes every screenshot fail with `message` from now on; `None` lets them work again.
+    pub fn fail_screenshots(&self, message: Option<&str>) {
+        self.state().screenshot_failure = message.map(str::to_owned);
     }
 
     pub fn set_reports(&self, reports: Vec<DiagnosticReport>) {
@@ -854,6 +870,9 @@ impl DeviceSession for FakeSession {
 
     async fn screenshot(&self, request: ScreenshotRequest) -> DeviceResult<EncodedScreenshot> {
         self.record(FakeEvent::Screenshot(request));
+        if let Some(message) = self.state().screenshot_failure.clone() {
+            return Err(DeviceError::OperationFailed(message));
+        }
         let turned = request.quarter_turns % 2 == 1;
         let native_points = self.display.point_size();
         let points = if turned {
@@ -868,8 +887,12 @@ impl DeviceSession for FakeSession {
             ),
             ImageResolution::Points => (points.width, points.height),
         };
+        let ratio = request
+            .max_long_edge
+            .map_or(1.0, |limit| (f64::from(limit) / width.max(height)).min(1.0));
+        let (width, height) = (width * ratio, height * ratio);
         Ok(EncodedScreenshot {
-            data: TINY_PNG.to_vec(),
+            data: self.state().screen_image.clone(),
             format: request.format,
             image_width: width.round() as u32,
             image_height: height.round() as u32,

@@ -86,6 +86,11 @@ Tether may offer more tools than this file lists.
 
 - `screenshot`: `resolution` (`points` | `native`), `format` (`png` | `jpeg`).
 - `save_screenshot`: `path` (a file ending .png/.jpg/.jpeg, or a folder).
+- `watch_frame`: `resolution` (`points` | `native`), `max_long_edge` (pixels, 16–16384), `have` (the
+  frame token of the last result). One frame of a live view for a person (`tether watch`), not for
+  looking at the screen yourself: a JSON line with the frame's token and size, and the PNG only
+  when the screen differs from `have`. A run of these calls on a device is one "Watching the
+  screen" entry in the activity list.
 - `describe_ui`: `interactive_only`, `format` (`text` | `json`), `refs` (default false),
   `include_offscreen` (default false, applies with refs). Ref mode lists elements in tree order
   with their refs, roles, frames and centers, and sets the baseline for the device's next diff.

@@ -125,6 +125,7 @@ const TOOL_COMMANDS: &[(&str, &str)] = &[
     ("build_history", "builds"),
     ("screenshot", "screenshot"),
     ("save_screenshot", "save-screenshot"),
+    ("watch_frame", "watch"),
     ("tap", "tap"),
     ("double_tap", "double-tap"),
     ("long_press", "long-press"),

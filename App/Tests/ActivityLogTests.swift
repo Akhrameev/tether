@@ -48,6 +48,27 @@ struct ActivityLogTests {
 
 @MainActor
 struct ActivityLogActiveDevicesTests {
+    @Test func watchingTheScreenIsListedButDoesNotMakeTheDeviceActive() {
+        let log = ActivityLog()
+        let start = Date(timeIntervalSinceReferenceDate: 1000)
+        let viewer = AgentClient(name: "tether")
+        var watching = AgentActivity(client: viewer, tool: "watch_frame", summary: "Watching the screen", deviceID: "A", startedAt: start)
+        log.apply(watching, receivedAt: start)
+        #expect(log.entries.map(\.id) == [watching.id])
+        #expect(log.activeDevices.isEmpty)
+        #expect(log.currentActivity(on: "A", now: start) == nil)
+
+        // An agent's tap while the screen is watched still shows, and the run stays listed.
+        let tap = AgentActivity(client: AgentClient(name: "Agent"), tool: "tap", summary: "Tap", deviceID: "A", startedAt: start)
+        log.apply(tap, receivedAt: start)
+        #expect(log.activeDevices == ["A"])
+        #expect(log.currentActivity(on: "A", now: start)?.id == tap.id)
+        watching.outcome = .succeeded
+        log.apply(watching, receivedAt: start.addingTimeInterval(1))
+        #expect(log.entries.map(\.id) == [tap.id, watching.id])
+        #expect(log.currentActivity(on: "A", now: start.addingTimeInterval(1))?.id == tap.id)
+    }
+
     @Test func runningCallMarksDeviceActiveUntilFinished() {
         let log = ActivityLog()
         var call = AgentActivity(client: AgentClient(name: "Agent"), tool: "tap", summary: "", deviceID: "A")

@@ -87,6 +87,26 @@ import TetherCoreTesting
         #expect(jpeg.starts(with: [0xFF, 0xD8]))
     }
 
+    @Test func aLongestEdgeLimitScalesTheImageDownKeepingItsShape() async throws {
+        let session = FakeSession(device: FakeBackend.sampleDevices()[0], pixelSize: CGSize(width: 300, height: 600), scale: 3)
+        let screenshot = try await session.screenshot()
+        func decoded(_ data: Data) throws -> CGImage {
+            try #require(CGImageSourceCreateWithData(data as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+        }
+
+        // Native pixels limited to 150 on the long side; points (100×200) limited to 50.
+        let native = try decoded(screenshot.encoded(.png, resolution: .native, maxLongEdge: 150))
+        #expect(native.width == 75 && native.height == 150)
+        #expect(screenshot.encodedSize(resolution: .native, maxLongEdge: 150) == (75, 150))
+        let points = try decoded(screenshot.encoded(.png, resolution: .points, maxLongEdge: 50))
+        #expect(points.width == 25 && points.height == 50)
+
+        // A limit above the size changes nothing: the image is never scaled up.
+        let unscaled = try decoded(screenshot.encoded(.png, resolution: .points, maxLongEdge: 1000))
+        #expect(unscaled.width == 100 && unscaled.height == 200)
+        #expect(screenshot.encodedSize(resolution: .native) == (300, 600))
+    }
+
     /// Reads one pixel with `y` measured from the top of the image.
     private func pixel(in image: CGImage, x: Int, y: Int) throws -> (red: UInt8, green: UInt8, blue: UInt8) {
         var bytes = [UInt8](repeating: 0, count: 4)

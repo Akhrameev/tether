@@ -320,6 +320,9 @@ pub struct FfiScreenshotRequest {
     pub format: FfiImageFormat,
     pub resolution: FfiImageResolution,
     pub quarter_turns: u8,
+    /// The longest side the image may have, in pixels, after `resolution` is applied; a larger
+    /// one is scaled down to it, keeping its shape. `None`: no limit.
+    pub max_long_edge: Option<u32>,
 }
 
 impl From<model::ScreenshotRequest> for FfiScreenshotRequest {
@@ -334,6 +337,7 @@ impl From<model::ScreenshotRequest> for FfiScreenshotRequest {
                 model::ImageResolution::Points => FfiImageResolution::Points,
             },
             quarter_turns: r.quarter_turns % 4,
+            max_long_edge: r.max_long_edge,
         }
     }
 }

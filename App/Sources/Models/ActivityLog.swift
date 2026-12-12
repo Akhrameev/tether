@@ -3,7 +3,8 @@ import Observation
 import TetherCore
 
 /// Agent tool calls, newest first. A call appears when it starts and is updated in place when
-/// its finished event (same id) arrives.
+/// its finished event (same id) arrives. A run of `watch_frame` calls is one entry, listed like a
+/// call but leaving the device's "being acted on" state alone: watching sends nothing to it.
 @MainActor
 @Observable
 final class ActivityLog {
@@ -35,7 +36,7 @@ final class ActivityLog {
                 entries.removeLast(entries.count - capacity)
             }
         }
-        if let deviceID = activity.deviceID {
+        if let deviceID = activity.deviceID, !activity.isWatchingScreen {
             lastEventAt[deviceID] = now
             updateActive(deviceID, now: now)
         }
@@ -69,7 +70,7 @@ final class ActivityLog {
 
     /// The call to show on a device's mirror while an agent is acting on it, if any.
     func currentActivity(on deviceID: DeviceID, now: Date = .now) -> AgentActivity? {
-        guard let latest = entries.first(where: { $0.deviceID == deviceID }) else { return nil }
+        guard let latest = entries.first(where: { $0.deviceID == deviceID && !$0.isWatchingScreen }) else { return nil }
         if latest.outcome == .running { return latest }
         guard let last = lastEventAt[deviceID], now.timeIntervalSince(last) < Self.recentWindow else { return nil }
         return latest

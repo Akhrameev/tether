@@ -817,6 +817,10 @@ pub struct ScreenshotRequest {
     /// Clockwise quarter turns (0–3) to apply to the native picture before encoding, so the
     /// image comes back upright. The tool layer computes it from the session's orientation.
     pub quarter_turns: u8,
+    /// The longest side the image may have, in pixels, after `resolution` is applied: a larger
+    /// image is scaled down to it, keeping its shape (a live view asks for no more than it can
+    /// show). `None`: no limit.
+    pub max_long_edge: Option<u32>,
 }
 
 impl ScreenshotRequest {
@@ -825,7 +829,14 @@ impl ScreenshotRequest {
             format,
             resolution,
             quarter_turns: 0,
+            max_long_edge: None,
         }
+    }
+
+    /// The same request, scaled down to at most `max_long_edge` pixels on its longest side.
+    pub const fn limited(mut self, max_long_edge: Option<u32>) -> Self {
+        self.max_long_edge = max_long_edge;
+        self
     }
 }
 

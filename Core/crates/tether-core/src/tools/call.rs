@@ -126,6 +126,8 @@ pub enum ToolCall {
     SaveScreenshot {
         path: Option<PathBuf>,
     },
+    /// `watch_frame`: one frame of a live view.
+    WatchFrame(super::watch::WatchFrameCall),
     DescribeUi {
         interactive_only: bool,
         refs: bool,
@@ -587,6 +589,7 @@ impl ToolCall {
                 }
                 Self::SaveScreenshot { path }
             }
+            Tool::WatchFrame => Self::WatchFrame(super::watch::WatchFrameCall::parse(args)?),
             Tool::DescribeUi => {
                 let interactive_only = args.bool("interactive_only")?.unwrap_or(false);
                 let refs = args.bool("refs")?.unwrap_or(false);
@@ -1047,6 +1050,7 @@ impl ToolCall {
                         step_tool,
                         Tool::Batch
                             | Tool::RequestUser
+                            | Tool::WatchFrame
                             | Tool::CreateSimulator
                             | Tool::RenameSimulator
                             | Tool::DeleteSimulator
@@ -1121,6 +1125,7 @@ impl ToolCall {
             Self::ShutdownDevice => "Shut down device".into(),
             Self::Screenshot { .. } => "Take screenshot".into(),
             Self::SaveScreenshot { .. } => "Save screenshot".into(),
+            Self::WatchFrame(_) => super::watch::RUNNING_SUMMARY.into(),
             Self::DescribeUi { .. } => "Read UI tree".into(),
             Self::Settle(_) => "Wait for the screen to settle".into(),
             Self::Tap { target, .. } => format!("Tap {}", target.describe()),

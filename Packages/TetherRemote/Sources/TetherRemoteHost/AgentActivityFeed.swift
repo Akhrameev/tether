@@ -117,7 +117,7 @@ public final class AgentActivityFeed: Sendable {
         }
         changes.send(.activity(activity))
         // A finished call keeps its device driving for the window; say when that has passed.
-        guard activity.deviceID != nil, activity.outcome != .running else { return }
+        guard activity.deviceID != nil, activity.outcome != .running, !activity.isWatchingScreen else { return }
         let window = self.window
         let expiry = Task { [weak self] in
             try? await Task.sleep(for: window)
@@ -137,7 +137,8 @@ public final class AgentActivityFeed: Sendable {
         let entries = self.entries
         var latest: [DeviceID: Entry] = [:]
         // Newest first: the first entry per device is its latest call.
-        for entry in entries where !excluded.contains(entry.activity.client.id) {
+        // Watching the screen sends nothing to the device: it is listed, but drives nothing.
+        for entry in entries where !excluded.contains(entry.activity.client.id) && !entry.activity.isWatchingScreen {
             guard let deviceID = entry.activity.deviceID, latest[deviceID] == nil else { continue }
             latest[deviceID] = entry
         }

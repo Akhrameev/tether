@@ -252,12 +252,15 @@ final class HeadlessController {
 
     // MARK: Tool calls
 
-    /// One line per finished call; a running call says nothing yet.
+    /// One line per finished call; a running call says nothing yet, except that watching the
+    /// screen, which can last a long time, also gets a line when it starts.
     func activity(_ activity: AgentActivity) {
         let result: String
         let outcome: String
         switch activity.outcome {
-        case .running: return
+        case .running:
+            guard activity.isWatchingScreen else { return }
+            (result, outcome) = ("started", "running")
         case .succeeded: (result, outcome) = ("done", "succeeded")
         case .denied: (result, outcome) = ("denied", "denied")
         case .failed(let reason): (result, outcome) = ("failed: \(reason)", "failed")

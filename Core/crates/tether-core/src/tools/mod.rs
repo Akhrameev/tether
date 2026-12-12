@@ -29,6 +29,7 @@ pub mod snapshots;
 pub mod standalone;
 pub mod tether_app;
 pub mod user_defaults;
+pub mod watch;
 pub mod webview;
 pub mod window;
 

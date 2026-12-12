@@ -77,6 +77,15 @@ public struct AgentActivity: Identifiable, Hashable, Sendable, Codable {
         self.finishedAt = finishedAt
         self.outcome = outcome
     }
+
+    /// The tool a live view of the screen calls for each frame (`tether watch`).
+    public static let watchFrameTool = "watch_frame"
+
+    /// A run of `watch_frame` calls: someone watching the screen, which the core lists as one
+    /// entry while frames keep coming (running) and finishes a few seconds after the last. The
+    /// list shows it like any call; it does not make the device count as being acted on, since
+    /// a view sends nothing to the device.
+    public var isWatchingScreen: Bool { tool == Self.watchFrameTool }
 }
 
 /// A tool call that needs the user's permission before it runs (installs, removals…).

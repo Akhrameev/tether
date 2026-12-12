@@ -67,6 +67,20 @@ struct AgentActivityTests {
         #expect(feed.driving(excluding: [], now: start + .seconds(5)) == ["FAKE-IPAD"])
     }
 
+    @Test func watchingTheScreenDoesNotCountAsDriving() {
+        let feed = AgentActivityFeed(
+            server: FakeAgentServer(), address: nil, helper: helper, environment: [:], capacity: 10, window: .seconds(4)
+        )
+        let now = ContinuousClock.now
+        feed.record(call("watch_frame", on: "FAKE-IPHONE", outcome: .running), receivedAt: now)
+        feed.record(call("watch_frame", on: "FAKE-IPAD"), receivedAt: now)
+        #expect(feed.entries.count == 2)
+        #expect(feed.driving(excluding: [], now: now).isEmpty)
+        // The agent's own call under the watch still drives the device.
+        feed.record(call("tap", on: "FAKE-IPAD"), receivedAt: now)
+        #expect(feed.driving(excluding: [], now: now) == ["FAKE-IPAD"])
+    }
+
     @Test func aPairedClientsCallsDoNotCountAsDriving() {
         let feed = AgentActivityFeed(
             server: FakeAgentServer(), address: nil, helper: helper, environment: [:], capacity: 10, window: .seconds(4)
