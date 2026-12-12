@@ -15,8 +15,8 @@ the current state, open work and the rules for this machine.
   demo app to a PNG, `screenshots.sh` retakes the whole set), `DemoScreens/` (pictures of the
   Lakeside sample app, `Tools/LakesideDemo`, that the demo's devices show, and the accessibility
   elements on them), `Screenshots/` (demo-mode images, whose devices all show Lakeside, and
-  `agent-sign-in.webp`, the recording `Tools/NotesDemo/record.sh` makes of a simulator created
-  for it; `README.md` shows them and the landing page shows crops of them).
+  `agent-sign-in.webp`, the recording `Tools/LakesideDemo/record.sh` makes of a simulator
+  created for it; `README.md` shows them and the landing page shows crops of them).
 - `Packages/`: Swift packages the app links, one per concern: `TetherCore` (device model, sessions,
   identity), `TetherSimulator`, `TetherAndroid`, `TetherPhysical` (real devices and the input
   driver), `TetherAgent` (the bridge to the Rust core), `TetherInspector` (the inspector column),

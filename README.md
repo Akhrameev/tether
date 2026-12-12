@@ -33,7 +33,7 @@
 </p>
 
 <p align="center">
-  <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="A recording of Tether's main window mirroring an iPhone simulator. An agent connected over MCP reads the sign-in screen as text, fills in the email and password, taps Sign In, waits for the list of notes and takes a screenshot. Each call appears in the Agent tab beside the mirror, and a banner over the mirror names the agent.">
+  <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="A recording of Tether's main window mirroring an iPhone simulator that runs a sample cabin-booking app. An agent working through the tether command reads the sign-in screen as text, fills in the email and password, taps Sign in and waits for the cabin's listing. Each call appears in the Agent tab beside the mirror, and a banner over the mirror names the agent.">
 </p>
 
 Tether is a free, open-source macOS app. It shows a device's screen in a Mac window, lets you touch
@@ -149,6 +149,13 @@ approvals are asked in a terminal.
 - Screenshots and screen recordings (MPEG-4 or QuickTime), with or without the device drawn
   around them.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="App/Screenshots/canvas-light.png">
+    <img src="App/Screenshots/canvas-dark.png" width="900" alt="Tether's device canvas: an Apple Watch, an iPad, an iPhone and an Android phone side by side at their relative sizes, each showing a sample cabin-booking app. The watch is selected, and the inspector shows its details.">
+  </picture>
+</p>
+
 ### iPhone Duo
 
 - An iPhone Duo simulator folds and unfolds from the bar under the mirror: Closed, Partially Open
@@ -160,7 +167,7 @@ approvals are asked in a terminal.
   needs Xcode 27 or later.
 
 <p align="center">
-  <img src="App/Screenshots/duo-fold.webp" width="900" alt="Tether's main window with an iPhone Duo selected: the Duo unfolds from its cover screen to its inner screen, turning sideways, and folds closed again">
+  <img src="App/Screenshots/duo-fold.webp" width="900" alt="Tether's main window with an iPhone Duo selected, showing a sample cabin-booking app: the Duo unfolds from its cover screen to its inner screen, turning sideways, and folds closed again">
 </p>
 
 ### One list for every device
@@ -228,14 +235,14 @@ approvals are asked in a terminal.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="App/Screenshots/main-light.png">
-    <img src="App/Screenshots/main-dark.png" width="900" alt="Tether's main window: a sidebar of devices, a mirrored iPhone in the middle and the inspector on the right">
+    <img src="App/Screenshots/main-dark.png" width="900" alt="Tether's main window: a sidebar of devices, a mirrored iPhone showing a sample cabin-booking app in the middle and the inspector on the right">
   </picture>
 </p>
 
 | | |
 | --- | --- |
 | Network capture, with traffic slowed to 3G | Build & Run and build history |
-| <img src="App/Screenshots/inspector-network-dark.png" alt="The Network tab: recorded requests with status, timing and size, and a 3G condition switched on"> | <img src="App/Screenshots/inspector-build-dark.png" alt="The Build tab: Build & Run and a history of builds with median times"> |
+| <img src="App/Screenshots/inspector-network-dark.png" alt="The Network tab: the app's booking requests with status, timing and size, and a 3G condition switched on"> | <img src="App/Screenshots/inspector-build-dark.png" alt="The Build tab: Build & Run and a history of builds with median times"> |
 | Accessibility audit | The MCP server and agent activity |
 | <img src="App/Screenshots/inspector-accessibility-dark.png" alt="The Accessibility tab: the audit and VoiceOver order"> | <img src="App/Screenshots/inspector-agent-dark.png" alt="The Agent tab: the MCP server's switch and agent activity"> |
 | Apps | Logs and crash reports |
@@ -247,10 +254,10 @@ approvals are asked in a terminal.
 | Dracula theme | Nord theme |
 | <img src="App/Screenshots/theme-dracula.png" alt="The main window in the Dracula theme"> | <img src="App/Screenshots/theme-nord.png" alt="The main window in the Nord theme"> |
 | View Inspector | View Inspector, light |
-| <img src="App/Screenshots/view-inspector-dark.png" alt="The View Inspector: an app's views spread apart in 3D, the outline of views on the left and the selected button's properties on the right"> | <img src="App/Screenshots/view-inspector-light.png" alt="The View Inspector in the light appearance"> |
+| <img src="App/Screenshots/view-inspector-dark.png" alt="The View Inspector: a cabin-booking app's views spread apart in 3D, the outline of views on the left and the selected button's properties on the right"> | <img src="App/Screenshots/view-inspector-light.png" alt="The View Inspector in the light appearance"> |
 
 Every image is taken in the app's demo mode, with made-up devices and traffic. The recording at
-the top of this page shows a simulator made for it, running a sample notes app.
+the top of this page shows a simulator made for it, running the same sample app.
 
 ## What works where
 

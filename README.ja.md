@@ -33,7 +33,7 @@
 </p>
 
 <p align="center">
-  <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="iPhone シミュレータをミラーリングしている Tether のメインウインドウの録画。MCP で接続したエージェントがサインイン画面をテキストとして読み取り、メールアドレスとパスワードを入力して Sign In をタップし、メモの一覧が表示されるのを待ってスクリーンショットを撮ります。各呼び出しはミラーの隣の Agent タブに表示され、ミラー上のバナーにはエージェントの名前が示されます。">
+  <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="サンプルの宿泊予約アプリを実行している iPhone シミュレータをミラーリングしている Tether のメインウインドウの録画。エージェントが tether コマンドを通じてサインイン画面をテキストとして読み取り、メールアドレスとパスワードを入力して Sign in をタップし、キャビンの詳細画面が表示されるのを待ちます。各呼び出しはミラーの隣の Agent タブに表示され、ミラー上のバナーにはエージェントの名前が示されます。">
 </p>
 
 Tether は無料でオープンソースの macOS アプリです。デバイスの画面を Mac のウインドウに表示し、そのままタッチや
@@ -149,6 +149,13 @@ Tether が起動していない、人が承認を拒否した、承認する人�
   実際の大きさの比率で 1 列に並べ、移動、サイズ変更、まとめての拡大縮小ができます。
 - スクリーンショットと画面収録（MPEG-4 または QuickTime）。本体フレームの有無を選べます。
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="App/Screenshots/canvas-light.png">
+    <img src="App/Screenshots/canvas-dark.png" width="900" alt="Tether のデバイスキャンバス：Apple Watch、iPad、iPhone、Android スマートフォンが実際の大きさの比率で並び、それぞれにサンプルの宿泊予約アプリが表示されています。Apple Watch が選択され、インスペクタにその詳細が表示されています。">
+  </picture>
+</p>
+
 ### iPhone Duo
 
 - iPhone Duo シミュレータは、ミラーの下のバーから折りたたみ・展開できます。Closed、Partially Open、Open の
@@ -159,7 +166,7 @@ Tether が起動していない、人が承認を拒否した、承認する人�
   折りたたみには Xcode 27 以降が必要です。
 
 <p align="center">
-  <img src="App/Screenshots/duo-fold.webp" width="900" alt="iPhone Duo を選択した Tether のメインウインドウ：Duo がカバー画面から内側の画面へ向きを横に変えながら開き、再び閉じる様子">
+  <img src="App/Screenshots/duo-fold.webp" width="900" alt="サンプルの宿泊予約アプリを表示した iPhone Duo を選択した Tether のメインウインドウ：Duo がカバー画面から内側の画面へ向きを横に変えながら開き、再び閉じる様子">
 </p>
 
 ### すべてのデバイスを 1 つのリストに

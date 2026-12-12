@@ -33,7 +33,7 @@
 </p>
 
 <p align="center">
-  <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="一段录屏：Tether 的主窗口正在镜像一台 iPhone 模拟器。通过 MCP 连接的智能体以文本形式读取登录界面，填写邮箱和密码，点按 Sign In，等待笔记列表出现，然后截图。每一次调用都显示在镜像旁的 Agent 标签页中，镜像上方的横幅标明该智能体的名称。">
+  <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="一段录屏：Tether 的主窗口正在镜像一台运行示例订房应用的 iPhone 模拟器。智能体通过 tether 命令以文本形式读取登录界面，填写邮箱和密码，点按 Sign in，然后等待小屋的详情页出现。每一次调用都显示在镜像旁的 Agent 标签页中，镜像上方的横幅标明该智能体的名称。">
 </p>
 
 Tether 是一款免费、开源的 macOS 应用。它把设备的屏幕显示在 Mac 的窗口里，让你直接点按和输入，并把开发应用时
@@ -132,6 +132,13 @@ tether headless --device-set /tmp/sims        # 不显示窗口；在终端里�
 - 设备画布（Mac 应用和浏览器页面均可使用）：多台设备并排放在同一画布上，每台都实时显示并可就地操控；按实际尺寸比例排成一行，可移动、调整大小，并一起缩放。
 - 截图和屏幕录制（MPEG-4 或 QuickTime），可以带设备外框，也可以不带。
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="App/Screenshots/canvas-light.png">
+    <img src="App/Screenshots/canvas-dark.png" width="900" alt="Tether 的设备画布：一块 Apple Watch、一台 iPad、一部 iPhone 和一部 Android 手机按实际尺寸比例并排摆放，每台都显示示例订房应用。手表处于选中状态，检查器显示它的详细信息。">
+  </picture>
+</p>
+
 ### iPhone Duo
 
 - 在镜像下方的工具栏上折叠和展开 iPhone Duo 模拟器：Closed、Partially Open 或 Open，或用滑块设置任意铰链
@@ -142,7 +149,7 @@ tether headless --device-set /tmp/sims        # 不显示窗口；在终端里�
   版本。
 
 <p align="center">
-  <img src="App/Screenshots/duo-fold.webp" width="900" alt="Tether 的主窗口中选中了一台 iPhone Duo：Duo 从外屏展开到内屏，同时转为横向，然后再次合上">
+  <img src="App/Screenshots/duo-fold.webp" width="900" alt="Tether 的主窗口中选中了一台显示示例订房应用的 iPhone Duo：Duo 从外屏展开到内屏，同时转为横向，然后再次合上">
 </p>
 
 ### 所有设备一个列表
