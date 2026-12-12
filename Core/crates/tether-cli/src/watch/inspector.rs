@@ -14,6 +14,7 @@
 //! thrown away.
 
 mod actions;
+mod agent;
 mod apps;
 mod calls;
 mod controls;
@@ -380,6 +381,7 @@ impl Inspector {
                 Box::new(apps::Apps::default()),
                 Box::new(reports::Reports::default()),
                 Box::new(actions::AppActions::default()),
+                Box::new(agent::Agent::default()),
             ],
         );
         inspector.open_on("Info");

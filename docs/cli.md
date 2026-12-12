@@ -277,6 +277,14 @@ The tab calls `list_apps` when it opens, `list_app_permissions` for the chosen a
 each change), and both on Control-R; the actions are `send_push_notification`,
 `set_app_permission`, `set_status_bar`, `clear_status_bar` and `reset_keychain`.
 
+**Agent** has the Mac tab's sections: MCP Server, Connect an Agent and Activity. The view reaches
+Tether through the MCP server, so the tab shows it on, with the number of tools. Set Up… offers
+Claude Code, Codex and, for other clients, the configuration as JSON: it shows the command to run
+in a shell (`tether mcp setup claude`, `tether mcp setup codex` or `tether mcp config`) and hands
+it to the terminal's clipboard (OSC 52). No tool tells a caller which agents are connected or
+what they did, so the tab has no activity list, Clear or server switch: the Agent tab of the
+Mac app, or of a paired browser, has them. The tab makes no calls.
+
 In a minute with each tab open, the activity list gains nothing for Info, one `list_apps` for
 Apps (plus each action and the list read after it), about seven `read_logs` for Logs, and one
 `list_crash_reports` for a report section, plus one `read_crash_report` for each report opened.
