@@ -76,6 +76,9 @@ shot settings-general-light -DemoAppearance light $settings "${sidebar[@]}" -Dem
 shot settings-search -DemoAppearance dark $settings "${sidebar[@]}" -DemoSettingsSearch "screenshot"
 shot settings-pairing -DemoAppearance dark -DemoOpenSettings YES "${sidebar[@]}" -DemoSettingsTab remote \
     -DemoRemote pairing -DemoSnapshotWindow sheet -DemoSnapshotDelay 4
+# The device canvas: four demo devices of different kinds side by side, the watch selected.
+shot canvas-dark $size -DemoAppearance dark -DemoCanvas YES
+shot canvas-light $size -DemoAppearance light -DemoCanvas YES
 # The compact window.
 shot compact-dark -DemoAppearance dark -DemoCompact YES
 # Two themes besides System.

@@ -63,6 +63,40 @@ voice state, signal strength), and makes calls and text messages arrive on it. I
 of a running emulator: save its state under a name, load a snapshot back or delete one, each after
 you confirm it.
 
+## The device canvas
+
+In the Mac app's main window, Canvas in the toolbar (or View > Show Canvas, Shift–Command–C) puts
+several devices side by side on one dotted surface. Each is a live mirror in its frame and takes
+clicks, touches, typing and the device's own gestures where it stands. Device windows and the
+compact window have no canvas.
+
+- **Which devices.** The canvas keeps its own list. The first time it opens with nothing on it,
+  it takes the devices that are running, up to four. The + button under the canvas, the View
+  menu's Add Device to Canvas, and Add to Canvas in a sidebar row's context menu or the Device
+  menu add more: a running device is added as it is, and a stopped simulator or emulator chosen
+  from + is started and added. A device on the list that is not running shows Start. Remove from
+  Canvas takes one off; a device that no longer exists drops off by itself.
+- **Layout.** Arrange (beside +, or View > Arrange Devices) puts the devices in one row at their
+  relative physical sizes with even gaps. Drag a device's name to move it; drag the handle at the
+  selected device's corner to resize it, keeping its proportions. Turning or folding a device
+  keeps its centre and size. Positions and sizes are kept between launches.
+- **Moving around.** Zoom and pan apply to the whole canvas. The zoom control and the View menu's
+  zoom commands zoom it, Zoom to Fit shows every device, and Actual Size and Physical Size centre
+  the selected one. Pinch or scroll with Command held to zoom about the pointer; scroll or drag the
+  background to pan, or hold Option–Command and drag from anywhere. Over a device, scrolling,
+  pinching and the Digital Crown go to the device.
+- **Selection.** Clicking a device selects it (and is a touch on it); clicking the background keeps
+  the selection. Selecting a device on the canvas in the sidebar selects and reveals it there,
+  and selecting one that is not on the canvas leaves the canvas. The keyboard, paste and copy,
+  Capture Keyboard, Type Text, dropped files, the design overlays, the inspector, the bar under
+  the canvas and the notices all belong to the selected device, which is drawn with an accent
+  outline and name.
+- **Cost.** Every device on the canvas is a live mirror, with the same cost as showing it in its
+  own window: simulators share the frames they draw already, while Android devices and real
+  iPhones and iPads decode their full-resolution video for each one. Panning only moves the
+  mirrors; zooming redraws them at the new size. Tether cannot ask a device for a smaller stream,
+  so several Android or real devices together use more processor time than one.
+
 ## iPhone Duo
 
 - An iPhone Duo simulator folds and unfolds from the bar under the mirror: Closed, Partially Open
