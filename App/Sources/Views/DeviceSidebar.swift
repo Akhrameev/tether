@@ -655,9 +655,12 @@ struct NoDevicesRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("No devices")
                     .fontWeight(.medium)
+                // On two lines when the sidebar is too narrow for one, instead of cut short.
                 Text("Connect an iPhone, iPad or Android")
                     .font(.subheadline)
                     .foregroundStyle(.theme.secondaryText)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, 5)
