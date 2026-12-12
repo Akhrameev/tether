@@ -205,6 +205,41 @@ impl Rate {
     }
 }
 
+/// When to ask for the next frame: on a fixed beat of `interval` from the first, so that waking
+/// a little late, which a wait always does, is not added to every frame and the rate stays the
+/// one asked for. A frame that took longer than the beat is followed by the next one at once, and
+/// the beat starts again from there rather than catching up with a burst.
+struct Schedule {
+    next: Instant,
+    interval: Duration,
+}
+
+impl Schedule {
+    fn new(start: Instant, interval: Duration) -> Self {
+        Self {
+            next: start,
+            interval,
+        }
+    }
+
+    /// Whether a frame is due at `now`; when it is, the beat moves on to the next one.
+    fn due(&mut self, now: Instant) -> bool {
+        if now < self.next {
+            return false;
+        }
+        self.next += self.interval;
+        if self.next <= now {
+            self.next = now + self.interval;
+        }
+        true
+    }
+
+    /// How long until the next frame is due.
+    fn left(&self, now: Instant) -> Duration {
+        self.next.saturating_duration_since(now)
+    }
+}
+
 /// Shows frames until the person quits or a frame cannot be had. A frame equal to the one on
 /// screen is not sent again, and the next is asked for no sooner than `interval` after the last.
 fn view(
@@ -234,19 +269,18 @@ fn draw_frames(
     let mut drawn = Drawn::default();
     let mut rate = Rate::default();
     let mut limit = Limit::default();
-    let mut next = Instant::now();
+    let mut schedule = Schedule::new(Instant::now(), interval);
     let mut fetching = false;
     loop {
         let now = Instant::now();
-        if !fetching && now >= next {
+        if !fetching && schedule.due(now) {
             frames.request(limit.get(screen.window(), drawn.size));
             fetching = true;
-            next = now + interval;
         }
         let timeout = if fetching {
             LONGEST_WAIT
         } else {
-            next.saturating_duration_since(now)
+            schedule.left(now)
         };
         match screen.wait(timeout) {
             Event::Stop(code) => return Ok(End::Stopped(code)),
@@ -779,6 +813,28 @@ mod tests {
         // One frame asked for; then the wait is what is left of the hour.
         assert_eq!(frames.asked, 1);
         assert!(screen.1[1] > Duration::from_secs(3500), "{:?}", screen.1);
+    }
+
+    #[test]
+    fn frames_keep_to_the_beat_when_waits_wake_late() {
+        let start = Instant::now();
+        let interval = Duration::from_millis(100);
+        let mut schedule = Schedule::new(start, interval);
+        let at = |milliseconds: u64| start + Duration::from_millis(milliseconds);
+        assert!(schedule.due(at(0)));
+        assert!(!schedule.due(at(99)));
+        // Each wait wakes 4 ms late: the next frame is still due 100 ms after the last was due,
+        // not 104 ms after it was asked for.
+        assert!(schedule.due(at(104)));
+        assert_eq!(schedule.left(at(104)), Duration::from_millis(96));
+        assert!(schedule.due(at(204)));
+        assert!(schedule.due(at(304)));
+        assert_eq!(schedule.left(at(304)), Duration::from_millis(96));
+        // A frame that took half a second is followed at once, then the beat starts from there:
+        // no burst of the frames that were missed.
+        assert!(schedule.due(at(900)));
+        assert!(!schedule.due(at(901)));
+        assert_eq!(schedule.left(at(900)), interval);
     }
 
     #[test]
