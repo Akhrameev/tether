@@ -539,14 +539,24 @@ struct MCPServerRow: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("MCP Server")
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(statusColor)
-                        .frame(width: 6, height: 6)
-                    Text(server.statusText)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
+                Group {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(statusColor)
+                            .frame(width: 6, height: 6)
+                        Text(server.statusSummary)
+                            .lineLimit(2)
+                            .textSelection(.enabled)
+                    }
+                    // The socket's path on a line of its own: beside the status it pushed the
+                    // agent count out of a column this narrow.
+                    if let address = server.runningAddressText {
+                        Text(address)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                            .help(address)
+                    }
                 }
                 .font(.caption)
                 .foregroundStyle(.theme.secondaryText)

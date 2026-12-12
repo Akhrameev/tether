@@ -24,6 +24,16 @@ struct ServerAddressTests {
         while model.status != .running(clientCount: 2) { await Task.yield() }
         #expect(model.addressText == "~/Library/Application Support/Tether/mcp.sock")
         #expect(model.statusText == "Running at ~/Library/Application Support/Tether/mcp.sock · 2 agents connected")
+        // The Agent tab shows the two on separate lines.
+        #expect(model.statusSummary == "Running · 2 agents connected")
+        #expect(model.runningAddressText == "~/Library/Application Support/Tether/mcp.sock")
+    }
+
+    @Test func aStoppedServerShowsNoSocket() {
+        let socket = URL.homeDirectory.appending(path: "Library/Application Support/Tether/mcp.sock")
+        let model = ServerModel(server: FakeAgentServer(), address: socket, defaults: scratchDefaults())
+        #expect(model.statusSummary == "Off")
+        #expect(model.runningAddressText == nil)
     }
 
     @Test func withoutAnAddressTheStatusStaysShort() async {
