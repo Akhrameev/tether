@@ -141,8 +141,18 @@ What the devices do:
 The demo is made to sit in an `<iframe>`. It never takes focus or scrolls its parent, wheel
 scrolls and vertical swipes pass through to the parent (a tap still taps), and Space, the arrows,
 Page Up and Down, Home, End and Tab are left to the browser unless a device's text field is being
-edited. It follows `prefers-color-scheme`, or `?theme=light` or `?theme=dark` in its URL, and
-stops while its document is hidden.
+edited. It stops while its document is hidden. Its address can set what it starts with; the page
+works as usual afterwards:
+
+| Parameter | Starts with |
+| --- | --- |
+| `?theme=light`, `?theme=dark` | The page's own look. Without it the page follows `prefers-color-scheme`. |
+| `?appearance=light`, `?appearance=dark` | The devices' appearance, apart from the page's. Without it they take `?theme`, and without either they follow the visitor's preference as it changes. |
+| `?tab=<id>` | The inspector open on that tab, by its id in `src/components/ToolsPanel.tsx` (`settings`, `info`, `apps`, `logs`, `actions`, `accessibility`, `webviews`, `network`, `agent`). A tab the selected device does not offer falls back to the page's usual first tab. |
+| `?tab=none` | The inspector closed, which gives a small frame's room to the device. |
+
+A landing page that shows Lakeside light on a dark page beside the agent's calls asks for
+`?theme=dark&appearance=light&tab=agent`.
 
 Messages from the parent, accepted only from `window.parent` on the same origin:
 

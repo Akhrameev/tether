@@ -19,7 +19,7 @@ import { FIRST_CALL_MS } from '../../Web/src/demo/agent.ts';
 import { RESERVE_MS, TEST_EMAIL, TEST_PASSWORD } from '../../Web/src/demo/lakeside.ts';
 import { DEVICES, FLOW, IPHONE_ID, PIXEL_ID, SCREEN_NAMES, type Box, type ScreenName } from '../../Web/src/demo/screens.ts';
 import { applyLandingMessage } from '../../Web/src/demo/start.ts';
-import { seededStorage } from '../../Web/src/demo/storage.ts';
+import { requestedAppearance, requestedTab, requestedTheme, seededStorage } from '../../Web/src/demo/storage.ts';
 import type { Orientation } from '../../Web/src/types.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -511,6 +511,31 @@ test('every place a screen’s controls use is in each layout', () => {
 
 // MARK: The page's own connection over the demo modules
 
+test('the address seeds the page’s theme, the devices’ appearance and the inspector tab', () => {
+  assert.equal(requestedTheme('?theme=dark&appearance=light'), 'dark');
+  assert.equal(requestedAppearance('?theme=dark&appearance=light'), 'light');
+  assert.equal(requestedAppearance('?theme=dark'), 'dark', 'without ?appearance the devices take the theme');
+  assert.equal(requestedAppearance(''), null, 'without either they follow the visitor');
+  assert.equal(requestedAppearance('?appearance=sepia'), null);
+  assert.equal(requestedTab('?tab=agent'), 'agent');
+  assert.equal(requestedTab('?tab=<b>'), null);
+
+  const plain = seededStorage();
+  assert.equal(plain.getItem('tether.remote.themeMode'), null);
+  assert.equal(plain.getItem('tether.remote.toolsTab'), null);
+  assert.equal(plain.getItem('tether.remote.toolsOpen'), null);
+  assert.ok(plain.getItem('tether.remote.v1'), 'paired with the demo host');
+
+  const agent = seededStorage({ theme: 'dark', tab: 'agent' });
+  assert.equal(agent.getItem('tether.remote.themeMode'), 'dark');
+  assert.equal(agent.getItem('tether.remote.toolsTab'), 'agent');
+  assert.equal(agent.getItem('tether.remote.toolsOpen'), null, 'a tab opens with the inspector');
+
+  const closed = seededStorage({ tab: 'none' });
+  assert.equal(closed.getItem('tether.remote.toolsOpen'), 'false');
+  assert.equal(closed.getItem('tether.remote.toolsTab'), null);
+});
+
 test('the page’s Connection, with the demo’s protocol and transport, connects and lists the devices', async () => {
   // As the demo build does: imports of lib/protocol.ts and lib/transport.ts from outside src/demo
   // get the demo's modules.
@@ -538,7 +563,7 @@ test('the page’s Connection, with the demo’s protocol and transport, connect
     const { Credentials } = await import('../../Web/src/lib/credentials.ts');
     const { loadProtocol } = await import('../../Web/src/lib/protocol.ts');
     const protocol = await loadProtocol();
-    const connection = new Connection(protocol, new Credentials(protocol.generateIdentity, seededStorage(null)));
+    const connection = new Connection(protocol, new Credentials(protocol.generateIdentity, seededStorage()));
     const devices = new Promise<Event>((resolve) => connection.on('devices', resolve));
     connection.start(null);
     const event = await devices;

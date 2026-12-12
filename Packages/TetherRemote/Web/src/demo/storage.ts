@@ -2,7 +2,9 @@
 // and writes `localStorage` and `sessionStorage` as usual, and this module puts an in-memory
 // stand-in in place of both before the page is loaded (storage the browser blocks, as in a
 // third-party frame, makes no difference). It starts with what a browser paired with the demo
-// host would hold, and with the theme the embedding page asked for in `?theme=light|dark`.
+// host would hold, and with what the embedding page asked for in the address: the page's theme
+// (`?theme=light|dark`) and the inspector tab it opens on (`?tab=<id>`, or `?tab=none` for the
+// inspector closed). `?appearance=light|dark`, the devices' own appearance, is read by start.ts.
 
 import { CLIENT_ID, CLIENT_NAME, HOST_ID, HOST_NAME, HOST_PUBLIC_KEY } from './identity.ts';
 
@@ -22,14 +24,40 @@ function base64(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes));
 }
 
+type Look = 'light' | 'dark';
+
+function look(value: string | null): Look | null {
+  return value === 'light' || value === 'dark' ? value : null;
+}
+
 /** The theme `?theme=light|dark` asks for, if any. */
-export function requestedTheme(search = location.search): 'light' | 'dark' | null {
-  const theme = new URLSearchParams(search).get('theme');
-  return theme === 'light' || theme === 'dark' ? theme : null;
+export function requestedTheme(search = location.search): Look | null {
+  return look(new URLSearchParams(search).get('theme'));
+}
+
+/**
+ * The appearance the devices start in: `?appearance=light|dark`, else the page's theme from
+ * `?theme`, else none (they follow the visitor's preference).
+ */
+export function requestedAppearance(search = location.search): Look | null {
+  return look(new URLSearchParams(search).get('appearance')) ?? requestedTheme(search);
+}
+
+/** The inspector tab `?tab=` asks for: an id as `ToolsPanel.tsx` names its tabs, or `none`. */
+export function requestedTab(search = location.search): string | null {
+  const tab = new URLSearchParams(search).get('tab');
+  return tab && /^[a-z]+$/.test(tab) ? tab : null;
+}
+
+/** What the embedding page can ask the demo to start with. */
+export interface Seeds {
+  theme?: Look | null;
+  /** An inspector tab, opened with the inspector; `none` starts with the inspector closed. */
+  tab?: string | null;
 }
 
 /** What the page's storage holds as the demo opens. */
-export function seededStorage(theme: 'light' | 'dark' | null): MemoryStorage {
+export function seededStorage({ theme = null, tab = null }: Seeds = {}): MemoryStorage {
   const storage = new MemoryStorage();
   storage.setItem('tether.remote.v1', JSON.stringify({
     clientId: CLIENT_ID,
@@ -41,12 +69,15 @@ export function seededStorage(theme: 'light' | 'dark' | null): MemoryStorage {
     },
   }));
   if (theme) storage.setItem('tether.remote.themeMode', theme);
+  // An id the selected device does not offer falls back to the page's usual first tab.
+  if (tab === 'none') storage.setItem('tether.remote.toolsOpen', 'false');
+  else if (tab) storage.setItem('tether.remote.toolsTab', tab);
   return storage;
 }
 
 /** Puts in-memory storage in place of the browser's, for the whole page. */
 export function installMemoryStorage(): void {
-  const local = seededStorage(requestedTheme());
+  const local = seededStorage({ theme: requestedTheme(), tab: requestedTab() });
   for (const [name, value] of [['localStorage', local], ['sessionStorage', new MemoryStorage()]] as const) {
     Object.defineProperty(window, name, { value, configurable: true, enumerable: true, writable: false });
   }

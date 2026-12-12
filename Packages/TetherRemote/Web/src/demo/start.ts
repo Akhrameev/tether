@@ -20,7 +20,7 @@
 
 import { setKeyWanter } from './embed.ts';
 import { DemoHost, demoHost } from './host.ts';
-import { requestedTheme } from './storage.ts';
+import { requestedAppearance } from './storage.ts';
 import type { ScreenName } from './screens.ts';
 
 export interface LandingMessage {
@@ -62,16 +62,16 @@ function prefers(query: string): boolean {
 }
 
 export function startHost(): DemoHost {
-  const theme = requestedTheme();
+  const appearance = requestedAppearance();
   const host = demoHost({
-    appearance: theme ?? (prefers('(prefers-color-scheme: dark)') ? 'dark' : 'light'),
+    appearance: appearance ?? (prefers('(prefers-color-scheme: dark)') ? 'dark' : 'light'),
     agent: !prefers('(prefers-reduced-motion: reduce)'),
     transitions: !prefers('(prefers-reduced-motion: reduce)'),
   });
   setKeyWanter(() => host.devices.some((device) => device.app.editing));
 
   // The devices follow the visitor's appearance, unless the embedding page chose one.
-  if (!theme && typeof matchMedia === 'function') {
+  if (!appearance && typeof matchMedia === 'function') {
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (event) => {
       for (const device of host.devices) device.setAppearance(event.matches ? 'dark' : 'light');
     });
