@@ -1151,12 +1151,26 @@ final class MirrorNSView: NSView {
         }
     }
 
+    /// Sets the cursor again when the pointer is over this view. It finds that out with a hit
+    /// test of the window, after the current event: this is called while SwiftUI updates its
+    /// views (a mirror stopping as its device leaves the canvas, a tool changing), and a hit
+    /// test of the window's content made then enters that update again and never returns.
     private func refreshCanvasCursor(_ modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
-        guard let window, window.isKeyWindow, let content = window.contentView else { return }
-        let location = window.mouseLocationOutsideOfEventStream
-        let hit = content.hitTest(content.superview?.convert(location, from: nil) ?? location)
-        if hit === self { updateCanvasCursor(modifiers) }
+        cursorRefreshModifiers = modifiers
+        guard !isCursorRefreshPending else { return }
+        isCursorRefreshPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            isCursorRefreshPending = false
+            guard let window, window.isKeyWindow, let content = window.contentView else { return }
+            let location = window.mouseLocationOutsideOfEventStream
+            let hit = content.hitTest(content.superview?.convert(location, from: nil) ?? location)
+            if hit === self { updateCanvasCursor(cursorRefreshModifiers) }
+        }
     }
+
+    private var isCursorRefreshPending = false
+    private var cursorRefreshModifiers: NSEvent.ModifierFlags = []
 
     private func removeModifierMonitor() {
         if let modifierMonitor { NSEvent.removeMonitor(modifierMonitor) }

@@ -620,11 +620,8 @@ extension DeviceCanvasNSView {
         func remove() {
             viewing?.removeViewer()
             viewing = nil
-            // Out of the window first: a mirror that stops inside one hit-tests the window to
-            // set the cursor, and this runs during a SwiftUI update, which a hit test of the
-            // window's content would enter again and never leave.
-            mirrorView.removeFromSuperview()
             mirrorView.stop()
+            mirrorView.removeFromSuperview()
             overlayHost.removeFromSuperview()
             label.removeFromSuperview()
         }
