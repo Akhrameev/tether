@@ -184,8 +184,11 @@ final class MirrorModel {
         input = InputPipeline { [weak self] event in
             do {
                 switch event {
-                case .touch(let phase, let point): try await session.sendTouch(phase, at: point)
-                case .touches(let touches): try await session.sendTouches(touches)
+                // A person's touches: delivered at once, and on a real device a lift does not
+                // wait for the gesture to play, so the next gesture keeps its own timing.
+                case .touch(let phase, let point):
+                    try await session.sendLiveTouches([TouchPoint(finger: 0, phase: phase, location: point)])
+                case .touches(let touches): try await session.sendLiveTouches(touches)
                 case .key(let key, let phase): try await session.sendKey(key, phase: phase)
                 case .text(let text): try await session.typeText(text)
                 case .button(let button): try await session.pressButton(button)
