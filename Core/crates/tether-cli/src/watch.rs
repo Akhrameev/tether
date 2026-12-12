@@ -1,5 +1,7 @@
 //! `tether watch`: a device's live screen in a terminal that shows images with the Kitty
-//! graphics protocol. View only; nothing is sent to the device.
+//! graphics protocol, drawn inside the device, with a toolbar above it. The mouse taps, swipes
+//! and scrolls on the screen and the keyboard can type into it ([`interact`]); those calls go
+//! over a connection of their own ([`control`]). With `--view-only` nothing is sent.
 //!
 //! It asks the `watch_frame` tool for one frame after another over one connection, so it works
 //! the same against the app, the standalone daemon and a remote address. Each call names the frame
@@ -8,9 +10,14 @@
 //! `screenshot` calls instead, and frames are compared here. One call is in flight at a time, on a
 //! thread of its own, so a slow one never delays quitting.
 
+mod control;
 mod frame;
+mod gesture;
+mod input;
+mod interact;
 mod kitty;
 mod spool;
+mod toolbar;
 mod tty;
 
 use std::io::{self, IsTerminal, Write};
@@ -23,6 +30,7 @@ use serde_json::{Map, Value, json};
 use crate::render;
 use crate::session::{Failure, Options, Session, exit, has_property};
 use frame::{Area, Bezel, Device, Layout};
+use interact::{Flow, Interaction, Picture, Tail};
 use kitty::{Answer, Cells, Medium, Payload, Spot, Window};
 use spool::Spool;
 
@@ -55,6 +63,8 @@ pub struct Request {
     pub native: bool,
     /// Do not ask the terminal whether it shows images.
     pub force: bool,
+    /// Show the screen only: no toolbar, no mouse, no keys but the ones that quit.
+    pub view_only: bool,
 }
 
 /// Why the view ended.
@@ -68,13 +78,15 @@ enum End {
 }
 
 /// What ended a wait.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Event {
     /// Quit with this exit status.
     Stop(i32),
     Resized,
-    /// A frame may have arrived, or the time is up.
+    /// A frame or a notice may have arrived, or the time is up.
     Woke,
+    /// The person typed, pasted or used the mouse: the bytes the terminal sent.
+    Input(Vec<u8>),
 }
 
 /// The terminal the view is drawn on.
@@ -82,6 +94,8 @@ trait Screen {
     fn window(&mut self) -> Window;
     fn write(&mut self, bytes: &[u8]) -> io::Result<()>;
     fn wait(&mut self, timeout: Duration) -> Event;
+    /// Throws away what was typed and not read yet.
+    fn discard_input(&mut self);
 }
 
 /// One frame as it arrived.
@@ -125,11 +139,12 @@ trait Frames {
     fn take(&mut self) -> Option<Result<Got, End>>;
 }
 
-/// The rows the device is drawn in: all but the status line.
-fn area(window: Window) -> Area {
+/// The rows the device is drawn in: all but the status line, and the toolbar when there is one.
+fn area(window: Window, toolbar: bool) -> Area {
+    let top = u16::from(toolbar);
     Area {
-        row: 1,
-        rows: window.rows.saturating_sub(1),
+        row: 1 + top,
+        rows: window.rows.saturating_sub(1 + top),
     }
 }
 
@@ -137,6 +152,7 @@ fn area(window: Window) -> Area {
 /// changes, so that rounding never makes it, and with it the frame, change from one to the next.
 #[derive(Default)]
 struct Limit {
+    toolbar: bool,
     key: Option<(Window, Option<bool>)>,
     value: Option<u32>,
 }
@@ -149,7 +165,8 @@ impl Limit {
             self.value = match image {
                 // The box the screen is drawn in, inside its body.
                 Some(image) => {
-                    frame::layout(window, area(window), image, meta.points, &meta.device, true)
+                    let area = area(window, self.toolbar);
+                    frame::layout(window, area, image, meta.points, &meta.device, true)
                         .and_then(|layout| kitty::cells_edge(window, layout.screen))
                 }
                 None => kitty::longest_edge(window, None),
@@ -184,8 +201,9 @@ impl Transmission {
     }
 }
 
-/// The screen while the view is on it: leaves it as it was when dropped, however the view ends.
-struct Shown<'a>(&'a mut dyn Screen);
+/// The screen while the view is on it: leaves it as it was when dropped, however the view ends,
+/// with the modes in `.1` turned off first.
+struct Shown<'a>(&'a mut dyn Screen, &'static [u8]);
 
 /// What [`Shown`] writes when the view ends: every image freed, then the screen put back.
 fn restore() -> Vec<u8> {
@@ -197,7 +215,8 @@ fn restore() -> Vec<u8> {
 
 impl Drop for Shown<'_> {
     fn drop(&mut self) {
-        let bytes = restore();
+        let mut bytes = self.1.to_vec();
+        bytes.extend_from_slice(&restore());
         // The terminal may be gone; there is nobody to tell.
         let _ = self.0.write(&bytes);
     }
@@ -206,6 +225,8 @@ impl Drop for Shown<'_> {
 /// What is on the screen, so that only changes are written.
 #[derive(Default)]
 struct Drawn {
+    /// A toolbar takes the first row.
+    toolbar: bool,
     png: Vec<u8>,
     size: Option<(u32, u32)>,
     meta: Meta,
@@ -220,7 +241,7 @@ impl Drawn {
         let size = self.size?;
         frame::layout(
             window,
-            area(window),
+            area(window, self.toolbar),
             size,
             self.meta.points,
             &self.meta.device,
@@ -278,17 +299,40 @@ impl Drawn {
         Ok(())
     }
 
-    /// The dim line on the last row.
+    /// What is on screen, for the input.
+    fn picture(&self) -> Picture<'_> {
+        Picture {
+            cells: self.cells,
+            bezel: self.bezel.as_ref(),
+            meta: &self.meta,
+            size: self.size,
+        }
+    }
+
+    /// The dim line on the last row, ending with `tail`; a question takes the whole row, in
+    /// reverse video.
     fn status(
         &mut self,
         screen: &mut dyn Screen,
         device: Option<&str>,
         rate: Option<f64>,
+        tail: Tail,
     ) -> io::Result<()> {
         let window = screen.window();
         let size = self.size.map(|(width, height)| format!("{width}×{height}"));
         let rate = rate.map(|rate| format!("{rate:.1} fps"));
-        let parts = [device, size.as_deref(), rate.as_deref(), Some("q to quit")];
+        let (parts, style) = match &tail {
+            Tail::Text(tail) => (
+                vec![
+                    device,
+                    size.as_deref(),
+                    rate.as_deref(),
+                    Some(tail.as_str()),
+                ],
+                "2",
+            ),
+            Tail::Question(question) => (vec![Some(question.as_str())], "7"),
+        };
         let line: String = parts
             .into_iter()
             .flatten()
@@ -298,7 +342,7 @@ impl Drawn {
             .filter(|c| !c.is_control())
             .take(usize::from(window.columns.saturating_sub(1)))
             .collect();
-        let line = format!("\x1b[{};1H\x1b[2K\x1b[2m{line}\x1b[0m", window.rows);
+        let line = format!("\x1b[{};1H\x1b[2K\x1b[{style}m{line}\x1b[0m", window.rows);
         if line == self.status {
             return Ok(());
         }
@@ -369,16 +413,24 @@ impl Schedule {
 
 /// Shows frames until the person quits or a frame cannot be had. A frame equal to the one on
 /// screen is not sent again, and the next is asked for no sooner than `interval` after the last.
+/// With an `interaction`, a toolbar takes the first row and the mouse and keys act on the device;
+/// without one, only the keys that quit do anything.
 fn view(
     screen: &mut dyn Screen,
     frames: &mut dyn Frames,
     transmission: &mut Transmission,
     interval: Duration,
     device: Option<&str>,
+    interaction: Option<&mut Interaction>,
 ) -> End {
-    let shown = Shown(screen);
+    let off = if interaction.is_some() {
+        input::CONTROL_OFF
+    } else {
+        b""
+    };
+    let shown = Shown(screen, off);
     let screen = &mut *shown.0;
-    match draw_frames(screen, frames, transmission, interval, device) {
+    match draw_frames(screen, frames, transmission, interval, device, interaction) {
         Ok(end) => end,
         Err(error) => End::Failed(Failure::new(
             exit::FAILED,
@@ -393,13 +445,34 @@ fn draw_frames(
     transmission: &mut Transmission,
     interval: Duration,
     device: Option<&str>,
+    mut interaction: Option<&mut Interaction>,
 ) -> io::Result<End> {
     screen.write(ENTER)?;
-    let mut drawn = Drawn::default();
+    let toolbar = interaction.is_some();
+    if let Some(interaction) = interaction.as_deref() {
+        screen.write(&interaction.modes())?;
+    }
+    let mut drawn = Drawn {
+        toolbar,
+        ..Drawn::default()
+    };
     let mut rate = Rate::default();
-    let mut limit = Limit::default();
+    let mut limit = Limit {
+        toolbar,
+        ..Limit::default()
+    };
     let mut schedule = Schedule::new(Instant::now(), interval);
     let mut fetching = false;
+    let name = device.unwrap_or_default().to_owned();
+    // The toolbar names the device as it was asked for, or by its model.
+    let bar_name = |drawn: &Drawn| {
+        if name.is_empty() {
+            drawn.meta.device.model.clone().unwrap_or_default()
+        } else {
+            name.clone()
+        }
+    };
+    let mut cleared = true;
     loop {
         let now = Instant::now();
         if !fetching && schedule.due(now) {
@@ -421,40 +494,61 @@ fn draw_frames(
                 drawn.bezel = None;
                 drawn.status.clear();
                 drawn.image(screen, transmission)?;
-                drawn.status(screen, device, rate.value)?;
+                cleared = true;
             }
             Event::Woke => {}
+            Event::Input(bytes) => {
+                let flow = match interaction.as_deref_mut() {
+                    Some(interaction) => {
+                        let window = screen.window();
+                        interaction.input(&bytes, window, &drawn.picture(), Instant::now())
+                    }
+                    None if tty::quits(&bytes) => Flow::Quit,
+                    None => Flow::Go,
+                };
+                if flow == Flow::Quit {
+                    return Ok(End::Stopped(exit::OK));
+                }
+            }
         }
-        if !fetching {
-            continue;
-        }
-        let Some(frame) = frames.take() else {
-            continue;
-        };
-        fetching = false;
-        let got = match frame {
-            Ok(got) => got,
-            Err(end) => return Ok(end),
-        };
-        let png = match got.frame {
-            Frame::Image(png) => Some(png),
-            Frame::Unchanged => None,
-        };
-        rate.count(Instant::now());
-        // A body that changes (the device was turned or folded) is drawn with the next image.
-        drawn.meta = got.meta;
-        if let Some(png) = png.filter(|png| *png != drawn.png) {
-            let Some(size) = kitty::png_size(&png) else {
-                return Ok(End::Failed(Failure::new(
-                    exit::FAILED,
-                    "Tether sent a screenshot that is not a PNG.",
-                )));
+        if fetching && let Some(frame) = frames.take() {
+            fetching = false;
+            let got = match frame {
+                Ok(got) => got,
+                Err(end) => return Ok(end),
             };
-            drawn.png = png;
-            drawn.size = Some(size);
-            drawn.image(screen, transmission)?;
+            let png = match got.frame {
+                Frame::Image(png) => Some(png),
+                Frame::Unchanged => None,
+            };
+            rate.count(Instant::now());
+            // A body that changes (the device was turned or folded) is drawn with the next image.
+            drawn.meta = got.meta;
+            if let Some(png) = png.filter(|png| *png != drawn.png) {
+                let Some(size) = kitty::png_size(&png) else {
+                    return Ok(End::Failed(Failure::new(
+                        exit::FAILED,
+                        "Tether sent a screenshot that is not a PNG.",
+                    )));
+                };
+                drawn.png = png;
+                drawn.size = Some(size);
+                drawn.image(screen, transmission)?;
+            }
         }
-        drawn.status(screen, device, rate.value)?;
+        let tail = match interaction.as_deref_mut() {
+            Some(interaction) => {
+                interaction.notices(screen, Instant::now());
+                let name = bar_name(&drawn);
+                interaction.draw_bar(screen, &drawn.picture(), &name, cleared)?;
+                interaction.tail(Instant::now())
+            }
+            None => Tail::Text("q to quit".into()),
+        };
+        cleared = false;
+        if drawn.size.is_some() || interaction.is_some() {
+            drawn.status(screen, device, rate.value, tail)?;
+        }
     }
 }
 
@@ -660,8 +754,9 @@ impl Frames for Fetched {
 }
 
 /// Whether this terminal shows images, and how they reach it: as files in `spool` when it can
-/// read them there, else through its input. The exit status when it shows none.
-fn check_terminal(spool: Option<Spool>) -> Result<Transmission, i32> {
+/// read them there, else through its input; with `pixels`, whether it reports the mouse in
+/// pixels too. The exit status when it shows no images.
+fn check_terminal(spool: Option<Spool>, pixels: bool) -> Result<(Transmission, bool), i32> {
     let mut terminal = tty::Terminal::open().map_err(|error| {
         eprintln!("tether: watch needs a terminal: {error}.");
         exit::FAILED
@@ -673,10 +768,15 @@ fn check_terminal(spool: Option<Spool>) -> Result<Transmission, i32> {
         let file = spool.write_named("probe-file", pixel).ok()?;
         Some((temporary, file))
     });
-    let answer = terminal.detect(probes.as_ref().map(|(temporary, file)| kitty::Probes {
-        temporary: spool::bytes(temporary),
-        file: spool::bytes(file),
-    }));
+    let detected = terminal.detect(
+        probes.as_ref().map(|(temporary, file)| kitty::Probes {
+            temporary: spool::bytes(temporary),
+            file: spool::bytes(file),
+        }),
+        pixels,
+    );
+    let answer = detected.map(|(answer, _)| answer);
+    let pixels = matches!(detected, Ok((_, true)));
     if let Some((temporary, file)) = &probes {
         let _ = std::fs::remove_file(temporary);
         let _ = std::fs::remove_file(file);
@@ -689,10 +789,11 @@ fn check_terminal(spool: Option<Spool>) -> Result<Transmission, i32> {
     drop(terminal);
     let why = match answer? {
         Answer::Supported(medium) => {
-            return Ok(match (spool, medium, probes) {
+            let transmission = match (spool, medium, probes) {
                 (Some(spool), Some(medium), Some(_)) => Transmission::Files(spool, medium),
                 _ => Transmission::Direct,
-            });
+            };
+            return Ok((transmission, pixels));
         }
         Answer::Unsupported => "this terminal does not show Kitty graphics",
         Answer::Unanswered => "this terminal did not answer the Kitty graphics query",
@@ -732,19 +833,29 @@ fn source(tools: &[Value], request: &Request, device: Option<&str>) -> Option<So
     })
 }
 
+/// The names of the tools in a `tools/list` result.
+fn tool_names(tools: &[Value]) -> Vec<String> {
+    tools
+        .iter()
+        .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Runs `tether watch` and returns the exit status.
 pub fn run(request: &Request, mut options: Options, device: Option<&str>) -> i32 {
     if !io::stdout().is_terminal() {
         eprintln!("tether: watch needs a terminal: standard output is not one.");
         return exit::FAILED;
     }
-    // Files only for a terminal that says it reads them, so never with --force.
-    let mut transmission = if request.force {
-        Transmission::Direct
+    // Files only for a terminal that says it reads them, so never with --force; the mouse in
+    // pixels only for one that says it reports them.
+    let (mut transmission, pixels) = if request.force {
+        (Transmission::Direct, false)
     } else {
         spool::remove_on_panic();
-        match check_terminal(Spool::create().ok()) {
-            Ok(transmission) => transmission,
+        match check_terminal(Spool::create().ok(), !request.view_only) {
+            Ok(checked) => checked,
             Err(code) => return code,
         }
     };
@@ -761,17 +872,40 @@ pub fn run(request: &Request, mut options: Options, device: Option<&str>) -> i32
         return crate::fail(&failure);
     };
     let tool = source.tool();
+    let tools = session.tools.clone();
+    // The calls' own connection never starts the app: it opens after the first one worked.
+    let mut control_options = options.clone();
+    control_options.no_launch = true;
 
     let end = tty::Terminal::open()
         .and_then(|mut terminal| {
             let mut frames = Fetched::start(session, source, terminal.waker()?);
             let interval = Duration::from_secs(1) / request.fps.clamp(1, MAXIMUM_FPS);
+            if request.view_only {
+                return Ok(view(
+                    &mut terminal,
+                    &mut frames,
+                    &mut transmission,
+                    interval,
+                    device,
+                    None,
+                ));
+            }
+            let mut controls = control::Sent::start(
+                move |asker| Session::open_asking(&control_options, asker),
+                tools.clone(),
+                device.map(str::to_owned),
+                terminal.waker()?,
+                terminal.waker()?,
+            );
+            let mut interaction = Interaction::new(&mut controls, tool_names(&tools), pixels);
             Ok(view(
                 &mut terminal,
                 &mut frames,
                 &mut transmission,
                 interval,
                 device,
+                Some(&mut interaction),
             ))
         })
         .unwrap_or_else(|error| {
@@ -810,13 +944,15 @@ mod tests {
         window: Window,
         /// Fails the write that would put an image on the screen.
         broken: bool,
+        /// How many times typed input was thrown away.
+        discarded: usize,
     }
 
     impl FakeScreen {
         fn new(events: &[Event]) -> Self {
             Self {
                 written: Vec::new(),
-                events: events.iter().copied().collect(),
+                events: events.iter().cloned().collect(),
                 window: Window {
                     rows: 50,
                     columns: 200,
@@ -824,6 +960,7 @@ mod tests {
                     height: 1000,
                 },
                 broken: false,
+                discarded: 0,
             }
         }
 
@@ -854,6 +991,9 @@ mod tests {
         }
         fn wait(&mut self, _: Duration) -> Event {
             self.events.pop_front().unwrap_or(Event::Woke)
+        }
+        fn discard_input(&mut self) {
+            self.discarded += 1;
         }
     }
 
@@ -905,6 +1045,7 @@ mod tests {
             &mut Transmission::Direct,
             Duration::ZERO,
             Some("Test iPhone"),
+            None,
         );
         (end, frames.asked)
     }
@@ -1013,6 +1154,7 @@ mod tests {
                 &mut Transmission::Direct,
                 Duration::ZERO,
                 None,
+                None,
             );
         }));
         assert!(caught.is_err());
@@ -1030,6 +1172,7 @@ mod tests {
             fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
                 self.0.write(bytes)
             }
+            fn discard_input(&mut self) {}
             fn wait(&mut self, timeout: Duration) -> Event {
                 self.1.push(timeout);
                 if self.1.len() < 3 {
@@ -1046,6 +1189,7 @@ mod tests {
             &mut frames,
             &mut Transmission::Direct,
             Duration::from_secs(3600),
+            None,
             None,
         );
         // One frame asked for; then the wait is what is left of the hour.
@@ -1114,6 +1258,7 @@ mod tests {
             &mut Transmission::Direct,
             Duration::ZERO,
             Some("Test iPhone"),
+            None,
         );
         assert!(matches!(end, End::Stopped(exit::OK)));
         assert_eq!(frames.asked, 6);
@@ -1154,6 +1299,7 @@ mod tests {
             &mut transmission,
             Duration::ZERO,
             None,
+            None,
         );
         let sent = sent(&screen.text());
         assert_eq!(sent.len(), 2);
@@ -1187,6 +1333,7 @@ mod tests {
             &mut transmission,
             Duration::ZERO,
             None,
+            None,
         );
         assert_eq!(sent(&screen.text()), [(false, first), (false, second)]);
         assert!(matches!(transmission, Transmission::Direct));
@@ -1211,6 +1358,7 @@ mod tests {
             &mut Transmission::Direct,
             Duration::ZERO,
             None,
+            None,
         );
         assert_eq!(
             frames.limits,
@@ -1227,6 +1375,7 @@ mod tests {
             &mut frames,
             &mut Transmission::Direct,
             Duration::ZERO,
+            None,
             None,
         );
         assert_eq!(frames.limits, [None, None]);
@@ -1260,6 +1409,7 @@ mod tests {
             fps: 10,
             native: true,
             force: false,
+            view_only: false,
         };
         let with_device = json!({"inputSchema": {"properties": {"device": {}}}});
         let tool = |name: &str| {
@@ -1312,5 +1462,291 @@ mod tests {
         let error =
             json!({"isError": true, "content": [{"type": "text", "text": "No such device."}]});
         assert!(matches!(frame_of(error), Err(End::Tool(_))));
+    }
+
+    use control::{Call, Controls, Notice};
+    use gesture::Gesture;
+    use tether_core::terminal::{Question, Reply};
+
+    /// Calls as they were sent, and notices handed out one per `take`; a `None` ends a round.
+    #[derive(Default)]
+    struct FakeControls {
+        sent: Vec<Call>,
+        notices: VecDeque<Option<Notice>>,
+    }
+
+    impl Controls for FakeControls {
+        fn send(&mut self, call: Call) -> bool {
+            self.sent.push(call);
+            true
+        }
+        fn take(&mut self) -> Option<Notice> {
+            self.notices.pop_front().flatten()
+        }
+    }
+
+    /// `count` copies of one frame.
+    fn stills(count: usize) -> Vec<Result<Vec<u8>, End>> {
+        (0..count).map(|_| Ok(png(402, 874, 0))).collect()
+    }
+
+    const NEW_MODES: [&str; 5] = ["?1000h", "?1002h", "?1003h", "?1016h", "?2004h"];
+
+    fn interactive(
+        screen: &mut FakeScreen,
+        frames: &mut FakeFrames,
+        controls: &mut FakeControls,
+    ) -> End {
+        let tools = ["tap", "swipe", "press_button", "type_text", "press_key"]
+            .map(str::to_owned)
+            .to_vec();
+        let mut interaction = Interaction::new(controls, tools, true);
+        view(
+            screen,
+            frames,
+            &mut Transmission::Direct,
+            Duration::ZERO,
+            Some("Test iPhone"),
+            Some(&mut interaction),
+        )
+    }
+
+    /// The middle of the screen as the view lays it out, in the pixels the mouse reports, from 1.
+    fn screen_middle(screen: &FakeScreen) -> (u32, u32) {
+        let window = screen.window;
+        let layout = frame::layout(
+            window,
+            area(window, true),
+            (402, 874),
+            None,
+            &Device::default(),
+            true,
+        )
+        .unwrap();
+        let cells = layout.screen;
+        let x = (u32::from(cells.column - 1) + u32::from(cells.columns) / 2) * 10;
+        let y = (u32::from(cells.row - 1) + u32::from(cells.rows) / 2) * 20;
+        (x + 1, y + 1)
+    }
+
+    #[test]
+    fn view_only_turns_on_no_mouse_or_paste_and_ignores_clicks() {
+        let (x, y) = (1000, 500);
+        let click = format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}mhk").into_bytes();
+        let mut screen = FakeScreen::new(&[Event::Woke, Event::Input(click), Event::Woke]);
+        let (end, _) = watch(
+            &mut screen,
+            vec![Ok(png(402, 874, 0)), Ok(png(402, 874, 0))],
+        );
+        assert!(matches!(end, End::Stopped(exit::OK)));
+        let text = screen.text();
+        for mode in NEW_MODES.iter().chain(&["?1000l", "?2004l"]) {
+            assert!(!text.contains(mode), "{mode}");
+        }
+        // No toolbar: the screen starts on the first row.
+        assert!(!text.contains("\x1b[1;1H\x1b[2K\x1b[1m"));
+        screen.assert_restored();
+        // q still quits.
+        let mut screen = FakeScreen::new(&[Event::Input(b"q".to_vec())]);
+        let (end, _) = watch(&mut screen, vec![Ok(png(402, 874, 0))]);
+        assert!(matches!(end, End::Stopped(exit::OK)));
+    }
+
+    #[test]
+    fn control_turns_the_modes_on_and_off_again_however_it_ends() {
+        let mut screen = FakeScreen::new(&[]);
+        let mut frames = FakeFrames::new(vec![Ok(png(402, 874, 0))]);
+        let end = interactive(&mut screen, &mut frames, &mut FakeControls::default());
+        assert!(matches!(end, End::Stopped(exit::OK)));
+        let modes = [ENTER, input::MOUSE_ON, input::PIXELS_ON, input::PASTE_ON].concat();
+        assert!(screen.written.starts_with(&modes), "{:?}", screen.text());
+        let restored = [input::CONTROL_OFF, &restore()].concat();
+        assert!(screen.written.ends_with(&restored));
+        // The toolbar is on the first row, the status row says how to see the keys.
+        let text = screen.text();
+        assert!(
+            text.contains("\x1b[1;1H\x1b[2K\x1b[1mTest iPhone"),
+            "{text:?}"
+        );
+        assert!(text.contains("? for keys · q to quit"));
+
+        // After a tool's error, and after a write that fails.
+        let gone =
+            json!({"isError": true, "content": [{"type": "text", "text": "No such device."}]});
+        let mut screen = FakeScreen::new(&[]);
+        let mut frames = FakeFrames::new(vec![Ok(png(402, 874, 0)), png_of(gone)]);
+        let end = interactive(&mut screen, &mut frames, &mut FakeControls::default());
+        assert!(matches!(end, End::Tool(_)));
+        assert!(screen.written.ends_with(&restored));
+        let mut screen = FakeScreen::new(&[]);
+        screen.broken = true;
+        let mut frames = FakeFrames::new(vec![Ok(png(402, 874, 0))]);
+        let end = interactive(&mut screen, &mut frames, &mut FakeControls::default());
+        assert!(matches!(end, End::Failed(_)));
+        assert!(screen.written.ends_with(&restored));
+        // Control-C quits, even while typing into the device.
+        let mut screen = FakeScreen::new(&[
+            Event::Woke,
+            Event::Input(b"kab".to_vec()),
+            Event::Input(b"\x03".to_vec()),
+        ]);
+        let mut frames = FakeFrames::new(stills(5));
+        let mut controls = FakeControls::default();
+        let end = interactive(&mut screen, &mut frames, &mut controls);
+        assert!(matches!(end, End::Stopped(exit::OK)));
+        assert_eq!(
+            controls.sent,
+            [Call::Type("a".into()), Call::Type("b".into())]
+        );
+        assert!(screen.written.ends_with(&restored));
+    }
+
+    #[test]
+    fn a_tap_during_a_slow_frame_is_sent_without_waiting_for_it() {
+        /// The first frame, then one that never comes.
+        struct Stalls(Option<Vec<u8>>, usize);
+        impl Frames for Stalls {
+            fn request(&mut self, _: Option<u32>) {
+                self.1 += 1;
+            }
+            fn take(&mut self) -> Option<Result<Got, End>> {
+                self.0.take().map(|png| Ok(Got::from(Frame::Image(png))))
+            }
+        }
+        let mut screen = FakeScreen::new(&[]);
+        let (x, y) = screen_middle(&screen);
+        let click = format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").into_bytes();
+        screen.events = [
+            Event::Woke,
+            Event::Input(click),
+            Event::Woke,
+            Event::Stop(0),
+        ]
+        .into();
+        let mut frames = Stalls(Some(png(402, 874, 0)), 0);
+        let mut controls = FakeControls::default();
+        let tools = vec!["tap".to_owned()];
+        let mut interaction = Interaction::new(&mut controls, tools, true);
+        view(
+            &mut screen,
+            &mut frames,
+            &mut Transmission::Direct,
+            Duration::ZERO,
+            None,
+            Some(&mut interaction),
+        );
+        // The second frame was asked for and never came; the tap went anyway.
+        assert_eq!(frames.1, 2);
+        assert_eq!(screen.images(), 1);
+        let [Call::Gesture(Gesture::Tap(at), facing)] = controls.sent.as_slice() else {
+            panic!("{:?}", controls.sent);
+        };
+        assert!(
+            (at.x - 0.5).abs() < 0.05 && (at.y - 0.5).abs() < 0.05,
+            "{at:?}"
+        );
+        assert!(!facing.landscape);
+    }
+
+    #[test]
+    fn toolbar_keys_and_clicks_act_and_the_bezel_does_nothing() {
+        let mut screen = FakeScreen::new(&[]);
+        // A click on "Home" in the toolbar (" Home h " from column 13), then on the window's
+        // left edge, off the device.
+        let home = "\x1b[<0;141;5M\x1b[<0;141;5m";
+        let outside = "\x1b[<0;3;500M\x1b[<0;3;500m";
+        screen.events = [
+            Event::Woke,
+            Event::Input(b"h".to_vec()),
+            Event::Input(home.as_bytes().to_vec()),
+            Event::Input(outside.as_bytes().to_vec()),
+            Event::Input(b"x".to_vec()),
+        ]
+        .into();
+        let mut frames = FakeFrames::new(stills(6));
+        let mut controls = FakeControls::default();
+        interactive(&mut screen, &mut frames, &mut controls);
+        assert_eq!(
+            controls.sent,
+            [
+                Call::Act(toolbar::Action::Home),
+                Call::Act(toolbar::Action::Home)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_question_is_answered_only_by_keys_typed_after_it_appeared() {
+        let question = Question::Approve {
+            client: "tether-cli".into(),
+            tool: "tap".into(),
+            title: "Tap on Test iPhone?".into(),
+            detail: None,
+            erases_data: false,
+        };
+        let (answer, answered) = std::sync::mpsc::channel();
+        let mut controls = FakeControls {
+            notices: [
+                None,
+                Some(Notice::Question(question, answer)),
+                None,
+                None,
+                Some(Notice::Declined("Tap")),
+                None,
+            ]
+            .into(),
+            ..FakeControls::default()
+        };
+        let mut screen = FakeScreen::new(&[
+            Event::Woke,
+            // Typed before the question: not its answer.
+            Event::Input(b"y".to_vec()),
+            Event::Woke,
+            Event::Input(b"n".to_vec()),
+            Event::Woke,
+        ]);
+        let mut frames = FakeFrames::new(stills(6));
+        interactive(&mut screen, &mut frames, &mut controls);
+        assert_eq!(answered.try_recv(), Ok(Some(Reply::No)));
+        assert_eq!(screen.discarded, 1);
+        let text = screen.text();
+        assert!(
+            text.contains("\x1b[7mTap on Test iPhone? Allow it this once? y/N\x1b[0m"),
+            "{text:?}"
+        );
+        assert!(text.contains("Tap declined."));
+        // Nothing reached the device meanwhile.
+        assert!(controls.sent.is_empty());
+    }
+
+    #[test]
+    fn y_allows_and_control_c_quits_without_an_answer() {
+        let question = || Question::Approve {
+            client: "tether-cli".into(),
+            tool: "tap".into(),
+            title: "Tap?".into(),
+            detail: None,
+            erases_data: false,
+        };
+        for (keys, reply, quits) in [
+            (b"y".as_slice(), Ok(Some(Reply::Yes)), false),
+            (
+                b"\x03",
+                Err(std::sync::mpsc::TryRecvError::Disconnected),
+                true,
+            ),
+        ] {
+            let (answer, answered) = std::sync::mpsc::channel();
+            let mut controls = FakeControls {
+                notices: [Some(Notice::Question(question(), answer)), None].into(),
+                ..FakeControls::default()
+            };
+            let mut screen = FakeScreen::new(&[Event::Woke, Event::Input(keys.to_vec())]);
+            let mut frames = FakeFrames::new(stills(4));
+            let end = interactive(&mut screen, &mut frames, &mut controls);
+            assert_eq!(answered.try_recv(), reply);
+            assert_eq!(frames.asked < 4, quits, "{:?}", frames.asked);
+            assert!(matches!(end, End::Stopped(exit::OK)));
+        }
     }
 }

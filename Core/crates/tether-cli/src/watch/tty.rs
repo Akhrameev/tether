@@ -11,6 +11,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
+use super::input;
 use super::kitty::{self, Answer, Window};
 use super::{Event, Screen};
 
@@ -97,11 +98,17 @@ impl Terminal {
         self.waker.try_clone()
     }
 
-    /// Sends the graphics query, asking about files too with `probes`, and reads the reply.
-    /// `Err` is the exit status when a signal ended the wait.
-    pub fn detect(&mut self, probes: Option<kitty::Probes>) -> Result<Answer, i32> {
-        if self.write(&kitty::query(probes, b"")).is_err() {
-            return Ok(Answer::Unanswered);
+    /// Sends the graphics query, asking about files too with `probes` and about mouse reports in
+    /// pixels with `pixels`, and reads the reply: the answer, and whether the terminal reports
+    /// the mouse in pixels. `Err` is the exit status when a signal ended the wait.
+    pub fn detect(
+        &mut self,
+        probes: Option<kitty::Probes>,
+        pixels: bool,
+    ) -> Result<(Answer, bool), i32> {
+        let also = if pixels { input::PIXELS_QUERY } else { b"" };
+        if self.write(&kitty::query(probes, also)).is_err() {
+            return Ok((Answer::Unanswered, false));
         }
         let deadline = Instant::now() + QUERY_TIMEOUT;
         let mut reply = Vec::new();
@@ -111,7 +118,7 @@ impl Terminal {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Ok(Answer::Unanswered);
+                return Ok((Answer::Unanswered, false));
             }
             let [typed, woken] =
                 readable([self.input.as_raw_fd(), self.woken.as_raw_fd()], Some(left));
@@ -121,12 +128,13 @@ impl Terminal {
             if typed {
                 let mut bytes = [0u8; 256];
                 match self.input.read(&mut bytes) {
-                    Ok(0) | Err(_) => return Ok(Answer::Unanswered),
+                    Ok(0) | Err(_) => return Ok((Answer::Unanswered, false)),
                     Ok(count) => reply.extend_from_slice(&bytes[..count]),
                 }
+                // The device attributes reply comes last, so the rest has arrived by then.
                 match kitty::answer(&reply) {
                     Answer::Unanswered => {}
-                    answer => return Ok(answer),
+                    answer => return Ok((answer, pixels && input::knows_pixels(&reply))),
                 }
             }
         }
@@ -189,13 +197,12 @@ impl Screen for Terminal {
             let [typed, woken] =
                 readable([self.input.as_raw_fd(), self.woken.as_raw_fd()], Some(left));
             if typed {
-                let mut bytes = [0u8; 256];
+                let mut bytes = [0u8; 4096];
                 match self.input.read(&mut bytes) {
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                     // The terminal went away.
                     Ok(0) | Err(_) => return Event::Stop(128 + libc::SIGHUP),
-                    Ok(count) if quits(&bytes[..count]) => return Event::Stop(0),
-                    Ok(_) => {}
+                    Ok(count) => return Event::Input(bytes[..count].to_vec()),
                 }
             }
             if woken {
@@ -207,6 +214,13 @@ impl Screen for Terminal {
             } else if !typed && left.is_zero() {
                 return Event::Woke;
             }
+        }
+    }
+
+    fn discard_input(&mut self) {
+        // SAFETY: tcflush on the terminal this owns.
+        unsafe {
+            libc::tcflush(self.input.as_raw_fd(), libc::TCIFLUSH);
         }
     }
 }
@@ -260,7 +274,7 @@ fn readable<const N: usize>(descriptors: [RawFd; N], timeout: Option<Duration>) 
 /// Whether the bytes of one read ask to quit: q, Control-C, or Esc on its own. The arrow and
 /// function keys, which a terminal also sends when its wheel turns, start with the same byte as
 /// Esc and are skipped.
-fn quits(bytes: &[u8]) -> bool {
+pub fn quits(bytes: &[u8]) -> bool {
     let mut rest = bytes;
     while let Some((&first, after)) = rest.split_first() {
         rest = after;

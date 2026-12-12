@@ -67,6 +67,7 @@ pub struct Session {
     pub timeout: Duration,
 }
 
+#[derive(Clone)]
 pub struct Options {
     /// `--socket`: the socket to use instead of `TETHER_MCP_SOCKET` or Tether's own.
     pub socket: Option<std::path::PathBuf>,
@@ -158,6 +159,22 @@ impl Session {
         let stream = tether_mcp::connect(&context)
             .map_err(|message| Failure::new(exit::UNREACHABLE, message))?;
         Self::start(stream, options)
+    }
+
+    /// Opens a connection whose questions from Tether go to `asker`, on a socket; over a remote
+    /// address Tether asks on its own side.
+    pub fn open_asking(
+        options: &Options,
+        asker: Box<dyn crate::terminal::Asker>,
+    ) -> Result<Self, Failure> {
+        if let Some(url) = remote_connect::target(options)? {
+            return Self::open_remote(url, options);
+        }
+        let stream = tether_mcp::connect(&context(options))
+            .map_err(|message| Failure::new(exit::UNREACHABLE, message))?;
+        let mut client = Client::new(stream, options.verbose);
+        client.set_asker(asker);
+        Self::start_client(client, options.timeout)
     }
 
     pub fn start(

@@ -1031,6 +1031,7 @@ fn watch(p: &Parsed) -> Built {
         fps,
         native: p.has("native"),
         force: p.has("force"),
+        view_only: p.has("view-only"),
     })))
 }
 
@@ -3332,8 +3333,8 @@ A name is 1 to 64 letters, digits, spaces and - _ . , ( ) ' +; load and delete a
     Cmd {
         name: "watch",
         group: Group::Screen,
-        summary: "Show the device's live screen in this terminal.",
-        usage: "[--fps <count>] [--native]",
+        summary: "Show and control the device's live screen in this terminal.",
+        usage: "[--fps <count>] [--native] [--view-only]",
         options: &[
             Opt::value(
                 "fps",
@@ -3348,9 +3349,13 @@ A name is 1 to 64 letters, digits, spaces and - _ . , ( ) ' +; load and delete a
                 "force",
                 "Do not ask the terminal whether it shows Kitty graphics.",
             ),
+            Opt::flag(
+                "view-only",
+                "Only show the screen: no toolbar, and no clicks or keys reach the device.",
+            ),
         ],
         max_positionals: 0,
-        notes: "View only: nothing is sent to the device. q, Esc or Control-C quits. It needs a terminal with the Kitty graphics protocol, such as Ghostty, kitty or WezTerm.",
+        notes: "The screen is drawn inside its device, under a toolbar of the device's buttons, each with a key (? lists them). A click taps, a held click long-presses, a dragged click swipes (or drags, when held first), the right button long-presses and the wheel scrolls where the pointer is; dragging up from just below the screen goes Home. The Keyboard button (k) types into the device until Control-] gives the keys back. These are ordinary tool calls, approvals included; a question from Tether is asked in the last row. q, Esc or Control-C quits. It needs a person at a terminal with the Kitty graphics protocol, such as Ghostty, kitty or WezTerm.",
         example: "tether watch --fps 15",
         build: watch,
     },
@@ -4880,17 +4885,27 @@ mod tests {
 
     #[test]
     fn watch_reads_its_options() {
-        let request =
-            |fps, native, force| Action::Watch(crate::watch::Request { fps, native, force });
+        let request = |fps, native, force, view_only| {
+            Action::Watch(crate::watch::Request {
+                fps,
+                native,
+                force,
+                view_only,
+            })
+        };
         assert_eq!(
             built("watch", &[]).unwrap().action,
-            request(10, false, false)
+            request(10, false, false, false)
         );
         assert_eq!(
             built("watch", &["--fps", "30", "--native", "--force"])
                 .unwrap()
                 .action,
-            request(30, true, true)
+            request(30, true, true, false)
+        );
+        assert_eq!(
+            built("watch", &["--view-only"]).unwrap().action,
+            request(10, false, false, true)
         );
         for bad in [
             &["--fps", "0"][..],

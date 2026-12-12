@@ -131,7 +131,7 @@ approvals are asked in a terminal.
 ### Mirror and control
 
 - The device's screen in a Mac window, drawn inside its frame, live, or in a terminal with Kitty
-  graphics (`tether watch`).
+  graphics (`tether watch`), framed too, with a toolbar, clicks, scrolling and typing.
 - Click to tap, drag to swipe, pinch with two fingers, type with the Mac's keyboard (Capture
   Keyboard sends every key, shortcuts included, to the device).
 - Drag up from the bottom edge of an iPhone or iPad simulator's mirror to go Home, including

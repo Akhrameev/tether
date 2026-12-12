@@ -12,7 +12,7 @@ tether elements --refs                        # the screen as text with @eN elem
 tether tap @e2 --settle                       # tap and wait for the UI to settle with a diff
 tether wait-for "Welcome" --within 20
 tether screenshot -o shot.png
-tether watch                                  # the live screen in the terminal, view only
+tether watch                                  # the live screen in the terminal, to click and type in
 tether record start --index                   # record with a frame/input timeline sidecar
 tether record changes movie.mp4               # inspect recordings offline (frame, diff, changes)
 tether buffer start --seconds 15              # opt-in rolling frame history
@@ -49,10 +49,10 @@ script can stop instead of retrying.
 
 ## The live screen in a terminal
 
-`tether watch` shows a device's screen inside the terminal and keeps it current, which is handy
-next to an agent or over SSH. It works in terminals with the Kitty graphics protocol, such as
-Ghostty, kitty and WezTerm; in others it says so and exits. It is view only: no taps or keys reach
-the device. `q`, Esc or Control-C quits.
+`tether watch` shows a device's screen inside the terminal, keeps it current and lets you use it,
+much as the Mac app's mirror window does, which is handy next to an agent or over SSH. It works in
+terminals with the Kitty graphics protocol, such as Ghostty, kitty and WezTerm; in others it says
+so and exits. It needs a person at the terminal: it is not for scripts or agents.
 
 `--fps <count>` sets the most frames asked for each second (1 to 30, 10 by default), and
 `--force` skips the question it puts to the terminal first. Frames are one image pixel per point
@@ -69,6 +69,40 @@ the screen's, drawn from the device's model and the screen's size in points that
 changes, so it costs nothing per frame. A turned device's body is turned with it, without the
 cutout. Against an older Tether, which does not say what the device is, the body is a plain
 rounded one; a terminal that does not report pixels shows the screen alone.
+
+The first row is a toolbar with the device's name and the buttons of the Mac toolbar and its
+"…" menu, in the same order, each with a key: Back (`b`, Android), Home (`h`), Recents (`a`,
+Android), Screenshot (`s`, saved where `save_screenshot` saves and named in the last row), Rotate
+(`o`, and `O` for the other way; simulators and emulators), Fold or Unfold (`f`, foldables), App
+Switcher (`a`), Lock or Power (`l`), Volume Up and Down (`+` and `-`) and Keyboard (`k`). A
+watch has Home, Screenshot and Lock. Only the buttons the device has and the running Tether offers
+a tool for are shown. Hovering over a button lights it up and pressing it lights it more. A narrow
+terminal gets shorter labels, then fewer buttons, which still work by their keys; `?` lists every
+key in the last row.
+
+With the mouse on the screen, a click taps, a click held for 0.65 seconds long-presses for as long
+as it was held, a dragged click swipes along the path it took at the speed it took it, and one
+held before it moves drags. The right button long-presses, and the wheel scrolls where the pointer
+is (on a watch it turns the Digital Crown). Dragging up from just below the screen of a device
+without a Home button goes Home, and a click on a drawn Home button presses it. Clicks on the body
+or beside the device do nothing. Where the terminal reports the mouse in pixels (it is asked at
+the start, so not with `--force`), the pointer lands where it is; elsewhere it stands for the
+middle of its character cell.
+
+Keys are the viewer's own until Keyboard is on: then what you type goes to the device as text,
+Return, Delete, Tab, Esc, the arrows, Home, End and the page keys as those keys, and a paste as
+text. Control-] gives the keys back, and Control-C quits either way. `q` and Esc quit otherwise.
+
+Each of these is an ordinary tool call (`tap`, `long_press`, `swipe`, `drag`, `press_button`,
+`type_text`, `press_key` and so on), made over a connection of its own so that a slow frame never
+holds up a tap. They are sent in order, one at a time; while one is running, text typed and turns
+of the wheel wait as one call instead of piling up. Approvals are asked as for any other caller:
+when Tether asks this terminal, the question takes the last row, what was typed before it appeared
+is thrown away, and `y` allows the call while `n`, Return or Esc declines it. A declined or failed
+call is named in the last row.
+
+`--view-only` only shows the screen: no toolbar, no mouse reporting, and no keys but
+the ones that quit.
 
 Each frame is a `watch_frame` call that names the frame already on screen, so while the screen is
 still Tether answers in a few bytes instead of sending the picture again. Tether's activity list

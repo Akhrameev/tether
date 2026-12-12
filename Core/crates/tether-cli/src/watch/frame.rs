@@ -37,6 +37,20 @@ impl Device {
             .iter()
             .any(|needle| model.contains(&needle.to_lowercase()))
     }
+
+    pub fn is_android(&self) -> bool {
+        self.platform.as_deref() == Some("android")
+    }
+
+    pub fn is_watch(&self) -> bool {
+        self.platform.as_deref() == Some("watchOS")
+    }
+
+    /// Whether `rotate` may turn it: a simulator or an emulator, or a device an older Tether
+    /// does not describe. A real device is turned by hand.
+    pub fn may_turn(&self) -> bool {
+        matches!(self.kind.as_deref(), None | Some("simulator" | "emulator"))
+    }
 }
 
 /// The kind of body drawn around a screen.
@@ -59,6 +73,28 @@ pub enum Family {
     WatchWithActionButton,
     /// A plain rounded body, for a device the frames say nothing about.
     Generic,
+}
+
+impl Family {
+    pub fn is_foldable(self) -> bool {
+        matches!(
+            self,
+            Self::FoldableCover
+                | Self::FoldableInner
+                | Self::AndroidFoldableCover
+                | Self::AndroidFoldableInner
+                | Self::AndroidFlipCover
+                | Self::AndroidFlipInner
+        )
+    }
+
+    /// A foldable showing its inner (unfolded) display.
+    pub fn is_open(self) -> bool {
+        matches!(
+            self,
+            Self::FoldableInner | Self::AndroidFoldableInner | Self::AndroidFlipInner
+        )
+    }
 }
 
 fn aspect(width: f64, height: f64) -> f64 {
