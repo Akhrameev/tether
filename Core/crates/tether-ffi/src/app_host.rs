@@ -1,6 +1,7 @@
 //! Tether's own settings and diagnostics: the foreign trait the app implements for
-//! `get_tether_settings`, `set_tether_setting` and `export_diagnostics`, its records, and the
-//! adapter that makes it a `tether-core` `AppHost`.
+//! `get_tether_settings`, `set_tether_setting` and `export_diagnostics` (and the standalone host
+//! for `set_up_device_control` and `remove_device_control`), its records, and the adapter that
+//! makes it a `tether-core` `AppHost`.
 //!
 //! Rust owns which settings exist and which an agent may change (`tether_core::app_host`); the
 //! app applies a change on the models Settings uses and writes the diagnostics zip.
@@ -69,6 +70,23 @@ pub trait FfiAppHost: Send + Sync {
     /// Opens no window and no Finder.
     async fn export_diagnostics(&self, folder: String)
     -> Result<FfiDiagnosticsExport, FfiAppError>;
+
+    /// Whether this host sets up control of a real iPhone or iPad for an agent
+    /// (`set_up_device_control`, `remove_device_control`). Asked when the server decides what to
+    /// list, so it must not wait.
+    fn offers_device_control(&self) -> bool;
+
+    /// Builds, signs and installs the test runner on the device and starts it; `team` and
+    /// `bundle_prefix` are nil for the ones used last. Answers with a sentence.
+    async fn set_up_device_control(
+        &self,
+        device_id: String,
+        team: Option<String>,
+        bundle_prefix: Option<String>,
+    ) -> Result<String, FfiAppError>;
+
+    /// Uninstalls the test runner from the device and forgets the choice.
+    async fn remove_device_control(&self, device_id: String) -> Result<String, FfiAppError>;
 }
 
 pub struct AppHostAdapter(pub Arc<dyn FfiAppHost>);
@@ -123,6 +141,33 @@ impl AppHost for AppHostAdapter {
                 .collect(),
         })
     }
+
+    fn offers_device_control(&self) -> bool {
+        self.0.offers_device_control()
+    }
+
+    async fn set_up_device_control(
+        &self,
+        device_id: &str,
+        team: Option<&str>,
+        bundle_prefix: Option<&str>,
+    ) -> Result<String, String> {
+        self.0
+            .set_up_device_control(
+                device_id.to_owned(),
+                team.map(str::to_owned),
+                bundle_prefix.map(str::to_owned),
+            )
+            .await
+            .map_err(message)
+    }
+
+    async fn remove_device_control(&self, device_id: &str) -> Result<String, String> {
+        self.0
+            .remove_device_control(device_id.to_owned())
+            .await
+            .map_err(message)
+    }
 }
 
 #[cfg(test)]
@@ -164,6 +209,31 @@ mod tests {
 
         fn exports_diagnostics(&self) -> bool {
             !self.refuses
+        }
+
+        fn offers_device_control(&self) -> bool {
+            !self.refuses
+        }
+
+        async fn set_up_device_control(
+            &self,
+            device_id: String,
+            team: Option<String>,
+            _bundle_prefix: Option<String>,
+        ) -> Result<String, FfiAppError> {
+            if self.refuses {
+                return Err(FfiAppError::Refused {
+                    message: "Still starting.".into(),
+                });
+            }
+            Ok(format!(
+                "Set up {device_id} with {}.",
+                team.unwrap_or_default()
+            ))
+        }
+
+        async fn remove_device_control(&self, device_id: String) -> Result<String, FfiAppError> {
+            Ok(format!("Removed {device_id}."))
         }
 
         async fn export_diagnostics(
@@ -220,6 +290,17 @@ mod tests {
         );
         assert_eq!(*recorder.folders.lock().unwrap(), ["/scratch"]);
         assert!(adapter.exports_diagnostics());
+        assert!(adapter.offers_device_control());
+        assert_eq!(
+            adapter
+                .set_up_device_control("A", Some("TEAM123456"), None)
+                .await,
+            Ok("Set up A with TEAM123456.".to_owned())
+        );
+        assert_eq!(
+            adapter.remove_device_control("A").await,
+            Ok("Removed A.".to_owned())
+        );
     }
 
     #[tokio::test]

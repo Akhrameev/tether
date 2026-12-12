@@ -59,6 +59,8 @@ const TOOL_COMMANDS: &[(&str, &str)] = &[
     ("select_device", "devices select"),
     ("remove_device_from_list", "devices remove"),
     ("unpair_device", "devices unpair"),
+    ("set_up_device_control", "control on"),
+    ("remove_device_control", "control off"),
     ("get_tether_settings", "settings"),
     ("set_tether_setting", "settings set"),
     ("export_diagnostics", "diagnostics"),
@@ -838,6 +840,32 @@ fn optional_device(p: &Parsed, index: usize) -> Map<String, Value> {
         .or_else(|| p.value("device"));
     set_text(&mut args, "device", name);
     args
+}
+
+/// `control on <device>` and `control off <device>`: the test runner that lets Tether control a
+/// real iPhone or iPad. The device must be named, so nothing is installed on a phone by chance.
+fn control(p: &Parsed) -> Built {
+    let verb = positional(p, 0, "action: on or off")?;
+    let mut args = optional_device(p, 1);
+    if args.is_empty() {
+        return Err(format!(
+            "missing device to turn control {verb} for (a name or id from `tether devices`)"
+        ));
+    }
+    match verb {
+        "on" => {
+            set_text(&mut args, "team", p.value("team"));
+            set_text(&mut args, "bundle_prefix", p.value("bundle-prefix"));
+            plan("set_up_device_control", args)
+        }
+        "off" => {
+            if p.value("team").is_some() || p.value("bundle-prefix").is_some() {
+                return Err("--team and --bundle-prefix only apply to `control on`".into());
+            }
+            plan("remove_device_control", args)
+        }
+        other => Err(format!("unknown action \"{other}\"; use on or off")),
+    }
 }
 
 fn mirror(p: &Parsed) -> Built {
@@ -3095,6 +3123,28 @@ pub static COMMANDS: &[Cmd] = &[
         build: devices,
     },
     Cmd {
+        name: "control",
+        group: Group::Devices,
+        summary: "Let Tether control a real iPhone or iPad, or stop it.",
+        usage: "on <device> [--team <id>] [--bundle-prefix <prefix>] | off <device>",
+        options: &[
+            Opt::value(
+                "team",
+                "id",
+                "The Apple developer team ID to sign the test runner with. Default: the one used last, else TETHER_DEVELOPMENT_TEAM.",
+            ),
+            Opt::value(
+                "bundle-prefix",
+                "prefix",
+                "The start of the test runner's bundle identifier, when the team cannot use Tether's own (such as com.example).",
+            ),
+        ],
+        max_positionals: 2,
+        notes: "A real device mirrors with nothing installed; touches, typing, buttons and reading the screen need Tether's test runner on it. on builds the runner, signs it with your team, installs it on the named device only and starts it; the device must be connected, unlocked and in Developer Mode, and the first build takes a few minutes (raise --timeout if it needs more than five). It asks the person every time, even with --allow all. off uninstalls the runner and forgets the choice; the mirror keeps working. For the standalone host (tether serve), which remembers the choice in its state folder; in Tether.app, choose Set Up Control… on the device instead.",
+        example: "tether control on \"Test iPhone\" --team ABCDE12345\n  tether control off \"Test iPhone\"",
+        build: control,
+    },
+    Cmd {
         name: "boot",
         group: Group::Devices,
         summary: "Boot a device and wait until it is ready.",
@@ -4420,6 +4470,58 @@ mod tests {
         }
         assert!(plan_for("mirror", &[]).is_err());
         assert!(plan_for("mirror", &["pause"]).is_err());
+    }
+
+    #[test]
+    fn control_turns_on_and_off_for_a_named_device() {
+        assert_eq!(
+            tool_and_args("control", &["on", "Test iPhone"]),
+            (
+                "set_up_device_control".into(),
+                json!({"device": "Test iPhone"})
+            )
+        );
+        assert_eq!(
+            tool_and_args(
+                "control",
+                &[
+                    "on",
+                    "Test iPhone",
+                    "--team",
+                    "ABCDE12345",
+                    "--bundle-prefix",
+                    "com.example"
+                ]
+            ),
+            (
+                "set_up_device_control".into(),
+                json!({"device": "Test iPhone", "team": "ABCDE12345", "bundle_prefix": "com.example"})
+            )
+        );
+        assert_eq!(
+            tool_and_args("control", &["off", "-d", "Test iPhone"]),
+            (
+                "remove_device_control".into(),
+                json!({"device": "Test iPhone"})
+            )
+        );
+        // Never whichever device happens to be booted.
+        assert!(
+            plan_for("control", &["on"])
+                .unwrap_err()
+                .contains("missing device")
+        );
+        assert!(plan_for("control", &[]).is_err());
+        assert!(
+            plan_for("control", &["off", "Test iPhone", "--team", "ABCDE12345"])
+                .unwrap_err()
+                .contains("only apply to `control on`")
+        );
+        assert!(
+            plan_for("control", &["toggle", "Test iPhone"])
+                .unwrap_err()
+                .contains("use on or off")
+        );
     }
 
     #[test]

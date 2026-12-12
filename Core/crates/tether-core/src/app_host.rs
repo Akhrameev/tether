@@ -12,6 +12,10 @@
 //! [`AppHost::read_settings`] returns. The app offers all of them; the standalone host
 //! (`tether-daemon`), which has no window, offers only the ones that change what it does itself.
 //! A setting a host does not offer is neither listed nor changed there.
+//!
+//! The standalone host also sets up control of a real iPhone or iPad here
+//! ([`AppHost::offers_device_control`]), for `set_up_device_control` and `remove_device_control`
+//! (`tools::device_control`); the app does that from its window.
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -421,6 +425,33 @@ pub trait AppHost: Send + Sync {
     /// Collects the scrubbed diagnostics and writes the zip into `folder`, which exists. Never
     /// opens a window or Finder.
     async fn export_diagnostics(&self, folder: &str) -> Result<DiagnosticsExport, String>;
+
+    /// Whether this host sets up control of a real iPhone or iPad for an agent
+    /// (`set_up_device_control` and `remove_device_control`). The app does it from its window
+    /// instead; the standalone host does it here.
+    fn offers_device_control(&self) -> bool {
+        false
+    }
+
+    /// Builds and signs the test runner with `team` (`None`: the one used last, else the
+    /// environment's) and the bundle identifier prefix, installs it on the device, starts it and
+    /// reads the screen once, and remembers the choice. The person has already approved; answers
+    /// with a sentence, and a failure says what to do.
+    async fn set_up_device_control(
+        &self,
+        device_id: &str,
+        team: Option<&str>,
+        bundle_prefix: Option<&str>,
+    ) -> Result<String, String> {
+        let _ = (device_id, team, bundle_prefix);
+        Err("This Tether does not set up control of real devices.".into())
+    }
+
+    /// Uninstalls the test runner from the device and forgets the choice.
+    async fn remove_device_control(&self, device_id: &str) -> Result<String, String> {
+        let _ = device_id;
+        Err("This Tether does not set up control of real devices.".into())
+    }
 }
 
 /// The sections as the tool reports them: `System (collected, 3 files)`.
@@ -439,12 +470,19 @@ pub mod fake {
 
     use super::*;
 
+    /// One set-up or removal a fake host was asked for: the device, the team and the bundle
+    /// prefix, and whether it was a set-up.
+    pub type ControlCall = (String, Option<String>, Option<String>, bool);
+
     pub struct FakeAppHost {
         values: Mutex<Vec<SettingReading>>,
         changes: Mutex<Vec<(String, String)>>,
         exports: Mutex<Vec<String>>,
         refusal: Mutex<Option<String>>,
         diagnostics: bool,
+        /// Whether it sets up control, and the calls it had.
+        control: bool,
+        control_calls: Mutex<Vec<ControlCall>>,
     }
 
     impl Default for FakeAppHost {
@@ -463,6 +501,8 @@ pub mod fake {
                 exports: Mutex::default(),
                 refusal: Mutex::default(),
                 diagnostics: true,
+                control: false,
+                control_calls: Mutex::default(),
             }
         }
     }
@@ -499,6 +539,19 @@ pub mod fake {
                 .iter()
                 .find(|r| r.key == key)
                 .map(|r| r.value.clone())
+        }
+
+        /// A host that also sets up control of real devices, as the standalone host does.
+        pub fn controlling(self) -> Self {
+            Self {
+                control: true,
+                ..self
+            }
+        }
+
+        /// The set-ups and removals it was asked for, in order.
+        pub fn control_calls(&self) -> Vec<ControlCall> {
+            self.control_calls.lock().unwrap().clone()
         }
 
         /// Every later change and export fails with `message`.
@@ -558,6 +611,39 @@ pub mod fake {
                     },
                 ],
             })
+        }
+
+        fn offers_device_control(&self) -> bool {
+            self.control
+        }
+
+        async fn set_up_device_control(
+            &self,
+            device_id: &str,
+            team: Option<&str>,
+            bundle_prefix: Option<&str>,
+        ) -> Result<String, String> {
+            if let Some(message) = self.refusal.lock().unwrap().clone() {
+                return Err(message);
+            }
+            self.control_calls.lock().unwrap().push((
+                device_id.to_owned(),
+                team.map(str::to_owned),
+                bundle_prefix.map(str::to_owned),
+                true,
+            ));
+            Ok("Tether can now control the device.".into())
+        }
+
+        async fn remove_device_control(&self, device_id: &str) -> Result<String, String> {
+            if let Some(message) = self.refusal.lock().unwrap().clone() {
+                return Err(message);
+            }
+            self.control_calls
+                .lock()
+                .unwrap()
+                .push((device_id.to_owned(), None, None, false));
+            Ok("Removed Tether's test runner from the device.".into())
         }
     }
 }

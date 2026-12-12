@@ -525,6 +525,18 @@ impl ToolSession {
                     what: format!("unpair {device}"),
                 }
             }
+            ToolCall::Control(call) => {
+                // A device it cannot apply to gets the one-sentence error, not a question.
+                if super::device_control::refusal(device_descriptor).is_some() {
+                    return Ok(None);
+                }
+                let (title, detail, what) = call.approval(&client, device);
+                Approval {
+                    title,
+                    detail,
+                    what,
+                }
+            }
             _ => return Ok(None),
         }))
     }

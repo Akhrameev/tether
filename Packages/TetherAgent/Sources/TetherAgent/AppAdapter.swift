@@ -67,10 +67,28 @@ public protocol AgentAppControl: AnyObject, Sendable {
     /// Whether `exportDiagnostics(into:)` writes anything. When it does not, `export_diagnostics`
     /// is not offered. True unless an implementation says otherwise.
     nonisolated var exportsDiagnostics: Bool { get }
+    /// Whether this host sets up control of a real iPhone or iPad for an agent
+    /// (`set_up_device_control`, `remove_device_control`). False unless an implementation says
+    /// otherwise: the app does it from its window.
+    nonisolated var offersDeviceControl: Bool { get }
+    /// Build, sign and install the test runner on the device and start it, after the person
+    /// approved. `team` and `bundlePrefix` are nil for the ones used last. Answer with a sentence.
+    func setUpDeviceControl(deviceID: String, team: String?, bundlePrefix: String?) async throws -> String
+    /// Uninstall the test runner from the device and forget the choice.
+    func removeDeviceControl(deviceID: String) async throws -> String
 }
 
 extension AgentAppControl {
     public nonisolated var exportsDiagnostics: Bool { true }
+    public nonisolated var offersDeviceControl: Bool { false }
+
+    public func setUpDeviceControl(deviceID: String, team: String?, bundlePrefix: String?) async throws -> String {
+        throw AgentAppRefusal("This Tether sets up control from its window: select the device and choose Set Up Control….")
+    }
+
+    public func removeDeviceControl(deviceID: String) async throws -> String {
+        throw AgentAppRefusal("This Tether removes control from its window: select the device, choose Set Up Control… and then Remove Control.")
+    }
 }
 
 /// `AgentAppControl` as the core's app host.
@@ -99,6 +117,26 @@ final class AppAdapter: FfiAppHost {
 
     func exportsDiagnostics() -> Bool {
         control.exportsDiagnostics
+    }
+
+    func offersDeviceControl() -> Bool {
+        control.offersDeviceControl
+    }
+
+    func setUpDeviceControl(deviceId: String, team: String?, bundlePrefix: String?) async throws -> String {
+        do {
+            return try await control.setUpDeviceControl(deviceID: deviceId, team: team, bundlePrefix: bundlePrefix)
+        } catch {
+            throw FfiAppError.Refused(message: error.localizedDescription)
+        }
+    }
+
+    func removeDeviceControl(deviceId: String) async throws -> String {
+        do {
+            return try await control.removeDeviceControl(deviceID: deviceId)
+        } catch {
+            throw FfiAppError.Refused(message: error.localizedDescription)
+        }
     }
 
     func exportDiagnostics(folder: String) async throws -> FfiDiagnosticsExport {

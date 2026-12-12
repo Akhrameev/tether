@@ -54,6 +54,15 @@ Tether may offer more tools than this file lists.
   then this Mac stops trusting it (a cable and Trust on the device bring it back). Always asks
   the person; no answer for the session, always-allowed entry or `--allow all` covers it. Only when
   the person asks.
+- `set_up_device_control`: `device`*, `team` (an Apple developer team ID; else the one remembered
+  or `TETHER_DEVELOPMENT_TEAM` where the host runs), `bundle_prefix` (the runner's bundle
+  identifier prefix; `dev.tether.driver.<team>` by default). A paired real iPhone or iPad only, in
+  the standalone host (Tether.app sets up control from its window). Builds Tether's test runner with
+  Xcode, signs it with the team, installs it on that one device and starts it, so touches, typing,
+  buttons and `describe_ui` work there; the first build takes minutes. Asks the person every time;
+  no answer for the session or `--allow all` covers it. Only when the person asks.
+- `remove_device_control`: `device`*. Removes the runner from the device and stops controlling it;
+  the mirror stays. Asks the person first.
 
 ## Tether's window (rarely needed; for the person watching)
 
@@ -366,6 +375,7 @@ folder; its browser page is offered capture only with `tether serve --browser-ne
 | `tether devices [--booted]`, `tether boot <device> [--cold]`, `tether shutdown <device>`, `tether sim-create <name> --model <type> [--os v]`, `tether sim-rename <device> <name>`, `tether sim-delete <device>`, `tether sim-models` | `list_devices`, `boot_device`, `shutdown_device`, `create_simulator`, `rename_simulator`, `delete_simulator`, `list_simulator_models` |
 | `tether simulator run [--model <type>] [--os v] [--name n] [--keep] -- <command…>` | `create_simulator` (temporary), `boot_device`, then the command with `TETHER_DEVICE=<id>`, then `delete_simulator` |
 | `tether devices select [<device>]`, `tether devices remove <device>`, `tether devices unpair <device>`, `tether mirror start\|stop\|reconnect [<device>]` | `select_device`, `remove_device_from_list`, `unpair_device`, `start_mirroring`, `stop_mirroring`, `reconnect_mirroring` |
+| `tether control on <device> [--team <id>] [--bundle-prefix <prefix>]`, `tether control off <device>` | `set_up_device_control`, `remove_device_control` |
 | `tether screenshot [-o file]`, `tether elements [--interactive] [--refs [--all]] [--reading-order]` | `screenshot`, `describe_ui` |
 | `tether settle [--timeout <ms>] [--json]` | `settle` |
 | `tether watch [--fps n] [--native] [--view-only]` (the live screen for a person at a terminal, who can click, type, pinch, zoom, record, switch devices and open an inspector in it; it needs a tty, so not for agents) | `watch_frame`, repeatedly (`screenshot` against an older Tether), and the person's taps, swipes, pinches, keys, buttons, recordings, device-list actions and inspector actions as their own tools (`list_devices`, `boot_device`, `shutdown_device`, `rename_simulator`, `delete_simulator`, `start_recording`, `stop_recording`, `recording_status`, `list_apps`, `launch_app`, `terminate_app`, `uninstall_app`, `install_app`, `download_app_data`, `read_logs`, `list_crash_reports`, `read_crash_report`, `get_device_settings`, `set_device_setting`, `set_location`, `clear_location`, `set_device_language`, `incoming_call`, `incoming_sms`, `list_emulator_snapshots`, `save_emulator_snapshot`, `load_emulator_snapshot`, `delete_emulator_snapshot`, `send_push_notification`, `set_app_permission`, `list_app_permissions`, `set_status_bar`, `clear_status_bar`, `reset_keychain`, `network_status`, `network_start`, `network_stop`, `network_requests`, `network_request`, `network_clear`, `network_export_har`, `network_set_conditions`, `list_schemes`, `build_and_run`, `build_history`, `accessibility_audit`, `describe_ui`) |
@@ -499,6 +509,12 @@ The standalone host has two of Tether's settings, kept in `Settings.json` in its
 services) and `recording_format` (MP4 or MOV). `tether settings` lists them and `tether settings
 set` changes one, asking in the daemon's terminal like any change. `tether diagnostics` needs
 Tether.app.
+
+The standalone host lists, mirrors and controls real iPhones and iPads too. It only mirrors one
+until the person runs `tether control on <device> --team <team ID>` (`set_up_device_control`),
+which installs Tether's test runner on that device alone; until then touches and `describe_ui` on it
+are refused with that advice. Over USB the live mirror needs camera access for the app the host
+runs in; without it the mirror is slower screenshots.
 
 For an Android host, use `tether serve --android-only --boot-avd <avd-id>`. You can repeat
 `--boot-avd` or boot an emulator from another terminal with `tether boot <avd-id>`. Use

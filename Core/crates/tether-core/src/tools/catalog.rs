@@ -127,6 +127,8 @@ pub enum Tool {
     GetTetherSettings,
     SetTetherSetting,
     ExportDiagnostics,
+    SetUpDeviceControl,
+    RemoveDeviceControl,
     StartBrowserPairing,
 }
 
@@ -142,7 +144,7 @@ pub struct Annotations {
 }
 
 impl Tool {
-    pub const ALL: [Self; 121] = [
+    pub const ALL: [Self; 123] = [
         Self::ListDevices,
         Self::BootDevice,
         Self::ShutdownDevice,
@@ -263,6 +265,8 @@ impl Tool {
         Self::GetTetherSettings,
         Self::SetTetherSetting,
         Self::ExportDiagnostics,
+        Self::SetUpDeviceControl,
+        Self::RemoveDeviceControl,
         Self::StartBrowserPairing,
     ];
 
@@ -429,6 +433,9 @@ impl Tool {
             Self::GetTetherSettings | Self::SetTetherSetting | Self::ExportDiagnostics => {
                 super::tether_app::name(self)
             }
+            Self::SetUpDeviceControl | Self::RemoveDeviceControl => {
+                super::device_control::name(self)
+            }
             Self::StartBrowserPairing => super::browser::name(),
         }
     }
@@ -504,6 +511,8 @@ impl Tool {
                 | Self::SetDeviceLanguage
                 | Self::WriteAppFile
                 | Self::UnpairDevice
+                | Self::SetUpDeviceControl
+                | Self::RemoveDeviceControl
         )
     }
 
@@ -527,6 +536,8 @@ impl Tool {
                 | Self::WriteAppFile
                 | Self::SetTetherSetting
                 | Self::UnpairDevice
+                | Self::SetUpDeviceControl
+                | Self::RemoveDeviceControl
                 | Self::StartBrowserPairing
                 | Self::PasteText
         )
@@ -562,12 +573,13 @@ impl Tool {
     /// How an approval for this tool is remembered; see [`Asking`]. `start_browser_pairing` lets
     /// someone outside this Mac control its devices, so it is never saved and never allowed by
     /// `--allow all`, the session, Don't ask again or the questions being off: only by name in
-    /// `--allow`. `copies_mac_file` is whether
+    /// `--allow`. `set_up_device_control` installs signed code on the person's phone, so it is
+    /// asked every time like a call that erases data. `copies_mac_file` is whether
     /// this call is a `write_app_file` with `source`, which reads a file from this Mac: the core
     /// decides it per call, because the same tool with `content` stays [`Asking::Remembered`].
     /// The one place that says so, next to [`Tool::erases_data`].
     pub fn asking(self, copies_mac_file: bool) -> Asking {
-        if self.erases_data() || self == Self::PasteText {
+        if self.erases_data() || self == Self::PasteText || self == Self::SetUpDeviceControl {
             Asking::EveryTime
         } else if self == Self::StartBrowserPairing {
             Asking::EveryTimeUnlessNamed
@@ -707,6 +719,9 @@ impl Tool {
             | Self::UnpairDevice => super::window::title(self),
             Self::GetTetherSettings | Self::SetTetherSetting | Self::ExportDiagnostics => {
                 super::tether_app::title(self)
+            }
+            Self::SetUpDeviceControl | Self::RemoveDeviceControl => {
+                super::device_control::title(self)
             }
             Self::StartBrowserPairing => super::browser::title(),
         }
@@ -917,6 +932,9 @@ impl Tool {
             | Self::UnpairDevice => super::window::description(self),
             Self::GetTetherSettings | Self::SetTetherSetting | Self::ExportDiagnostics => {
                 super::tether_app::description(self)
+            }
+            Self::SetUpDeviceControl | Self::RemoveDeviceControl => {
+                super::device_control::description(self)
             }
             Self::StartBrowserPairing => super::browser::description(),
         }
@@ -1742,6 +1760,9 @@ impl Tool {
             Self::GetTetherSettings | Self::SetTetherSetting | Self::ExportDiagnostics => {
                 super::tether_app::input_schema(self)
             }
+            Self::SetUpDeviceControl | Self::RemoveDeviceControl => {
+                super::device_control::input_schema(self)
+            }
             Self::StartBrowserPairing => super::browser::input_schema(),
             Self::DownloadAppData => object(
                 with_device(props(&[
@@ -2055,9 +2076,10 @@ pub fn instructions() -> &'static str {
      To test an app's camera on a simulator, use set_camera_feed with an image, a video or this Mac's camera and the app's bundle_id; only apps launched that way see it. \
      To turn a simulator or an Android emulator, use rotate; to fold or unfold a foldable (an iPhone Duo simulator, a foldable Android device), use set_device_setting with posture (closed, half_open or open) or hinge_angle, and look again afterwards, since the screen in use changes; go_back goes back one screen (Android's Back key, the navigation bar's back button or a swipe from the left edge on an iPhone or iPad) and hide_keyboard closes the on-screen keyboard; each says what it did, so check the screen afterwards. launch_app takes an app's name instead of its bundle_id and, on simulators, environment variables for the app; list_apps with running_only shows what is running. create_simulator makes a new simulator (boot_device starts it; list_simulator_models lists the device types and OS versions there are), rename_simulator changes the name a simulator or an emulator is listed under, and delete_simulator removes one with everything in it; wipe_emulator_data erases a shut-down Android emulator's apps and data, edit_emulator reads or changes its memory, cores, name and boot option, duplicate_emulator copies it, and boot_device with cold_boot starts one without its saved state. To come back to a running Android emulator's state later, save_emulator_snapshot saves it under a name, list_emulator_snapshots lists the saved ones, and load_emulator_snapshot and delete_emulator_snapshot (which ask the person) restore or remove one. \
      Tether's window is for the person watching; no tool needs it. When the user asks, select_device shows a device there, start_mirroring and stop_mirroring start and stop its mirror, reconnect_mirroring fixes a frozen one and remove_device_from_list tidies the list; unpair_device makes this Mac stop trusting a real iPhone or iPad, only when the user asks. \
+     A real iPhone or iPad mirrors as it is; touching, typing and reading its screen need Tether's test runner on it, which set_up_device_control installs (only when the user asks; remove_device_control takes it off). \
      get_tether_settings lists the settings of Tether itself an agent may change and set_tether_setting changes one after the user approves; export_diagnostics writes Tether's scrubbed diagnostics to a zip on this Mac for a bug report, and sends nothing anywhere. \
      When the user wants someone elsewhere to see and control this Mac's devices in a web browser, start_browser_pairing turns browser access on until Tether quits and returns the page's links and a pairing code that lasts a few minutes: give them to that person and do not call it otherwise. \
-     Installing, removing, opening URLs, downloading app data, building, changing views with lookin_modify_view, starting a network capture, resetting the keychain, deleting a simulator, unpairing a device (every time), writing an app's files, showing this Mac's camera, changing one of Tether's settings, opening browser pairing and running JavaScript in a web page ask the user first; if they decline, do not retry."
+     Installing, removing, opening URLs, downloading app data, building, changing views with lookin_modify_view, starting a network capture, resetting the keychain, deleting a simulator, unpairing a device or setting up control of one (every time), writing an app's files, showing this Mac's camera, changing one of Tether's settings, opening browser pairing and running JavaScript in a web page ask the user first; if they decline, do not retry."
 }
 
 /// What the instructions add while Tether runs headless (`tether headless`).

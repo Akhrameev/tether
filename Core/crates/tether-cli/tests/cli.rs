@@ -1559,7 +1559,8 @@ mod skill {
         }
     }
 
-    /// Every tool this Tether offers, with `lookin_*` and `network_*` switched on.
+    /// Every tool this Tether offers, with `lookin_*`, `network_*` and the device control tools
+    /// switched on.
     fn offered_tools() -> BTreeMap<String, Schema> {
         let world = World::start_with(ApprovalDecision::AllowOnce, |host| {
             host.lookin = Some(Arc::new(FakeLookinHost::default()));
@@ -1569,7 +1570,9 @@ mod skill {
             host.window = Some(Arc::new(
                 tether_core::window::fake::FakeWindowHost::default(),
             ));
-            host.app = Some(Arc::new(tether_core::app_host::fake::FakeAppHost::default()));
+            host.app = Some(Arc::new(
+                tether_core::app_host::fake::FakeAppHost::default().controlling(),
+            ));
             host.browser = Some(Arc::new(
                 tether_core::browser_host::fake::FakeBrowserHost::default(),
             ));

@@ -28,12 +28,14 @@ fn standalone() -> Harness {
     Harness::with(vec![], |host| {
         host.handoff = None;
         host.headless = true;
-        // The settings that change what the daemon does itself (`DaemonAppControl`).
+        // The settings that change what the daemon does itself (`DaemonAppControl`), and setting
+        // up control of real devices.
         host.app = Some(Arc::new(
             tether_core::app_host::fake::FakeAppHost::offering(&[
                 "slim_simulators",
                 "recording_format",
-            ]),
+            ])
+            .controlling(),
         ));
         host.rolling_buffer = Some(Arc::new(NoBuffer));
         host.lookin = Some(Arc::new(

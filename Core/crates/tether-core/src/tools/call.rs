@@ -315,6 +315,8 @@ pub enum ToolCall {
     /// Tether's own settings and diagnostics: `get_tether_settings`, `set_tether_setting` and
     /// `export_diagnostics`.
     Tether(TetherCall),
+    /// `set_up_device_control` and `remove_device_control`.
+    Control(super::device_control::ControlCall),
     /// `start_browser_pairing`: remote control in a web browser.
     Browser(BrowserCall),
     /// `list_webviews`, `inspect_webview_element`, `get_webview_html`, `get_webview_console` and
@@ -948,6 +950,9 @@ impl ToolCall {
             Tool::GetTetherSettings | Tool::SetTetherSetting | Tool::ExportDiagnostics => {
                 Self::Tether(TetherCall::parse(tool, args, home)?)
             }
+            Tool::SetUpDeviceControl | Tool::RemoveDeviceControl => {
+                Self::Control(super::device_control::ControlCall::parse(tool, args)?)
+            }
             Tool::StartBrowserPairing => Self::Browser(BrowserCall::parse(args)?),
             Tool::ListWebviews
             | Tool::InspectWebviewElement
@@ -1063,6 +1068,8 @@ impl ToolCall {
                             | Tool::GetTetherSettings
                             | Tool::SetTetherSetting
                             | Tool::ExportDiagnostics
+                            | Tool::SetUpDeviceControl
+                            | Tool::RemoveDeviceControl
                             | Tool::StartBrowserPairing
                     ) {
                         return Err(step_error(format!(
@@ -1234,6 +1241,7 @@ impl ToolCall {
             Self::Snapshots(call) => call.summary(),
             Self::Window(call) => call.summary(),
             Self::Tether(call) => call.summary(),
+            Self::Control(call) => call.summary(),
             Self::Browser(call) => call.summary(),
             Self::Web(call) => super::webview::summary(call),
             Self::ListSchemes { project } => format!(

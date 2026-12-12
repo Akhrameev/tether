@@ -15,9 +15,13 @@ import Testing
     let needingApp = TetherAgentServer.toolsNeedingApp
     // The demo devices have no Apple Watch, so the Digital Crown tool is not listed.
     let needingAWatch: Set<String> = ["rotate_crown"]
+    // A demo daemon lists no real iPhones, so it offers no setting up of their control
+    // (DaemonPhysicalDevicesTests checks a daemon that does).
+    let needingARealDevice: Set<String> = ["set_up_device_control", "remove_device_control"]
     let expected = Set(TetherAgentServer.allToolNames)
         .subtracting(needingApp.filter { !$0.isListed }.map(\.name))
         .subtracting(needingAWatch)
+        .subtracting(needingARealDevice)
     #expect(
         expected.subtracting(offered).sorted() == [],
         """

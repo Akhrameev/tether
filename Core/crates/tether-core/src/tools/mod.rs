@@ -12,6 +12,7 @@ pub mod build_history;
 pub mod call;
 pub mod camera;
 pub mod catalog;
+pub mod device_control;
 pub mod emulator_events;
 pub mod exec;
 pub mod language;
@@ -220,7 +221,8 @@ impl ToolHost {
     /// Whether `tools/list` offers `tool`: the `lookin_*` tools need a Lookin host, the
     /// `network_*` tools a network host, the alert tools a prompt host, the web view tools a
     /// web inspector host, the window tools a window host, the Tether tools an app host
-    /// (`export_diagnostics` one that writes diagnostics) and `start_browser_pairing` a browser
+    /// (`export_diagnostics` one that writes diagnostics, the device control tools one that sets
+    /// up control) and `start_browser_pairing` a browser
     /// host.
     pub fn offers(&self, tool: Tool) -> bool {
         (self.lookin.is_some() || !tool.is_lookin())
@@ -230,8 +232,11 @@ impl ToolHost {
             && (self.build_history.is_some() || tool != Tool::BuildHistory)
             && (self.window.is_some() || !tool.is_window())
             && match &self.app {
-                Some(app) => tool != Tool::ExportDiagnostics || app.exports_diagnostics(),
-                None => !tool.is_tether_app(),
+                Some(app) => {
+                    (tool != Tool::ExportDiagnostics || app.exports_diagnostics())
+                        && (!tool.is_device_control() || app.offers_device_control())
+                }
+                None => !tool.is_tether_app() && !tool.is_device_control(),
             }
             && (self.rolling_buffer.is_some() || !tool.is_buffer())
             && (self.browser.is_some() || tool != Tool::StartBrowserPairing)

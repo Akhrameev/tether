@@ -1,0 +1,300 @@
+//! `set_up_device_control` and `remove_device_control` against a fake app host: they are offered
+//! only by a host that sets up control, set-up asks every time naming the device, a device that
+//! is not a paired real iPhone or iPad is refused before anyone is asked, and the call reaches the
+//! host with the device, team and bundle prefix it named.
+
+mod common;
+
+use std::sync::Arc;
+
+use common::*;
+use serde_json::json;
+use tether_core::app_host::fake::FakeAppHost;
+use tether_core::device::DeviceRegistry;
+use tether_core::host::{AgentClient, ApprovalDecision};
+use tether_core::model::*;
+use tether_core::testing::FakeBackend;
+use tether_core::tools::catalog::{Asking, Tool, parse_allow};
+use tether_core::tools::{HostPaths, ToolFailure, ToolHost, ToolSession};
+
+fn device(
+    id: &str,
+    name: &str,
+    kind: DeviceKind,
+    platform: DevicePlatform,
+    reason: Option<&str>,
+) -> DeviceDescriptor {
+    DeviceDescriptor {
+        id: id.into(),
+        name: name.into(),
+        kind,
+        platform,
+        os_version: "27.1".into(),
+        model_name: "Model".into(),
+        model_identifier: None,
+        state: if reason.is_some() {
+            DeviceState::Unavailable
+        } else {
+            DeviceState::Booted
+        },
+        backend_id: "fake".into(),
+        unavailability_reason: reason.map(Into::into),
+    }
+}
+
+/// A paired iPhone, an unpaired one, a paired watch and a simulator.
+fn devices() -> Vec<DeviceDescriptor> {
+    use DeviceKind::{Physical, Simulator};
+    use DevicePlatform::{Ios, WatchOs};
+    vec![
+        device("PHONE", "Test iPhone", Physical, Ios, None),
+        device(
+            "STRANGER",
+            "Test Stranger",
+            Physical,
+            Ios,
+            Some(DeviceDescriptor::NOT_PAIRED_REASON),
+        ),
+        device("WATCH", "Test Watch", Physical, WatchOs, None),
+        device("SIM", "Test Simulator", Simulator, Ios, None),
+    ]
+}
+
+fn setup(app: FakeAppHost, script: Vec<Option<ApprovalDecision>>) -> (Harness, Arc<FakeAppHost>) {
+    let app = Arc::new(app);
+    let backend = Arc::new(FakeBackend::with_devices("fake", devices()));
+    let approvals = ScriptedApprovals::new(script);
+    let feed = Arc::new(Feed::default());
+    let registry = DeviceRegistry::new(vec![backend.clone()]);
+    let mut host = ToolHost::new(registry, approvals.clone(), feed.clone());
+    let home = scratch_dir("control-home");
+    host.paths = HostPaths::for_home(home.clone());
+    host.app = Some(app.clone());
+    let host = Arc::new(host);
+    let session = ToolSession::new(host.clone(), AgentClient::new("Test Agent"));
+    (
+        Harness {
+            backend,
+            approvals,
+            feed,
+            host,
+            session,
+            home,
+        },
+        app,
+    )
+}
+
+fn controlling(script: Vec<Option<ApprovalDecision>>) -> (Harness, Arc<FakeAppHost>) {
+    setup(FakeAppHost::default().controlling(), script)
+}
+
+fn failure(result: Result<tether_core::tools::ToolOutput, ToolFailure>) -> String {
+    match result {
+        Err(ToolFailure::Failed(message)) => message,
+        other => panic!("expected a failure, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_catalog_entries_say_what_they_install_and_that_set_up_always_asks() {
+    let set_up = Tool::SetUpDeviceControl;
+    let remove = Tool::RemoveDeviceControl;
+    assert_eq!(Tool::from_name("set_up_device_control"), Some(set_up));
+    assert_eq!(Tool::from_name("remove_device_control"), Some(remove));
+    for tool in [set_up, remove] {
+        assert!(tool.is_device_control());
+        assert!(tool.needs_approval());
+        assert!(!tool.erases_data());
+        assert!(tool.is_serialized());
+        assert!(!tool.annotations().read_only);
+        assert_eq!(tool.input_schema()["required"], json!(["device"]));
+    }
+    // Installing signed code on a phone is asked every time; `--allow` never covers it.
+    assert_eq!(set_up.asking(false), Asking::EveryTime);
+    assert_eq!(remove.asking(false), Asking::Remembered);
+    assert!(!parse_allow("all").unwrap().tools.contains(&set_up));
+    assert_eq!(
+        parse_allow("set_up_device_control").unwrap().still_ask,
+        [set_up]
+    );
+    let schema = set_up.input_schema();
+    assert_eq!(schema["properties"]["team"]["type"], "string");
+    assert_eq!(schema["properties"]["bundle_prefix"]["type"], "string");
+    assert!(remove.input_schema()["properties"].get("team").is_none());
+    assert!(
+        set_up
+            .description()
+            .contains("installs it on this one device")
+    );
+}
+
+#[tokio::test]
+async fn the_tools_are_offered_only_by_a_host_that_sets_up_control() {
+    let (app, _) = setup(FakeAppHost::default(), vec![]);
+    let (daemon, _) = controlling(vec![]);
+    let none = Harness::new(vec![]);
+    for tool in [Tool::SetUpDeviceControl, Tool::RemoveDeviceControl] {
+        assert!(!app.host.offers(tool), "{tool:?}");
+        assert!(!none.host.offers(tool), "{tool:?}");
+        assert!(daemon.host.offers(tool), "{tool:?}");
+        assert!(daemon.session.offered_tools().await.contains(&tool));
+    }
+}
+
+#[tokio::test]
+async fn set_up_asks_naming_the_device_and_team_then_reaches_the_host() {
+    let (h, app) = controlling(vec![Some(ApprovalDecision::AllowOnce)]);
+    let text = h
+        .text(
+            "set_up_device_control",
+            json!({"device": "Test iPhone", "team": "ABCDE12345", "bundle_prefix": "com.example"}),
+        )
+        .await;
+    assert_eq!(text, "Tether can now control the device.");
+    assert_eq!(
+        app.control_calls(),
+        [(
+            "PHONE".to_owned(),
+            Some("ABCDE12345".to_owned()),
+            Some("com.example".to_owned()),
+            true
+        )]
+    );
+    let asked = h.approvals.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].tool, "set_up_device_control");
+    assert_eq!(asked[0].title, "Let Tether control Test iPhone?");
+    let detail = asked[0].detail.clone().unwrap();
+    assert!(
+        detail.contains("signed with the developer team ABCDE12345"),
+        "{detail}"
+    );
+    assert!(detail.contains("Only this device is changed"), "{detail}");
+    assert_eq!(asked[0].device_id.as_deref(), Some("PHONE"));
+    assert!(asked[0].asked_every_time);
+    assert!(!asked[0].can_stop_asking);
+}
+
+#[tokio::test]
+async fn set_up_asks_every_time_even_after_allow_for_the_session() {
+    let (h, app) = controlling(vec![
+        Some(ApprovalDecision::AllowForSession),
+        Some(ApprovalDecision::AllowOnce),
+    ]);
+    for _ in 0..2 {
+        h.text("set_up_device_control", json!({"device": "PHONE"}))
+            .await;
+    }
+    assert_eq!(h.approvals.asked.lock().unwrap().len(), 2);
+    assert_eq!(app.control_calls().len(), 2);
+}
+
+#[tokio::test]
+async fn a_declined_set_up_installs_nothing() {
+    let (h, app) = controlling(vec![Some(ApprovalDecision::Deny)]);
+    match h
+        .call("set_up_device_control", json!({"device": "PHONE"}))
+        .await
+    {
+        Err(ToolFailure::Denied(message)) => assert_eq!(
+            message,
+            "The user declined to install Tether's test runner on Test iPhone."
+        ),
+        other => panic!("expected a denial, got {other:?}"),
+    }
+    assert!(app.control_calls().is_empty());
+}
+
+#[tokio::test]
+async fn the_device_must_be_named_and_the_team_must_look_like_one() {
+    let (h, app) = controlling(vec![]);
+    match h.call("set_up_device_control", json!({})).await {
+        Err(ToolFailure::Invalid(message)) => {
+            assert!(message.contains("\"device\" is required"), "{message}")
+        }
+        other => panic!("expected invalid params, got {other:?}"),
+    }
+    for (key, value) in [("team", "AB CD; rm"), ("bundle_prefix", "com example")] {
+        match h
+            .call(
+                "set_up_device_control",
+                json!({"device": "PHONE", key: value}),
+            )
+            .await
+        {
+            Err(ToolFailure::Invalid(message)) => assert!(message.contains(key), "{message}"),
+            other => panic!("expected invalid params, got {other:?}"),
+        }
+    }
+    assert!(h.approvals.asked.lock().unwrap().is_empty());
+    assert!(app.control_calls().is_empty());
+}
+
+#[tokio::test]
+async fn what_is_not_a_paired_real_iphone_or_ipad_is_refused_before_anyone_is_asked() {
+    let (h, app) = controlling(vec![]);
+    for (device, says) in [
+        (
+            "SIM",
+            "only a real iPhone or iPad needs set_up_device_control",
+        ),
+        ("WATCH", "not an iPhone or iPad"),
+        ("STRANGER", "not paired with this Mac"),
+    ] {
+        for tool in ["set_up_device_control", "remove_device_control"] {
+            let message = failure(h.call(tool, json!({"device": device})).await);
+            assert!(message.contains(says), "{tool} {device}: {message}");
+        }
+    }
+    assert!(h.approvals.asked.lock().unwrap().is_empty());
+    assert!(app.control_calls().is_empty());
+}
+
+#[tokio::test]
+async fn remove_asks_once_for_the_session_and_reaches_the_host() {
+    let (h, app) = controlling(vec![Some(ApprovalDecision::AllowForSession)]);
+    for _ in 0..2 {
+        let text = h
+            .text("remove_device_control", json!({"device": "PHONE"}))
+            .await;
+        assert_eq!(text, "Removed Tether's test runner from the device.");
+    }
+    let asked = h.approvals.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].title, "Stop Tether controlling Test iPhone?");
+    assert_eq!(
+        app.control_calls(),
+        [
+            ("PHONE".to_owned(), None, None, false),
+            ("PHONE".to_owned(), None, None, false)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_hosts_failure_is_the_agents_failure() {
+    let (h, app) = controlling(vec![Some(ApprovalDecision::AllowOnce)]);
+    app.refuse("Signing needs a development team: pass --team.");
+    let message = failure(
+        h.call("set_up_device_control", json!({"device": "PHONE"}))
+            .await,
+    );
+    assert_eq!(message, "Signing needs a development team: pass --team.");
+}
+
+#[tokio::test]
+async fn the_tools_cannot_run_inside_a_batch() {
+    let (h, app) = controlling(vec![]);
+    let result = h
+        .call(
+            "batch",
+            json!({"device": "PHONE", "steps": [{"tool": "set_up_device_control"}]}),
+        )
+        .await;
+    assert!(
+        matches!(&result, Err(ToolFailure::Invalid(m)) if m.contains("cannot run inside a batch")),
+        "{result:?}"
+    );
+    assert!(app.control_calls().is_empty());
+}
