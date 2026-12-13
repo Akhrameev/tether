@@ -69,7 +69,7 @@ export interface ZoomControlsState {
 /**
  * How much of the title bar has moved into the More Actions menu for want of room, as a Mac
  * toolbar moves the items that do not fit into its overflow menu: nothing, then the Zoom buttons,
- * then also Several Devices and Capture Keyboard.
+ * then also Capture Keyboard. Several Devices, the way to the canvas and the Grid, always stays.
  */
 type Overflow = 0 | 1 | 2;
 
@@ -333,30 +333,31 @@ export function Titlebar({
       </div>
 
       <div ref={toolsRef} className="flex flex-none items-center gap-2 ml-auto">
+        {/* The canvas and the Grid stay in reach however narrow the bar: other buttons give way first. */}
+        <MacContextMenu
+          trigger={(
+            <span className="contents">
+              <MacTooltip label={`${devicesLabel} (right-click for the layout)`}>
+                <button
+                  type="button"
+                  className="glass-button"
+                  aria-label="Several Devices"
+                  aria-pressed={devicesShown}
+                  onClick={() => onChooseView(devicesShown ? 'single' : devicesLayout)}
+                >
+                  <DevicesIcon size={16} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+              </MacTooltip>
+            </span>
+          )}
+        >
+          <MacMenuItem icon={chosen('single')} label="One Device" onClick={() => onChooseView('single')} />
+          <MacMenuSeparator />
+          <MacMenuItem icon={chosen('canvas')} label="Canvas" onClick={() => onChooseView('canvas')} />
+          <MacMenuItem icon={chosen('grid')} label="Grid" onClick={() => onChooseView('grid')} />
+        </MacContextMenu>
         {!viewsInMenu && (
           <div ref={viewsRef} className="flex flex-none items-center gap-2">
-            <MacContextMenu
-              trigger={(
-                <span className="contents">
-                  <MacTooltip label={`${devicesLabel} (right-click for the layout)`}>
-                    <button
-                      type="button"
-                      className="glass-button"
-                      aria-label="Several Devices"
-                      aria-pressed={devicesShown}
-                      onClick={() => onChooseView(devicesShown ? 'single' : devicesLayout)}
-                    >
-                      <DevicesIcon size={16} strokeWidth={1.8} aria-hidden="true" />
-                    </button>
-                  </MacTooltip>
-                </span>
-              )}
-            >
-              <MacMenuItem icon={chosen('single')} label="One Device" onClick={() => onChooseView('single')} />
-              <MacMenuSeparator />
-              <MacMenuItem icon={chosen('canvas')} label="Canvas" onClick={() => onChooseView('canvas')} />
-              <MacMenuItem icon={chosen('grid')} label="Grid" onClick={() => onChooseView('grid')} />
-            </MacContextMenu>
             <MacTooltip label={keyboardLabel}>
               <button
                 id="button-capture-keyboard"
@@ -467,14 +468,6 @@ export function Titlebar({
               </button>
             )}
           >
-            {viewsInMenu && (
-              <>
-                <MacMenuItem icon={chosen('single')} label="One Device" onClick={() => onChooseView('single')} />
-                <MacMenuItem icon={chosen('canvas')} label="Canvas" onClick={() => onChooseView('canvas')} />
-                <MacMenuItem icon={chosen('grid')} label="Grid" onClick={() => onChooseView('grid')} />
-                <MacMenuSeparator />
-              </>
-            )}
             {zoomInMenu && (
               <>
                 <MacMenuItem
