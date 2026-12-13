@@ -232,7 +232,12 @@ public enum DeviceControlSetup {
             }
         }
         guard let driver = physical.driver else {
-            if let liveFailure { throw liveFailure }
+            if let liveFailure {
+                // No team was given, so there is no runner to take over; say that one could.
+                throw DeviceError.operationFailed(
+                    "\(liveFailure.localizedDescription) With a development team, Tether can install its test runner and control \(device.name) through it instead."
+                )
+            }
             throw DeviceError.operationFailed("Tether could not give \(device.name) its test runner. Try again.")
         }
         try Task.checkCancellation()
