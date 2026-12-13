@@ -83,6 +83,10 @@ export interface DuoShells {
  */
 const SHELLS_AFTER_PICTURE_MS = 300;
 const SHELLS_IDLE_MS = 1500;
+/** The longest a fold waits for the 3D model that is loading. */
+const MODEL_WAIT_MS = 2500;
+/** How long a stopped stream's model goes on for the stream that replaces it to take over. */
+const PARKED_MODEL_MS = 1500;
 
 /** A picture of a device's screen for a copy of it drawn outside the page. */
 export interface MirrorFrame {
@@ -188,6 +192,23 @@ export class DemoDevice implements ToolDevice {
     return this.#fold !== null;
   }
 
+  /**
+   * A foldable's other display as it would show now: the view, the native size in points and the
+   * stream's orientation it would have, for drawing its first frame before a fold needs it.
+   */
+  otherDisplay(): { view: View; nativeSize: { width: number; height: number }; orientation: Orientation } | null {
+    const inner = this.spec.inner;
+    if (!inner) return null;
+    const toInner = !this.#inner;
+    const landscape = this.#orientation === 'landscapeLeft' || this.#orientation === 'landscapeRight';
+    const layout = toInner ? inner : landscape ? this.spec.landscape ?? this.spec.portrait : this.spec.portrait;
+    return {
+      view: { ...this.#settledView(), layout, otherDisplay: this.layout() },
+      nativeSize: toInner ? { width: inner.size.height, height: inner.size.width } : this.spec.portrait.size,
+      orientation: toInner ? 'landscapeRight' : this.#orientation,
+    };
+  }
+
   /** The display in use, for a foldable. */
   get display(): 'cover' | 'inner' | null {
     return this.foldable ? (this.#inner ? 'inner' : 'cover') : null;
@@ -233,8 +254,29 @@ export class DemoDevice implements ToolDevice {
    * Folds a foldable to an angle, moving the hinge as a hand does (at once without transitions).
    * A newer fold takes over from one under way, which then ends where it got to. Resolves when
    * the hinge reaches the angle or another fold takes over.
+   *
+   * A fold from rest asked for while the page's 3D model is still loading waits for it (see
+   * `DemoHost.modelComing`), so that the fold plays in 3D and not as a jump between displays.
    */
   fold(degrees: number): Promise<void> {
+    const coming = this.#fold === null ? this.#host.modelComing(this) : null;
+    if (!coming) {
+      this.#wantedFold = null;
+      return this.#foldNow(degrees);
+    }
+    const wanted = { degrees };
+    this.#wantedFold = wanted;
+    return coming.then(() => {
+      if (this.#wantedFold !== wanted) return;
+      this.#wantedFold = null;
+      return this.#foldNow(degrees);
+    });
+  }
+
+  /** A fold waiting for the 3D model; a newer one replaces it. */
+  #wantedFold: { degrees: number } | null = null;
+
+  #foldNow(degrees: number): Promise<void> {
     const to = Math.min(180, Math.max(0, degrees));
     const fromRest = this.#fold === null;
     this.#fold?.done();
@@ -336,6 +378,7 @@ export class DemoDevice implements ToolDevice {
       state: this.app.state,
       busyMs: performance.now() - this.app.busySince,
       platform: this.spec.platform,
+      otherDisplay: this.spec.inner && (this.#inner ? this.spec.portrait : this.spec.inner),
     };
   }
 
@@ -446,19 +489,47 @@ interface Touch { x: number; y: number }
 
 /** Sizes a stream's frames for the display in use, within the longest side the page asked for. */
 function sizeStream(stream: Stream): void {
-  const { device } = stream;
-  const native = device.nativeSize;
-  const longSide = Math.max(native.width, native.height) * device.spec.scale;
-  const factor = Math.min(1, stream.maxLongSide / longSide) * device.spec.scale;
-  stream.width = Math.max(1, Math.round(native.width * factor));
-  stream.height = Math.max(1, Math.round(native.height * factor));
+  Object.assign(stream, streamSize(stream, stream.device.nativeSize));
 }
+
+/** A stream's frame size in pixels for a display of `native` points. */
+function streamSize(stream: Stream, native: { width: number; height: number }): { width: number; height: number } {
+  const { scale } = stream.device.spec;
+  const longSide = Math.max(native.width, native.height) * scale;
+  const factor = Math.min(1, stream.maxLongSide / longSide) * scale;
+  return {
+    width: Math.max(1, Math.round(native.width * factor)),
+    height: Math.max(1, Math.round(native.height * factor)),
+  };
+}
+
+const layoutIds = new WeakMap<Layout, number>();
+let nextLayoutId = 1;
+
+/**
+ * What a frame shows, as a key for the frames drawn ahead; null for a frame that changes as it is
+ * shown (a fade, a spinner).
+ */
+function frameKey(view: View, orientation: Orientation, width: number, height: number): string | null {
+  if (view.transition || view.state.screen === 'reserving' || view.state.screen === 'signing-in') return null;
+  let id = layoutIds.get(view.layout);
+  if (id === undefined) {
+    id = nextLayoutId++;
+    layoutIds.set(view.layout, id);
+  }
+  return `${id}|${view.appearance}|${orientation}|${width}x${height}|${JSON.stringify(view.state)}`;
+}
+
+/** How many frames drawn ahead are kept. */
+const DRAWN_AHEAD_LIMIT = 4;
 
 class Session implements HostSession {
   #host: DemoHost;
   #deliver: (event: object) => void;
   #streams = new Map<number, Stream>();
   #touches = new Map<string, Touch>();
+  /** The model of a stream that just stopped, kept playing for the stream that replaces it. */
+  #parked: { device: DemoDevice; animator: DuoShellAnimator; timer: ReturnType<typeof setTimeout> } | null = null;
   closed = false;
   agents = false;
   devices = false;
@@ -639,7 +710,47 @@ class Session implements HostSession {
     if (!stream) return;
     clearTimeout(stream.timer);
     this.#streams.delete(streamId);
-    if (!this.#handOverModel(stream)) stream.model?.animator?.stop();
+    if (!this.#handOverModel(stream)) this.#parkModel(stream);
+  }
+
+  /**
+   * A stream stops before the page has asked for the model of the one that replaces it (the page
+   * asks as it lays its stage out again, which may be after it stops the old stream): the model
+   * goes on playing for a moment, unseen, and the new stream's model takes it over when the page
+   * asks (`takeParkedModel`). Stopped at once, a fold under way would end in the 2D frame.
+   */
+  #parkModel(stream: Stream): void {
+    const animator = stream.model?.animator;
+    if (!animator) return;
+    this.#dropParked();
+    const timer = setTimeout(() => {
+      if (this.#parked?.animator !== animator) return;
+      this.#parked = null;
+      animator.stop();
+    }, PARKED_MODEL_MS);
+    this.#parked = { device: stream.device, animator, timer };
+  }
+
+  #dropParked(): void {
+    const parked = this.#parked;
+    if (!parked) return;
+    this.#parked = null;
+    clearTimeout(parked.timer);
+    parked.animator.stop();
+  }
+
+  /** The model kept playing for a device's stream that just stopped, if there is one. */
+  parkedModel(device: DemoDevice): DuoShellAnimator | null {
+    return this.#parked?.device === device ? this.#parked.animator : null;
+  }
+
+  /** The model that was playing for a device's stream that just stopped, to go on in a new one. */
+  takeParkedModel(device: DemoDevice): DuoShellAnimator | null {
+    const parked = this.#parked;
+    if (!parked || parked.device !== device) return null;
+    this.#parked = null;
+    clearTimeout(parked.timer);
+    return parked.animator;
   }
 
   /**
@@ -719,6 +830,7 @@ class Session implements HostSession {
       clearTimeout(stream.timer);
       stream.model?.animator?.stop();
     }
+    this.#dropParked();
     this.#streams.clear();
     this.#host.sessionClosed(this);
   }
@@ -746,8 +858,18 @@ export class DemoHost implements DemoHostLike {
   #activity: Activity[] = [];
   #loadShells: HostOptions['shells'];
   #shells: Promise<DuoShells> | null = null;
+  /** Starts loading the shells at once, not when the page is idle. */
+  #hurryShells: (() => void) | null = null;
+  /** Whether a fold waited for the model in vain: later ones do not wait. */
+  #modelWaitOver = false;
   /** The recorded shells once they are loaded. */
   #loadedShells: DuoShells | null = null;
+  /**
+   * Frames drawn before they were needed, by what they show (`frameKey`): a foldable's other
+   * display, drawn while the page is idle, so a fold does not wait for its first frame there.
+   */
+  #drawnAhead = new Map<string, Promise<Uint8Array>>();
+  #drawAheadPending = new Set<Stream>();
 
   constructor(options: HostOptions = {}) {
     const now = options.now ?? Date.now;
@@ -838,9 +960,30 @@ export class DemoHost implements DemoHostLike {
     }
   }
 
+  /**
+   * While a page waits for a foldable's 3D model and the recorded shells are loading, a promise
+   * that settles when they are loaded, or after `MODEL_WAIT_MS`; null when nothing is coming. The
+   * shells start to load at once.
+   */
+  modelComing(device: DemoDevice): Promise<void> | null {
+    const shells = this.#shells;
+    if (!shells || this.#loadedShells || this.#modelWaitOver || !this.transitions) return null;
+    let wanted = false;
+    for (const stream of this.#streamsOf(device)) if (stream.model && !stream.model.animator) wanted = true;
+    if (!wanted) return null;
+    this.#hurryShells?.();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, MODEL_WAIT_MS); });
+    return Promise.race([shells.then(() => undefined, () => undefined), late]).then(() => {
+      clearTimeout(timer);
+      if (!this.#loadedShells) this.#modelWaitOver = true;
+    });
+  }
+
   /** Whether a page draws a foldable's 3D model now. */
   modelPlays(device: DemoDevice): boolean {
     for (const stream of this.#streamsOf(device)) if (stream.model?.animator) return true;
+    for (const session of this.#sessions) if (session.parkedModel(device)) return true;
     return false;
   }
 
@@ -858,6 +1001,7 @@ export class DemoHost implements DemoHostLike {
       }
       model.animator?.fold(degrees);
     }
+    for (const session of this.#sessions) session.parkedModel(device)?.fold(degrees);
   }
 
   /**
@@ -881,6 +1025,13 @@ export class DemoHost implements DemoHostLike {
       stream.model.animator?.resize(view);
       return;
     }
+    const parked = stream.session.takeParkedModel(stream.device);
+    if (parked) {
+      // The page replaced a stream whose model was playing: it goes on in this one.
+      stream.model = { view, animator: parked };
+      parked.moveTo(stream.id, view);
+      return;
+    }
     const model: NonNullable<Stream['model']> = { view, animator: null };
     stream.model = model;
     this.#shellsLoaded(stream).then(
@@ -902,6 +1053,7 @@ export class DemoHost implements DemoHostLike {
     const load = this.#loadShells;
     if (!load) return Promise.reject(new Error('The demo has no recorded shells.'));
     this.#shells ??= new Promise<void>((resolve) => {
+      this.#hurryShells = resolve;
       const idle = (globalThis as { requestIdleCallback?: (run: () => void, options: { timeout: number }) => void }).requestIdleCallback;
       const afterPicture = () => {
         if (!stream.postureSent && !stream.session.closed) {
@@ -989,7 +1141,7 @@ export class DemoHost implements DemoHostLike {
     // the display hands over a picture, before encoding: the page measures its latency from it.
     const captureTimeUs = nowUs();
     const view = device.view();
-    this.#render(view, device.orientation, stream.width, stream.height).then((data) => {
+    this.#frame(view, device.orientation, stream.width, stream.height).then((data) => {
       stream.drawing = false;
       if (stream.session.closed || !this.#running) return;
       if (revision !== device.displayRevision) {
@@ -1014,11 +1166,52 @@ export class DemoHost implements DemoHostLike {
       if (stream.again || device.version !== version || device.animating || stream.sentFading) {
         clearTimeout(stream.timer);
         stream.timer = setTimeout(() => this.pump(stream), stream.again ? 0 : this.#interval(stream));
+      } else {
+        this.#drawAhead(stream);
       }
     }, (error: unknown) => {
       stream.drawing = false;
       console.warn(error);
     });
+  }
+
+  /** A stream's frame: one drawn ahead if it shows the same, or drawn now. */
+  #frame(view: View, orientation: Orientation, width: number, height: number): Promise<Uint8Array> {
+    const key = frameKey(view, orientation, width, height);
+    const ahead = key === null ? undefined : this.#drawnAhead.get(key);
+    // A copy: the page may hand the bytes it is sent to its decoder.
+    if (ahead) return ahead.then((data) => data.slice());
+    return this.#render(view, orientation, width, height);
+  }
+
+  /**
+   * Once a foldable's stream is at rest, draws the first frame of its other display when the page
+   * is idle. A fold switches display partway through, while the 3D model turns: drawing and
+   * encoding that frame then, on the page's own thread, held the turn up and left the screen
+   * black until it came (most of all in Safari, the first time).
+   */
+  #drawAhead(stream: Stream): void {
+    if (!stream.device.foldable || this.#drawAheadPending.has(stream)) return;
+    this.#drawAheadPending.add(stream);
+    const idle = (globalThis as { requestIdleCallback?: (run: () => void, options: { timeout: number }) => void }).requestIdleCallback;
+    const run = () => {
+      this.#drawAheadPending.delete(stream);
+      const device = stream.device;
+      if (!this.#running || stream.session.closed || device.folding || device.animating) return;
+      const other = device.otherDisplay();
+      if (!other) return;
+      const { width, height } = streamSize(stream, other.nativeSize);
+      const key = frameKey(other.view, other.orientation, width, height);
+      if (key === null || this.#drawnAhead.has(key)) return;
+      const drawing = this.#render(other.view, other.orientation, width, height);
+      this.#drawnAhead.set(key, drawing);
+      drawing.catch(() => this.#drawnAhead.delete(key));
+      while (this.#drawnAhead.size > DRAWN_AHEAD_LIMIT) {
+        this.#drawnAhead.delete(this.#drawnAhead.keys().next().value as string);
+      }
+    };
+    if (idle) idle(run, { timeout: 1000 });
+    else setTimeout(run, 200);
   }
 
   screenshot(device: DemoDevice): Promise<Uint8Array> {

@@ -246,6 +246,41 @@ test('the recorded shells start to load only after the Duo\'s first picture went
   session.close();
 });
 
+test('a fold asked for while the model loads waits for it, and plays the turn in 3D', async () => {
+  let loaded: ((value: DuoShells) => void) | null = null;
+  const host = makeHost({ shells: () => new Promise((resolve) => { loaded = resolve; }) });
+  const page = await openDuo(host);
+  page.configure();
+  page.fold('closed');
+  // The fold hurries the shells along, and nothing moves until they are in.
+  await until(() => loaded !== null, 1000);
+  await wait(150);
+  assert.equal(page.models().length, 0);
+  const angles = page.events.filter((event) => event.type === 'postureChanged').map((event) => event.hingeAngle);
+  assert.ok(angles.every((angle) => angle === 180), `the hinge stayed open: ${angles.join(', ')}`);
+  loaded!(shells);
+  await until(() => page.models().some((model) => model.settled && model.activeDisplay === 'cover' && model.hingeAngle === 0), 5000);
+  const turns = page.models().filter((model) => !model.settled && model.hingeAngle > 20 && model.hingeAngle < 40);
+  assert.ok(turns.length > 3, `${turns.length} shells of the turn`);
+  page.close();
+});
+
+test('a fold waits for a model that does not come only so long, and then plays in 2D', async () => {
+  const host = makeHost({ shells: () => new Promise(() => {}) });
+  const page = await openDuo(host);
+  page.configure();
+  const asked = Date.now();
+  page.fold('closed');
+  await until(() => page.events.some((event) => event.type === 'postureChanged' && event.posture === 'closed'), 6000);
+  const waited = Date.now() - asked;
+  assert.ok(waited >= 2400 && waited < 4500, `${waited} ms`);
+  const reopened = Date.now();
+  page.fold('open');
+  await until(() => page.events.some((event) => event.type === 'postureChanged' && event.posture === 'open'), 3000);
+  assert.ok(Date.now() - reopened < 1500, 'the next fold does not wait again');
+  page.close();
+});
+
 test('the recorded shells load once, for every page that asks', async () => {
   let loads = 0;
   const host = makeHost({ shells: async () => { loads += 1; return shells; } });
@@ -396,6 +431,60 @@ test('when the page replaces its stream as the Duo turns, the turn goes on in th
     const sequences = newShells.map((event) => event.sequence);
     assert.deepEqual(sequences, sequences.map((_, index) => sequences[0] + index), 'with no gap the page would wait on');
     assert.equal(newShells.at(-1).hingeAngle, 0);
+  } finally {
+    clearInterval(timer);
+  }
+  page.close();
+});
+
+test('the first frame of the other display is drawn while the Duo rests, not while a fold turns it', async () => {
+  const renders: Array<{ at: number; width: number; height: number }> = [];
+  const host = new DemoHost({
+    render: async (_view, _orientation, width, height) => {
+      renders.push({ at: Date.now(), width, height });
+      return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+    },
+    screenshot: fakeRender, agent: false, transitions: true, shells: async () => shells,
+  });
+  const page = await openDuo(host);
+  const innerFrame = page.events.find((event) => event.type === 'reply' && event.result?.info).result.info;
+  const innerSize = `${innerFrame.width}x${innerFrame.height}`;
+  await until(() => renders.some((each) => `${each.width}x${each.height}` !== innerSize), 3000);
+  const coverSize = renders.map((each) => `${each.width}x${each.height}`).find((size) => size !== innerSize);
+  const foldedAt = Date.now();
+  const formats = page.events.filter((event) => event.type === 'streamFormat').length;
+  page.fold('closed');
+  await until(() => page.events.filter((event) => event.type === 'streamFormat').length > formats, 3000);
+  const switched = page.events.findLastIndex((event) => event.type === 'streamFormat');
+  await until(() => page.events.slice(switched).some((event) => event.type === 'videoFrame'), 3000);
+  assert.deepEqual(renders.filter((each) => each.at >= foldedAt && `${each.width}x${each.height}` === coverSize), [],
+    'the first frame of the cover display was drawn ahead');
+  page.close();
+});
+
+test('a turn goes on in the new stream when the page stops the old one before asking for its model', async () => {
+  const host = makeHost();
+  const page = await openDuo(host);
+  page.configure();
+  await until(() => page.models().length > 0);
+  const timer = setInterval(() => page.ackAll(), 10);
+  try {
+    const before = page.models().length;
+    page.fold('closed');
+    await wait(250);
+    // The page takes the new stream and stops the old one, and asks for the model a moment later.
+    await page.reopen();
+    await wait(30);
+    page.configure();
+    const askedAt = Date.now();
+    await until(() => page.models().some((event) => event.streamId === page.streamId), 2000);
+    assert.ok(Date.now() - askedAt < 150, `the new stream's first shell came ${Date.now() - askedAt} ms after`);
+    const newShells = () => page.models().slice(before).filter((event) => event.streamId === page.streamId);
+    assert.equal(newShells()[0].settled, false, 'the new stream picks up the turn, not its end');
+    await until(() => page.models().at(-1)?.streamId === page.streamId && page.models().at(-1)?.settled, 4000);
+    const turnFrames = pack.turns.find((each) => each.name === 'open-closed')!.frames.map((frame) => frame.frame);
+    assert.ok(newShells().filter((event) => turnFrames.includes(frameOf(event))).length > 5, 'the rest of the turn plays in the new stream');
+    assert.equal(newShells().at(-1).hingeAngle, 0);
   } finally {
     clearInterval(timer);
   }

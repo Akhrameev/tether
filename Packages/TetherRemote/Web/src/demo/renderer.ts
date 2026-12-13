@@ -23,6 +23,8 @@ export interface View {
   busyMs: number;
   /** The platform, for the spinner's look. */
   platform: 'ios' | 'android';
+  /** A foldable's other display (the cover display while the inner one is in use, and back). */
+  otherDisplay?: Layout;
   /** A change of screen under way: the screen it comes from, and how far it has faded in (0–1). */
   transition?: { from: View; progress: number };
 }
@@ -107,7 +109,8 @@ function nextPictures(state: AppState): PictureName[] {
 /**
  * Starts loading the few pictures a tap on a screen being drawn can lead to next (the heart
  * button's other look among them), so a tap does not wait for the network, while a device that is
- * not shown loads nothing.
+ * not shown loads nothing. For a foldable they include the screen on its other display: a fold
+ * shows it partway through, and a picture that came late would leave the fold standing until then.
  */
 function preloadNext(view: View, shown: URL): void {
   const { layout, appearance, state } = view;
@@ -120,6 +123,12 @@ function preloadNext(view: View, shown: URL): void {
     const other = state.favorite ? layout.heartFrom.empty : layout.heartFrom.saved;
     const url = other ? pictureURL(layout, appearance, other) : undefined;
     if (url) next.add(url);
+  }
+  if (view.otherDisplay) {
+    for (const name of [FLOW[state.screen].picture, ...cutsFor(state)]) {
+      const url = pictureURL(view.otherDisplay, appearance, name);
+      if (url) next.add(url);
+    }
   }
   next.delete(shown);
   for (const url of next) void loadPicture(url).catch(() => undefined);

@@ -11,26 +11,42 @@ import { parseShellPack, type ShellPack } from './shellPack.ts';
 /** The file of recorded shells, beside the demo's other files once built. */
 export const SHELLS_URL = new URL('./shells/duo.bin', import.meta.url);
 
-function convertInWorker(images: Array<Uint8Array<ArrayBuffer>>): Promise<Array<Uint8Array<ArrayBuffer>>> {
+/** How many workers share the conversion: it takes most of the time before the 3D Duo shows. */
+function convertWorkers(): number {
+  const cores = typeof navigator === 'object' ? navigator.hardwareConcurrency || 2 : 2;
+  return Math.max(1, Math.min(4, cores - 1));
+}
+
+/** Turns `images` into PNG in one worker, each PNG going to `pngs` at its index. */
+function convertSlice(images: Array<Uint8Array<ArrayBuffer>>, indices: number[], pngs: Array<Uint8Array<ArrayBuffer>>): Promise<void> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./shellConvert.worker.ts', import.meta.url), { type: 'module' });
-    const pngs = new Array<Uint8Array<ArrayBuffer>>(images.length);
     worker.onmessage = ({ data }: MessageEvent<ConvertReply>) => {
       if ('index' in data) {
-        pngs[data.index] = data.png;
+        pngs[indices[data.index]] = data.png;
         return;
       }
       worker.terminate();
       if ('error' in data) reject(new Error(data.error));
-      else resolve(pngs);
+      else resolve();
     };
     worker.onerror = (event) => {
       worker.terminate();
       reject(new Error(event.message || 'The worker that reads the shells stopped.'));
     };
-    const request: ConvertRequest = { images };
+    const request: ConvertRequest = { images: indices.map((index) => images[index]) };
     worker.postMessage(request);
   });
+}
+
+/** Turns the pictures into PNG in a few workers at once, each taking every n-th picture. */
+async function convertInWorker(images: Array<Uint8Array<ArrayBuffer>>): Promise<Array<Uint8Array<ArrayBuffer>>> {
+  const pngs = new Array<Uint8Array<ArrayBuffer>>(images.length);
+  const count = convertWorkers();
+  const slices = Array.from({ length: count }, (_, worker) =>
+    images.map((_, index) => index).filter((index) => index % count === worker));
+  await Promise.all(slices.filter((slice) => slice.length > 0).map((slice) => convertSlice(images, slice, pngs)));
+  return pngs;
 }
 
 async function convertHere(images: Array<Uint8Array<ArrayBuffer>>): Promise<Array<Uint8Array<ArrayBuffer>>> {
