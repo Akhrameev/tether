@@ -287,7 +287,7 @@ the top of this page shows a simulator made for it, running the same sample app.
 | Rotate | Yes | No | Yes | Yes |
 | Rename, delete | Yes | No | Yes | No |
 | Edit, duplicate, wipe, snapshots | No | No | Yes | No |
-| Foldables | iPhone Duo, with Xcode 27 or later | No | Book and flip foldables | Book and flip foldables |
+| Foldables | iPhone Duo, with Xcode 27 or later | iPhone Duo: follows the active screen | Book and flip foldables | Book and flip foldables |
 | Build & Run | Xcode projects | Xcode projects | Gradle projects | Gradle projects |
 | App actions | Push, permissions, status bar, keychain and more | No | Permissions, status bar and more | Permissions, status bar and more |
 | Camera feed | Yes | No | No | No |

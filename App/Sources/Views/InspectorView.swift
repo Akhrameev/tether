@@ -2,6 +2,7 @@ import SwiftUI
 import TetherTheme
 import TetherCore
 import TetherInspector
+import TetherPhysical
 
 struct InspectorView: View {
     let deviceID: DeviceID?
@@ -376,7 +377,7 @@ struct SlimDetails: View {
 struct SessionCard: View {
     let mirror: MirrorModel
     @State private var diagnostics: SessionDiagnostics?
-    @State private var framesPerSecond: Int?
+    @State private var framesPerSecond: Double?
 
     private struct DiagnosticsTaskKey: Equatable {
         let deviceID: DeviceID
@@ -391,7 +392,7 @@ struct SessionCard: View {
             if let source = diagnostics?.mirror { InspectorRow("Mirror", source) }
             if let quality = diagnostics?.quality { InspectorRow("Quality", quality) }
             if mirror.display != nil {
-                InspectorRow("Frame rate", framesPerSecond.map { "\($0) fps" } ?? "–")
+                InspectorRow("Frame rate", framesPerSecond.map(Self.frameRateLabel) ?? "–")
             }
             if let reason = mirror.inputUnavailableReason {
                 InspectorRow("Input", reason)
@@ -421,7 +422,12 @@ struct SessionCard: View {
         }
     }
 
-    /// Counts frames for a second at a time while the card is showing.
+    static func frameRateLabel(_ rate: Double) -> String {
+        if rate > 0, rate < 0.1 { return "<0.1 fps" }
+        let precision = rate > 0 && rate < 10 ? 1 : 0
+        return rate.formatted(.number.precision(.fractionLength(precision))) + " fps"
+    }
+
     private func measureFrameRate() async {
         guard let display = mirror.display else {
             framesPerSecond = nil
@@ -438,8 +444,13 @@ struct SessionCard: View {
         last = counter.count
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(1))
-            framesPerSecond = counter.count - last
+            guard !Task.isCancelled else { return }
+            framesPerSecond = (display as? PollingDisplay)?.framesPerSecond ?? Double(counter.count - last)
             last = counter.count
+            if mirror.device.kind == .physical, mirror.capabilities.contains(.foldable), !Task.isCancelled {
+                let current = await mirror.diagnostics()
+                if !Task.isCancelled { diagnostics = current }
+            }
         }
     }
 }

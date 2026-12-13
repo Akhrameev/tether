@@ -18,7 +18,7 @@ sections below it say how simulators, emulators and foldables are managed.
 | Rename, delete | Yes (Mac app, browser page and agents) | No | Yes, and wipe its data while shut down (Mac app, browser page and agents; agents must ask you before deleting or wiping) | No |
 | Edit hardware settings, duplicate | No | No | While shut down (Mac app, browser page and agents) | No |
 | Snapshots | No | No | While running: list, save, load and delete (the browser page lists and saves only; agents must ask you before loading or deleting) | No |
-| Foldables | iPhone Duo, with Xcode 27 or later | No | Book & flip foldables (dual-display & sub-region), hinge angles & 3D bend | Live posture & Cover/Inner display tracking + 3D bend |
+| Foldables | iPhone Duo, with Xcode 27 or later | iPhone Duo: read-only Cover/Inner tracking | Book & flip foldables (dual-display & sub-region), hinge angles & 3D bend | Live posture & Cover/Inner display tracking + 3D bend |
 | Build & Run | Xcode projects | Xcode projects | Android Gradle projects | Android Gradle projects |
 | App actions | Push, rich permissions (TCC, notifications, location) & listing, status bar, keychain, CA debug overlays, memory warning, media import, Unicode paste | No | Permissions, status bar (Demo Mode), memory warning, media import, Unicode paste | Permissions, status bar (Demo Mode), memory warning, media import, Unicode paste |
 | Camera feed | Yes (image, video, Mac camera, animated placeholder, preview mirroring, movie recording) | No | No | No |
@@ -80,6 +80,10 @@ inspector's Input row says which way input goes ("Live · CoreDevice HID", the r
 Over USB its mirror is the live screen stream macOS offers for connected iPhones and iPads, about
 60 frames a second, which macOS puts behind camera access and asks about once. Over Wi-Fi, or
 without that access, the mirror is a series of screenshots and much slower.
+
+When the screen turns off, the Mac window and device canvas hide the last frame. **Wake** presses
+Home. Once a fresh lock screen arrives you can tap and swipe it. If USB video pauses, Tether tries
+screenshots instead.
 
 Without the Mac app, `tether serve` lists, mirrors and controls real iPhones and iPads the same way
 (see [Tether without the Mac app](standalone.md#real-iphones-and-ipads)). It only mirrors them until
@@ -166,6 +170,17 @@ compact window have no canvas.
 
 ## iPhone Duo
 
+- On supported physical devices, **Device → Open in Device Hub** opens Apple's live viewer
+  in a separate Mac window. Connecting a cable does not launch it. Close that window to stop
+  the viewer. No iPhone app or extension is needed. This does not change Tether's video source.
+- Fold or unfold a physical Duo by hand. Tether follows the active built-in screen and reports
+  Closed or Open, not the exact hinge angle. On USB the Mac app and standalone `tether serve`
+  first request live HEVC video for that panel over the paired CoreDevice tunnel. This needs
+  compatible Xcode components, not an open Device Hub window. Connecting the cable alone
+  does not start a stream. Mirroring can temporarily interrupt camera or microphone use.
+  Tether releases its stream when the last viewer leaves or the active panel changes.
+  If live streaming is unavailable, Tether tries a matching Mac capture source, then driver
+  JPEGs or per-display screenshots. Explicit screenshots still use the original PNG.
 - An iPhone Duo simulator folds and unfolds from the bar under the mirror: Closed, Partially Open
   or Open, or any hinge angle with the slider that takes the buttons' place while Option is held.
 - With its frame shown, a Duo is drawn with Xcode's own model of the device, read from the Xcode

@@ -207,6 +207,35 @@ func screenshot(_ arguments: Arguments) async throws {
 func mirrorStats(_ arguments: Arguments) async throws {
     let backend = backend()
     let device = try await resolve(try arguments.positional(0, "device"), in: backend)
+    if device.kind == .physical, device.modelIdentifier == "iPhone19,4" {
+        let live = PhysicalDeviceBackend(options: PhysicalBackendOptions(driverPolicy: .never,
+            asksForCameraAccess: arguments.flags.contains("--request-access")))
+        let duration = Double(arguments.value("--seconds") ?? "15") ?? 15
+        guard duration.isFinite, duration >= 1, duration <= 3600 else { throw DeviceError.operationFailed("Use 1–3600 seconds.") }
+        let session = try await live.openSession(for: device.id)
+        let monitor = Task {
+            var consumer: Task<Void, Never>?
+            defer { consumer?.cancel() }
+            for await panel in session.activeDisplayUpdates() {
+                guard let display = session.display else { break }
+                consumer?.cancel()
+                print("Active display: \(panel.name)")
+                consumer = Task { for await _ in display.frames() {} }
+            }
+        }
+        defer { monitor.cancel() }
+        let start = ContinuousClock.now
+        while ContinuousClock.now - start < .seconds(duration) {
+            do { try await Task.sleep(for: .seconds(1)) } catch { break }
+            guard let display = session.display as? PollingDisplay else { continue }
+            let diagnostics = await session.diagnostics()
+            let size = display.latestFrame?.pixelSize ?? .zero
+            print(String(format: "%.1f s: %@, %d×%d, %.2f fps", seconds(ContinuousClock.now - start), diagnostics.mirror ?? "—",
+                Int(size.width), Int(size.height), display.framesPerSecond))
+        }
+        await session.invalidate()
+        return
+    }
     let sources = ScreenCaptureSources.sources()
     print("Screen-capture sources (USB iOS screens): \(sources.isEmpty ? "none" : sources.map { "\($0.name) [\($0.modelID)]" }.joined(separator: ", "))")
     let authorization = ScreenCaptureSources.authorization

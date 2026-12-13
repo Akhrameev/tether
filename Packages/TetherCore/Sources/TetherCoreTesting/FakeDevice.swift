@@ -490,6 +490,7 @@ public final class FakeSession: DeviceSession {
     private let state: Mutex<State>
     private let liveLogs = Broadcaster<LogEntry>(delivery: .everyValue, replaysLatest: false)
     private let orientations = Broadcaster<DeviceOrientation>(delivery: .latestOnly, replaysLatest: true, initial: .portrait)
+    public let screenStates = Broadcaster<DeviceScreenState>(delivery: .latestOnly, replaysLatest: true, initial: .available)
     /// The screen shown, for a foldable with two (see `makeTwoScreenFoldable`).
     private let activeDisplays = Broadcaster<ActiveDisplay>(delivery: .latestOnly, replaysLatest: true)
 
@@ -734,6 +735,10 @@ public final class FakeSession: DeviceSession {
 
     public func orientationUpdates() -> AsyncStream<DeviceOrientation> {
         orientations.stream()
+    }
+
+    public func screenStateUpdates() -> AsyncStream<DeviceScreenState> {
+        screenStates.stream()
     }
 
     public func diagnostics() async -> SessionDiagnostics {
@@ -1064,6 +1069,7 @@ public final class FakeSession: DeviceSession {
         state.withLock { $0.isInvalidated = true }
         liveLogs.finish()
         orientations.finish()
+        screenStates.finish()
         activeDisplays.finish()
     }
 

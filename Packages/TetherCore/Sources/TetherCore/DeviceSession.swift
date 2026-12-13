@@ -1,6 +1,12 @@
 import CoreGraphics
 import Foundation
 
+public enum DeviceScreenState: Equatable, Sendable {
+    case available
+    case asleep(locked: Bool)
+    case locked
+}
+
 public struct DeviceCapabilities: OptionSet, Hashable, Sendable {
     public let rawValue: UInt32
     public init(rawValue: UInt32) { self.rawValue = rawValue }
@@ -77,6 +83,8 @@ public protocol DeviceSession: AnyObject, Sendable {
 
     /// Live framebuffer, or nil when this device has no display stream.
     var display: (any DeviceDisplay)? { get }
+
+    func screenStateUpdates() -> AsyncStream<DeviceScreenState>
 
     /// Lossless image of the screen at native resolution, in the native orientation.
     func screenshot() async throws -> Screenshot
@@ -232,6 +240,10 @@ public enum CADebugOption: String, CaseIterable, Sendable, Codable {
 }
 
 extension DeviceSession {
+    public func screenStateUpdates() -> AsyncStream<DeviceScreenState> {
+        AsyncStream { $0.finish() }
+    }
+
     public func setCADebugOption(_ option: CADebugOption, enabled: Bool) async throws {
         throw DeviceError.unsupported("setting a Core Animation debug option")
     }

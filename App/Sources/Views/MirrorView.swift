@@ -25,7 +25,7 @@ struct MirrorView: View {
                 .ignoresSafeArea(.container, edges: window.isCompact ? [] : .top)
 
             VStack(spacing: 0) {
-                ZStack {
+                ZStack(alignment: mirror.lockPicture == nil ? .center : .top) {
                     Color.clear.allowsHitTesting(false)
                     MirrorStateOverlay(mirror: mirror)
                 }
@@ -260,8 +260,26 @@ struct MirrorStateOverlay: View {
         Group {
             switch mirror.phase {
             case .live:
-                if mirror.display == nil {
-                    message("No Picture", detail: "\(mirror.device.name) does not stream its screen.")
+                switch mirror.screenState {
+                case .available:
+                    if mirror.display == nil {
+                        message("No Picture", detail: "\(mirror.device.name) does not stream its screen.")
+                    }
+                case .asleep:
+                    VStack(spacing: 12) {
+                        Image(systemName: "moon.fill")
+                            .font(.title)
+                            .accessibilityHidden(true)
+                        message("Screen Off", detail: "Wake \(mirror.device.name) to resume mirroring.")
+                        if mirror.canWake {
+                            Button("Wake") { mirror.wake() }
+                                .buttonStyle(.themeProminent)
+                        }
+                    }
+                case .locked:
+                    if mirror.hidesScreen {
+                        message("Device Locked", detail: "Unlock the device to resume mirroring.")
+                    }
                 }
             case .idle, .connecting:
                 ProgressView()
@@ -328,7 +346,7 @@ struct MirrorSurface: NSViewRepresentable {
         let reviewDrawingActive = activeReview != nil && activeReview?.isNavigatingLive == false
 
         var configuration = preferences.configuration(for: mirror, designTools: window.designTools)
-        configuration.designOverlay.frozenScreen = activeReview?.frozenImage
+        configuration.designOverlay.frozenScreen = mirror.screenState == .available ? activeReview?.frozenImage : nil
         configuration.zoom = window.zoom
         configuration.isCompact = window.isCompact
         configuration.compactResizeRequest = window.compactResizeRequest
@@ -337,7 +355,9 @@ struct MirrorSurface: NSViewRepresentable {
         configuration.capturesKeyboard = window.capturesKeyboard && mirror.canType && !reviewDrawingActive
         view.configure(configuration)
 
-        if reviewDrawingActive, let activeReview {
+        if mirror.screenState != .available {
+            view.pointerTool = nil
+        } else if reviewDrawingActive, let activeReview {
             view.pointerTool = activeReview.canvasTool
             view.refreshPointerTool()
         } else {
@@ -369,17 +389,20 @@ struct MirrorDrawingPreferences: DynamicProperty {
     /// (nil for none), before the window's zoom and keyboard capture are applied.
     @MainActor
     func configuration(for mirror: MirrorModel, designTools: DesignToolsState?) -> MirrorNSView.Configuration {
-        MirrorNSView.Configuration(
+        let tools = mirror.screenState == .available ? designTools : nil
+        return MirrorNSView.Configuration(
             device: mirror.device,
             orientation: mirror.orientation,
             showsFrame: showsFrame,
-            showsTouches: showsTouches,
+            showsTouches: showsTouches && mirror.screenState == .available,
             canMultiTouch: mirror.canMultiTouch,
             hasDigitalCrown: mirror.hasDigitalCrown,
             canType: mirror.canType,
+            hidesScreen: mirror.hidesScreen,
+            lockPicture: mirror.lockPicture,
             placeholderDisplaySize: mirror.device.placeholderScreenSize,
             shortcutPolicy: KeyboardCapturePolicy(rawValue: shortcutPolicy) ?? .default,
-            designOverlay: designTools.map { designOverlay($0, pixelsPerPoint: mirror.displayInfo.map { CGFloat($0.scale) } ?? 3) }
+            designOverlay: tools.map { designOverlay($0, pixelsPerPoint: mirror.displayInfo.map { CGFloat($0.scale) } ?? 3) }
                 ?? DesignOverlayConfiguration(),
             hingeAngle: mirror.hingeAngle,
             isFolding: mirror.pendingFold != nil,

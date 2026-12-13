@@ -18,6 +18,8 @@ final class MirrorNSView: NSView {
         var hasDigitalCrown = false
         /// The device takes keys: Edit ▸ Cut, Copy and Paste press them on it.
         var canType = false
+        var hidesScreen = false
+        var lockPicture: MirrorModel.LockPicture?
         var isCompact = false
         /// Bumped to ask the compact window to fit the device at `zoom`.
         var compactResizeRequest = 0
@@ -246,6 +248,23 @@ final class MirrorNSView: NSView {
         let old = configuration
         guard new != old else { return }
         configuration = new
+        if new.hidesScreen && !old.hidesScreen {
+            releaseHeldInput()
+            clearDots()
+            currentSurface = nil
+            alignedCopy = nil
+            openingPreview = nil
+            modelLayers?.outgoingPicture = nil
+            setScreenContents(nil)
+        }
+        if new.lockPicture != old.lockPicture {
+            switch new.lockPicture {
+            case .still(let surface): present(surface)
+            case .live:
+                if let frame = display?.latestFrame { present(frame.surface) }
+            case nil: break
+            }
+        }
         if new.capturesKeyboard && !old.capturesKeyboard {
             // Take the keyboard once SwiftUI has finished this update. This does not activate
             // the app or bring the window forward.
@@ -263,7 +282,7 @@ final class MirrorNSView: NSView {
         }
         if new.isFolding || old.isFolding { lastFoldingAt = .now }
         if new.orientation != old.orientation { orientationAfterOpening = nil }
-        updateOpeningPreview(old: old)
+        if !new.hidesScreen { updateOpeningPreview(old: old) }
         if !new.showsTouches { clearDots() }
         designOverlay.apply(new.designOverlay)
         needsLayout = true
@@ -324,7 +343,10 @@ final class MirrorNSView: NSView {
         let frames = display.frames()
         frameTask = Task { @MainActor [weak self] in
             for await frame in frames {
-                self?.present(frame)
+                guard !Task.isCancelled else { return }
+                guard let self else { return }
+                if case .still = self.configuration.lockPicture { continue }
+                self.present(frame.surface)
             }
         }
     }
@@ -359,7 +381,8 @@ final class MirrorNSView: NSView {
         return copy.surface
     }
 
-    private func present(_ frame: DisplayFrame) {
+    private func present(_ surface: IOSurface) {
+        guard !configuration.hidesScreen else { return }
         if let info = display?.info, info != lastDisplayedInfo {
             lastDisplayedInfo = info
             shape = nil
@@ -367,8 +390,8 @@ final class MirrorNSView: NSView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if let currentSurface, currentSurface === frame.surface {
-            if let alignedCopy { alignedCopy.update(from: frame.surface) }
+        if let currentSurface, currentSurface === surface {
+            if let alignedCopy { alignedCopy.update(from: surface) }
             // Same surface drawn into in place: tell Core Animation to re-read it.
             var screenLayers = [frameLayers.screenLayer] + (bendLayers?.screenLayers ?? []) + (modelLayers.map { [$0.screenLayer] } ?? [])
             // While the device opens, the cover's live picture is on the half turning away.
@@ -378,12 +401,12 @@ final class MirrorNSView: NSView {
                     screenLayer.perform(Self.contentsChangedSelector)
                 } else {
                     screenLayer.contents = nil
-                    screenLayer.contents = frame.surface
+                    screenLayer.contents = surface
                 }
             }
         } else {
-            let contents = displayableSurface(for: frame.surface)
-            currentSurface = frame.surface
+            let contents = displayableSurface(for: surface)
+            currentSurface = surface
             if openingPreview != nil {
                 // The screen drawn is the inner one, still dark; this is the cover's picture.
                 openingPreview?.coverContents = contents
@@ -971,14 +994,15 @@ final class MirrorNSView: NSView {
     private func sendTouch(_ phase: TouchPhase, at point: CGPoint) {
         lastTouchPoint = point
         setFinger(0, phase, at: point)
-        onInput?(.touch(phase, point))
+        onInput?(.touch(configuration.hidesScreen ? .cancelled : phase, point))
     }
 
     /// Sends fingers worked out in upright points (scroll, pinch).
     private func sendUpright(_ touches: [TouchPoint]) {
         guard let geometry, !touches.isEmpty else { return }
         let native = touches.map { touch in
-            TouchPoint(finger: touch.finger, phase: touch.phase, location: geometry.nativeDisplayPoint(forUpright: touch.location))
+            TouchPoint(finger: touch.finger, phase: configuration.hidesScreen ? .cancelled : touch.phase,
+                       location: geometry.nativeDisplayPoint(forUpright: touch.location))
         }
         if native.allSatisfy({ $0.finger == 0 }) {
             for touch in native { sendTouch(touch.phase, at: touch.location) }
@@ -1011,7 +1035,7 @@ final class MirrorNSView: NSView {
         if let control = geometry.control(at: location) {
             pointer = .control(control, since: .now)
             setPressed(control)
-        } else if let point = geometry.displayPoint(for: location) ?? geometry.homeGestureStart(at: location) {
+        } else if !configuration.hidesScreen, let point = geometry.displayPoint(for: location) ?? geometry.homeGestureStart(at: location) {
             pointer = .touch
             sendTouch(.began, at: point)
         }
@@ -1087,7 +1111,7 @@ final class MirrorNSView: NSView {
             }
             return
         }
-        guard openingPreview == nil, let point = geometry?.displayPoint(for: location(of: event)) else { return }
+        guard !configuration.hidesScreen, openingPreview == nil, let point = geometry?.displayPoint(for: location(of: event)) else { return }
         pointer = .longPress(since: .now)
         sendTouch(.began, at: point)
     }
@@ -1326,7 +1350,7 @@ final class MirrorNSView: NSView {
             super.scrollWheel(with: event)
             return
         }
-        guard pointerTool == nil, openingPreview == nil, let geometry, !geometry.isEmpty, pinch.isActive == false,
+        guard !configuration.hidesScreen, pointerTool == nil, openingPreview == nil, let geometry, !geometry.isEmpty, pinch.isActive == false,
               case .none = pointer, longPressRelease == nil
         else { return }
         let location = location(of: event)
@@ -1453,6 +1477,7 @@ final class MirrorNSView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        guard !configuration.hidesScreen else { return }
         if let tool = pointerTool, let canvas = toolContext(), tool.keyDown(event, canvas: canvas) {
             drawPointerTool()
             return
@@ -1493,6 +1518,7 @@ final class MirrorNSView: NSView {
     }
 
     override func flagsChanged(with event: NSEvent) {
+        guard !configuration.hidesScreen else { return }
         guard let key = KeyCodeMap.modifierKey(forKeyCode: event.keyCode) else { return }
         if key == HIDKey(0x39) {
             // Caps Lock reports a toggle, not a press and a release.

@@ -160,9 +160,21 @@ public final class PhysicalDeviceBackend: DeviceBackend {
     private static let lockStateLifetime = Duration.seconds(30)
     private static let unpairedOverrideLifetime = Duration.seconds(60)
 
+    static func panelPreview(bundle: URL, executable: URL?) -> URL? {
+        let directory: URL
+        if let executable = executable?.resolvingSymlinksInPath(), ["tether-daemon", "tether-physical"].contains(executable.lastPathComponent) {
+            directory = executable.deletingLastPathComponent()
+        } else {
+            directory = bundle.appending(path: "Contents/Helpers")
+        }
+        let helper = directory.appending(path: "tether-panel-preview")
+        return FileManager.default.isExecutableFile(atPath: helper.path) ? helper : nil
+    }
+
     public init(options: PhysicalBackendOptions = PhysicalBackendOptions()) {
         self.options = options
-        self.deviceCtl = DeviceCtl(environment: options.environment)
+        self.deviceCtl = DeviceCtl(environment: options.environment, streamsDisplayChanges: true,
+            panelPreview: Self.panelPreview(bundle: Bundle.main.bundleURL, executable: Bundle.main.executableURL))
         self.timing = WatchTiming()
         self.captureOpener = Self.screenCaptureOpener(asksForAccess: options.asksForCameraAccess)
         self.remoteHIDOpener = nil

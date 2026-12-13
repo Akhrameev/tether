@@ -158,6 +158,9 @@ struct DeviceCommands: Commands {
             .menuShortcut(.reviewScreen)
             .disabled(mirror?.canCaptureScreen != true)
             Divider()
+            if let mirror, mirror.canOpenDeviceHub {
+                Button("Open in Device Hub") { mirror.openDeviceHub() }
+            }
             Button("Reconnect") { mirror?.reconnect() }
                 .menuShortcut(.reconnect)
                 .disabled(mirror == nil)

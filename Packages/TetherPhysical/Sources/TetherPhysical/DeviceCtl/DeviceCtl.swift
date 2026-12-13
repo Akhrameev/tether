@@ -6,6 +6,8 @@ import TetherCore
 struct DeviceCtl: Sendable {
     /// Extra environment, e.g. `DEVELOPER_DIR`.
     var environment: [String: String] = [:]
+    var streamsDisplayChanges = false
+    var panelPreview: URL?
     /// Starts a process and waits for it. Tests replace it to see the arguments `xcrun` is given
     /// without running anything.
     var runner: Runner = DeviceCtl.runProcess
@@ -14,6 +16,23 @@ struct DeviceCtl: Sendable {
 
     static let runProcess: Runner = { executable, arguments, environment, timeout in
         try await Subprocess.run(executable, arguments: arguments, environment: environment, timeout: timeout)
+    }
+
+    func displayChanges(deviceID: String) -> AsyncStream<Void> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            guard streamsDisplayChanges else { continuation.finish(); return }
+            let child = ChildProcess(Subprocess.xcrun, arguments: ["devicectl", "device", "info", "displays", "--device", deviceID, "--stream"],
+                environment: environment, outputLimit: 0) { _ in continuation.yield(()) }
+            do { try child.start() } catch { continuation.finish(); return }
+            let task = Task {
+                _ = await child.waitForExit()
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+                Task { await child.stop() }
+            }
+        }
     }
 
     /// Runs `devicectl <arguments>` and decodes the `result` object.

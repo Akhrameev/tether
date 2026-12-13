@@ -1,5 +1,7 @@
 import CoreGraphics
 import Foundation
+import ImageIO
+import IOSurface
 import Synchronization
 import TetherCore
 import Testing
@@ -15,6 +17,10 @@ struct ConnectionSwitchTests {
     final class FakeDeviceCtl: Sendable {
         private let transport: Mutex<String>
         private let listings = Mutex(0)
+        let activePanel = Mutex<String?>(nil)
+        let awake = Mutex(false)
+        let passcodeRequired = Mutex(true)
+        let captures = Mutex<[String]>([])
         /// The features the phone is listed with.
         let features: [String]
         /// The phone's address on its CoreDevice tunnel, when it has one.
@@ -42,9 +48,40 @@ struct ConnectionSwitchTests {
                     listings.withLock { $0 += 1 }
                     body = try Self.listing(transport: transport.withLock { $0 }, features: features, tunnelAddress: tunnelAddress)
                 } else if command.starts(with: ["device", "info", "lockState"]) {
-                    body = try Fixture.data("lockState")
+                    if passcodeRequired.withLock({ $0 }) {
+                        body = try Fixture.data("lockState")
+                    } else {
+                        body = Data(#"{"info":{"outcome":"success"},"result":{"unlockedSinceBoot":true,"passcodeRequired":false}}"#.utf8)
+                    }
+                } else if command.starts(with: ["device", "info", "displays"]), let panel = activePanel.withLock({ $0 }) {
+                    body = Data("""
+                        {"info":{"jsonVersion":5,"outcome":"success"},"result":{
+                          "orientation":{"currentDeviceNonFlatOrientation":"\(panel == "inner" ? "landscapeRight" : "portrait")"},
+                          "displays":[
+                            {"type":{"wireless":{}},"active":true,"uniqueId":"wireless","displayId":4},
+                            {"type":{"integrated":{}},"active":\(panel == "cover"),"primary":true,"displayId":1,
+                             "uniqueId":"cover","nativeSize":[1398,2034],"pointScale":3},
+                            {"type":{"integrated":{}},"active":\(panel == "inner"),"primary":false,"displayId":2,
+                             "uniqueId":"inner","nativeSize":[1878,2670],"bounds":[[0,0],[2007,2853]],"pointScale":3}
+                          ]}}
+                        """.utf8)
+                } else if command.starts(with: ["device", "capture", "screenshot"]) {
+                    let panel = command[try #require(command.firstIndex(of: "--display-unique-id")) + 1]
+                    captures.withLock { $0.append(panel) }
+                    let path = command[try #require(command.firstIndex(of: "--destination")) + 1]
+                    let output = try #require(CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil))
+                    let context = try #require(CGContext(data: nil, width: panel == "inner" ? 6 : 2, height: 4, bitsPerComponent: 8,
+                        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+                    CGImageDestinationAddImage(output, try #require(context.makeImage()), nil)
+                    try #require(CGImageDestinationFinalize(output))
+                    body = try Fixture.data("screenshot")
                 } else if command.starts(with: ["device", "info", "displays"]) {
-                    body = try Fixture.data("displays")
+                    let displays = try Fixture.data("displays")
+                    if awake.withLock({ $0 }) {
+                        body = Data(String(decoding: displays, as: UTF8.self).replacingOccurrences(of: "inactiveOn", with: "activeOn").utf8)
+                    } else {
+                        body = displays
+                    }
                 } else {
                     body = Data(#"{"info":{"jsonVersion":5,"outcome":"success"},"result":{}}"#.utf8)
                 }
@@ -82,10 +119,16 @@ struct ConnectionSwitchTests {
     }
 
     /// Stands in for the USB screen-capture stream.
-    final class FakeCapture: DeviceDisplay, Sendable {
+    final class FakeCapture: DeviceDisplay {
         let info = DisplayInfo(pixelSize: CGSize(width: 1320, height: 2868), scale: 3)
-        var latestFrame: DisplayFrame? { nil }
-        func frames() -> AsyncStream<DisplayFrame> { AsyncStream { _ in } }
+        let video = Broadcaster<DisplayFrame>(delivery: .latestOnly, replaysLatest: true)
+        var latestFrame: DisplayFrame? { video.latest }
+
+        init(frame: DisplayFrame? = nil) {
+            if let frame { video.send(frame) }
+        }
+
+        func frames() -> AsyncStream<DisplayFrame> { video.stream() }
     }
 
     /// Opens a `FakeCapture` while the test allows it, and counts the attempts.
@@ -127,6 +170,243 @@ struct ConnectionSwitchTests {
     }
 
     private static let phone = DeviceID(Fixture.phoneID)
+
+    private func picture(width: Int, height: Int) throws -> IOSurface {
+        let surface = try #require(IOSurface(properties: [.width: width, .height: height, .bytesPerElement: 4, .pixelFormat: UInt32(0x4247_5241)]))
+        surface.lock(options: [], seed: nil)
+        memset(surface.baseAddress, 255, surface.bytesPerRow * surface.height)
+        surface.unlock(options: [], seed: nil)
+        return surface
+    }
+
+    @Test func earlyUSBVideoWaitsForTheMatchingPanel() async throws {
+        let fake = FakeDeviceCtl(transport: "wired")
+        fake.activePanel.withLock { $0 = "cover" }
+        let backend = backend(fake, capture: FakeCaptureSource())
+        _ = try await backend.devices()
+        let session = try #require(try await backend.openSession(for: Self.phone) as? PhysicalDeviceSession)
+        let cover = try picture(width: 140, height: 203)
+        let inner = try picture(width: 285, height: 201)
+        #expect(session.routePanelFrame(DisplayFrame(surface: cover, sequence: 1)))
+        #expect(!session.routePanelFrame(DisplayFrame(surface: inner, sequence: 2)))
+        #expect(session.display?.latestFrame?.surface === cover)
+        fake.activePanel.withLock { $0 = "inner" }
+        _ = try await session.screenshot()
+        let opened = try #require(session.display as? PollingDisplay)
+        #expect(opened.receivingVideo)
+        #expect(opened.latestFrame?.pixelSize == CGSize(width: 201, height: 285))
+        let diagnostics = await session.diagnostics()
+        #expect(diagnostics.mirror == "Screen capture · USB")
+        #expect(diagnostics.quality == "201 × 285 px")
+        let first = try #require(opened.latestFrame)
+        opened.publish(try picture(width: 201, height: 285), video: true, pending: true)
+        #expect(opened.latestFrame?.sequence == first.sequence)
+        #expect(!session.routePanelFrame(DisplayFrame(surface: cover, sequence: 1)))
+        try await Task.sleep(for: .milliseconds(450))
+        fake.activePanel.withLock { $0 = "cover" }
+        _ = try await session.screenshot()
+        #expect(session.display?.latestFrame?.surface !== cover)
+        #expect(session.mirrorDescription == "Screenshots")
+        await session.invalidate()
+        #expect(!session.routePanelFrame(DisplayFrame(surface: cover, sequence: 1)))
+    }
+
+    @Test func foldReusesTheUSBStreamAcrossPanels() async throws {
+        let deviceCtl = FakeDeviceCtl(transport: "wired")
+        deviceCtl.activePanel.withLock { $0 = "cover" }
+        let cover = try picture(width: 140, height: 203)
+        let inner = try picture(width: 201, height: 285)
+        let capture = FakeCapture(frame: DisplayFrame(surface: cover, sequence: 1))
+        let opens = Mutex(0)
+        let backend = PhysicalDeviceBackend(deviceCtl: DeviceCtl(runner: deviceCtl.runner), captureOpener: { _, _ in
+            opens.withLock { $0 += 1 }
+            return capture
+        })
+        _ = try await backend.devices()
+        let session = try #require(try await backend.openSession(for: Self.phone) as? PhysicalDeviceSession)
+        let closed = try #require(session.display as? PollingDisplay)
+        let first = Task { for await _ in closed.frames() {} }
+        defer { first.cancel() }
+        let start = ContinuousClock.now
+        while !closed.receivingVideo, ContinuousClock.now - start < .seconds(2) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(closed.latestFrame?.surface === cover)
+        deviceCtl.activePanel.withLock { $0 = "inner" }
+        _ = try await session.screenshot()
+        let opened = try #require(session.display as? PollingDisplay)
+        let second = Task { for await _ in opened.frames() {} }
+        defer { second.cancel() }
+        capture.video.send(DisplayFrame(surface: cover, sequence: 2))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!opened.receivingVideo)
+        capture.video.send(DisplayFrame(surface: inner, sequence: 3))
+        let resumed = ContinuousClock.now
+        while !opened.receivingVideo, ContinuousClock.now - resumed < .seconds(2) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(opened.latestFrame?.surface === inner)
+        #expect(opens.withLock { $0 } == 1)
+        await session.invalidate()
+    }
+
+    @Test func panelRecoversFromMissingSourceAndWrongPanelWithoutReconnecting() async throws {
+        let fake = FakeDeviceCtl(transport: "wired")
+        fake.activePanel.withLock { $0 = "inner" }
+        let cover = FakeCapture(frame: DisplayFrame(surface: try picture(width: 140, height: 203), sequence: 1))
+        let inner = FakeCapture(frame: DisplayFrame(surface: try picture(width: 201, height: 285), sequence: 1))
+        let attempts = Mutex(0)
+        let backend = PhysicalDeviceBackend(deviceCtl: DeviceCtl(runner: fake.runner), timing: Self.fastTiming, captureOpener: { _, _ in
+            attempts.withLock { count -> FakeCapture? in
+                count += 1
+                if count == 1 { return nil }
+                return count == 2 ? cover : inner
+            }
+        })
+        _ = try await backend.devices()
+        let session = try #require(try await backend.openSession(for: Self.phone) as? PhysicalDeviceSession)
+        let display = try #require(session.display as? PollingDisplay)
+        let consumer = Task { for await _ in display.frames() {} }
+        defer { consumer.cancel() }
+        let start = ContinuousClock.now
+        while session.mirrorDescription == "Screenshots", ContinuousClock.now - start < .seconds(2) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(session.mirrorDescription == "Screenshots · USB video unavailable")
+        while !display.receivingVideo, ContinuousClock.now - start < .seconds(10) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(attempts.withLock { $0 } == 3)
+        #expect(display.latestFrame?.surface === inner.latestFrame?.surface)
+        #expect(session.mirrorDescription == "Screen capture · USB")
+        await session.invalidate()
+    }
+
+    @Test func usbVideoTakesOverAndFallsBackOnDisconnect() async throws {
+        let deviceCtl = FakeDeviceCtl(transport: "wired")
+        deviceCtl.activePanel.withLock { $0 = "inner" }
+        let surface = try picture(width: 201, height: 285)
+        let capture = FakeCapture(frame: DisplayFrame(surface: surface, sequence: 1))
+        let backend = PhysicalDeviceBackend(deviceCtl: DeviceCtl(runner: deviceCtl.runner), captureOpener: { _, _ in capture })
+        _ = try await backend.devices()
+        let session = try #require(try await backend.openSession(for: Self.phone) as? PhysicalDeviceSession)
+        let display = try #require(session.display as? PollingDisplay)
+        let consumer = Task { for await _ in display.frames() {} }
+        defer { consumer.cancel() }
+        let start = ContinuousClock.now
+        while !display.receivingVideo, ContinuousClock.now - start < .seconds(2) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(session.mirrorDescription == "Screen capture · USB")
+        #expect(display.latestFrame?.surface === surface)
+        #expect(session.display === display)
+        deviceCtl.setTransport("localNetwork")
+        _ = try await backend.devices()
+        let unplugged = ContinuousClock.now
+        while display.latestFrame?.surface === surface, ContinuousClock.now - unplugged < .seconds(3) { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(session.mirrorDescription == "Screenshots")
+        #expect(display.latestFrame?.pixelSize == CGSize(width: 4, height: 6))
+        await session.invalidate()
+    }
+
+    @Test func panelPreviewUsesTheHelperShippedWithEachHost() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
+        let bundle = root.appending(path: "Tether.app")
+        let daemon = root.appending(path: "bin/tether-daemon")
+        let appHelper = bundle.appending(path: "Contents/Helpers/tether-panel-preview")
+        let daemonHelper = root.appending(path: "bin/tether-panel-preview")
+        defer { try? files.removeItem(at: root) }
+        for helper in [appHelper, daemonHelper] {
+            try files.createDirectory(at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: helper)
+            try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+        }
+        #expect(PhysicalDeviceBackend.panelPreview(bundle: bundle, executable: nil) == appHelper)
+        #expect(PhysicalDeviceBackend.panelPreview(bundle: root, executable: daemon) == daemonHelper)
+        try files.removeItem(at: daemonHelper)
+        #expect(PhysicalDeviceBackend.panelPreview(bundle: root, executable: daemon) == nil)
+    }
+
+    @Test func deviceHubOnlyOpensOnRequestForTheSelectedDevice() async throws {
+        let fake = FakeDeviceCtl(transport: "wired", features: [
+            "com.apple.coredevice.feature.capturescreenshot", "com.apple.coredevice.feature.viewdevicescreen"
+        ])
+        fake.activePanel.withLock { $0 = "inner" }
+        let helper = URL(fileURLWithPath: "/test/panel-preview")
+        let attempts = Mutex<[[String]]>([])
+        let ctl = DeviceCtl(panelPreview: helper) { executable, arguments, environment, timeout in
+            if executable == helper {
+                attempts.withLock { $0.append(arguments) }
+                return ProcessOutput(status: 0, standardOutput: Data(), standardError: Data())
+            }
+            return try await fake.runner(executable, arguments, environment, timeout)
+        }
+        let backend = PhysicalDeviceBackend(options: PhysicalBackendOptions(), deviceCtl: ctl,
+            timing: Self.fastTiming, captureOpener: FakeCaptureSource().opener)
+        _ = try await backend.devices()
+        let session = try #require(try await backend.openSession(for: Self.phone) as? PhysicalDeviceSession)
+        #expect(session.canOpenDeviceHub)
+        #expect(attempts.withLock { $0.isEmpty })
+        try await session.openDeviceHub()
+        #expect(attempts.withLock { $0 } == [["--view-screen", Fixture.phoneID]])
+        await session.invalidate()
+    }
+
+    @Test func failedPreviewFallsBackOnceAndKeepsTargetingTheInnerScreen() async throws {
+        let fake = FakeDeviceCtl(transport: "wired")
+        fake.activePanel.withLock { $0 = "inner" }
+        let helper = URL(fileURLWithPath: "/test/panel-preview")
+        let attempts = Mutex<[[String]]>([])
+        let ctl = DeviceCtl(panelPreview: helper) { executable, arguments, environment, timeout in
+            if executable == helper {
+                attempts.withLock { $0.append(arguments) }
+                return ProcessOutput(status: 1, standardOutput: Data(), standardError: Data())
+            }
+            return try await fake.runner(executable, arguments, environment, timeout)
+        }
+        let backend = PhysicalDeviceBackend(options: PhysicalBackendOptions(), deviceCtl: ctl,
+            timing: Self.fastTiming, captureOpener: FakeCaptureSource().opener)
+        _ = try await backend.devices()
+        let session = try await backend.openSession(for: Self.phone)
+        let display = try #require(session.display as? PollingDisplay)
+        _ = try await session.screenshot()
+        #expect(attempts.withLock { $0.isEmpty })
+        _ = try await display.refresh()
+        _ = try await display.refresh()
+        #expect(attempts.withLock { $0 } == [[Fixture.phoneID, "inner"]])
+        #expect(fake.captures.withLock { $0 } == ["inner", "inner", "inner"])
+        await session.invalidate()
+    }
+
+    @Test func physicalFoldFollowsTheLitPanelWithoutControllingIt() async throws {
+        let deviceCtl = FakeDeviceCtl(transport: "wired")
+        deviceCtl.activePanel.withLock { $0 = "cover" }
+        let capture = FakeCaptureSource()
+        let backend = backend(deviceCtl, capture: capture)
+        _ = try await backend.devices()
+        let session = try #require(try await backend.openSession(for: Self.phone) as? PhysicalDeviceSession)
+        let cover = try #require(session.display as? PollingDisplay)
+        #expect(try await session.postureState().posture == .closed)
+        _ = try await cover.refresh()
+        deviceCtl.activePanel.withLock { $0 = "inner" }
+        await #expect(throws: CancellationError.self) { try await cover.refresh() }
+        let inner = try #require(session.display as? PollingDisplay)
+        #expect(inner !== cover)
+        #expect(inner.info.pointSize == CGSize(width: 669, height: 951))
+        #expect(inner.latestFrame?.surface.width == 4)
+        #expect(inner.latestFrame?.surface.height == 6)
+        #expect(session.orientation == .landscapeRight)
+        let state = try await session.postureState()
+        #expect(state.posture == .open && state.settable.isEmpty && !state.angleSettable)
+        var updates = session.activeDisplayUpdates().makeAsyncIterator()
+        #expect(await updates.next()?.isCover == false)
+        deviceCtl.activePanel.withLock { $0 = "off" }
+        _ = try await session.screenshot()
+        #expect(session.display === inner)
+        deviceCtl.activePanel.withLock { $0 = "cover" }
+        await #expect(throws: CancellationError.self) { try await inner.refresh() }
+        #expect(try await session.postureState().posture == .closed)
+        #expect(await updates.next()?.isCover == true)
+        #expect(session.display?.info == cover.info)
+        #expect(deviceCtl.captures.withLock { $0 } == ["cover", "inner", "inner", "cover"])
+        #expect(capture.openCount == 0)
+        await session.invalidate()
+    }
 
     // MARK: The list after a USB notification
 

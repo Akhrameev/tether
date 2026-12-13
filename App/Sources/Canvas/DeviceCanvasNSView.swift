@@ -732,9 +732,9 @@ extension DeviceCanvasNSView {
             let overlaySize = hasOverlay ? overlayHost.fittingSize : .zero
             overlayHost.isHidden = overlaySize.width < 1 || overlaySize.height < 1
             if !overlayHost.isHidden {
-                // Over the screen's middle, no wider than the device.
                 let width = min(overlaySize.width, drawing.width)
-                overlayHost.frame = CGRect(x: drawing.midX - width / 2, y: drawing.midY - overlaySize.height / 2,
+                let top = mirrorView.configuration.lockPicture == nil ? drawing.midY - overlaySize.height / 2 : drawing.minY + 8
+                overlayHost.frame = CGRect(x: drawing.midX - width / 2, y: top,
                                            width: width, height: overlaySize.height)
             }
         }

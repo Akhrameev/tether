@@ -173,8 +173,30 @@ public enum PhysicalMapping {
 
     // MARK: Display
 
+    static func screenState(displays: DisplaysResult?, lock: LockStateResult?) -> DeviceScreenState? {
+        let light = displays?.backlightState ?? displays?.activePanel?.backlightState ?? displays?.primary?.backlightState
+        let locked = lock?.passcodeRequired
+        if light == "off" { return .asleep(locked: locked == true) }
+        guard let locked else { return nil }
+        if !locked { return .available }
+        return light == "activeOn" || light == "activeDimmed" ? .locked : .asleep(locked: true)
+    }
+
     static func displayInfo(_ result: DisplaysResult, fallbackScale: Double = 3) -> DisplayInfo? {
-        guard let display = result.primary, let size = display.nativeSize, size.count == 2, size[0] > 0, size[1] > 0 else {
+        guard let display = result.primary else { return nil }
+        return displayInfo(display, fallbackScale: fallbackScale)
+    }
+
+    static func panel(_ display: DisplaysResult.Display) -> ActiveDisplay? {
+        var panel = display
+        panel.nativeSize = display.bounds?.last ?? display.nativeSize
+        guard let id = display.displayId, let info = displayInfo(panel) else { return nil }
+        let cover = display.primary == true
+        return ActiveDisplay(id: id, name: cover ? "Cover" : "Inner", info: info, foldAxis: cover ? nil : .horizontal, isCover: cover)
+    }
+
+    private static func displayInfo(_ display: DisplaysResult.Display, fallbackScale: Double = 3) -> DisplayInfo? {
+        guard let size = display.nativeSize, size.count == 2, size[0] > 0, size[1] > 0 else {
             return nil
         }
         // Native orientation is portrait for every iPhone and iPad screen Tether shows.
