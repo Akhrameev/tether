@@ -29,6 +29,9 @@ public final class PhysicalDeviceSession: DeviceSession {
     /// Live input over the device's HID service; nil on simulators, on devices the person has
     /// not allowed to be controlled, and on devices that do not offer the service.
     let remoteHID: RemoteHIDInput?
+    /// Whether keys go over the HID service first: it is there and the device lists its keyboard
+    /// feature. Kept apart from `capabilities`, which also lists the keyboard for the driver.
+    private let hidKeyboard: Bool
     /// Why there is no driver and how to get one, for the errors input gives without it.
     private let driverSetupHint: String
     let displayInfo: DisplayInfo
@@ -62,6 +65,11 @@ public final class PhysicalDeviceSession: DeviceSession {
         var orientationSubscribers = 0
         var orientationPoll: Task<Void, Never>?
         var simulatedLocation: GeoLocation?
+        /// Keys that went down over HID and are not up yet, so each goes up the same way.
+        var keysDownOverHID: Set<HIDKey> = []
+        /// The modifier keys held now, whichever route they took: the driver presses a key with
+        /// them, as it cannot hold a key itself.
+        var heldModifiers: KeyModifiers = []
         /// Building and starting the runner after live set-up (`prepareDriverInBackground`).
         var driverPreparation: Task<Void, Never>?
         /// Why that failed, in full: the driver's own status keeps only a short reason.
@@ -102,6 +110,7 @@ public final class PhysicalDeviceSession: DeviceSession {
         deviceCtl: DeviceCtl,
         driver: DriverManager?,
         remoteHID: RemoteHIDInput?,
+        hidKeyboard: Bool,
         driverSetupHint: String,
         displayInfo: DisplayInfo,
         orientation: DeviceOrientation,
@@ -114,6 +123,7 @@ public final class PhysicalDeviceSession: DeviceSession {
         self.deviceCtl = deviceCtl
         self.driver = driver
         self.remoteHID = remoteHID
+        self.hidKeyboard = hidKeyboard
         self.driverSetupHint = driverSetupHint
         self.displayInfo = displayInfo
         self.orientations = Broadcaster(delivery: .latestOnly, replaysLatest: true, initial: orientation)
@@ -181,6 +191,7 @@ public final class PhysicalDeviceSession: DeviceSession {
             deviceCtl: deviceCtl,
             driver: driver,
             remoteHID: remoteHID,
+            hidKeyboard: remoteHID != nil && PhysicalMapping.liveInputCapabilities(features: record.features).contains(.keyboard),
             // A device set up for live input without a team lacks only the runner: name the
             // optional step that adds it, not set-up as a whole.
             driverSetupHint: remoteHID != nil && driver == nil
@@ -671,31 +682,79 @@ public final class PhysicalDeviceSession: DeviceSession {
 
     // MARK: Keyboard and buttons
 
-    /// Keys go over HID only on a device without the driver: the driver's keystrokes are proven
-    /// on devices, and it types any text, not only the US layout.
-    private var keysGoOverHID: Bool {
-        driver == nil && remoteHID != nil && capabilities.contains(.keyboard)
+    /// Keys go over the HID service first, also when there is a driver: XCUITest types only into
+    /// the app it takes for the focused one, presses whole keystrokes and has no name for a
+    /// modifier alone, so held modifiers and ⌘ shortcuts need HID. The driver takes a key when
+    /// the service cannot be opened or a send fails, and text outside the US layout.
+    private func keyInput() async throws -> RemoteHIDInput? {
+        guard hidKeyboard else { return nil }
+        return try await liveInput(for: "keyboard input")
+    }
+
+    /// Whether a failed HID send should go to the driver instead of being reported.
+    private func fallsBack(after error: any Error) -> Bool {
+        guard driver != nil, !(error is CancellationError) else { return false }
+        Self.logger.notice("A key could not be sent over HID, using the driver: \(error.localizedDescription, privacy: .public)")
+        return true
     }
 
     public func sendKey(_ key: HIDKey, phase: KeyPhase) async throws {
-        if keysGoOverHID, let remoteHID = try await liveInput(for: "keyboard input") {
-            return try await remoteHID.sendKey(key, down: phase == .down)
+        let modifier = KeyModifiers(modifierKey: key)
+        if let modifier {
+            state.withLock { state in
+                if phase == .down { state.heldModifiers.insert(modifier) } else { state.heldModifiers.remove(modifier) }
+            }
         }
-        // XCUITest presses whole keystrokes; there is no separate key-down and key-up.
-        guard phase == .down else { return }
-        try await press(Keystroke(key: key))
+        if phase == .up {
+            // A key goes up the way it went down; the driver has nothing to release.
+            guard state.withLock({ $0.keysDownOverHID.remove(key) }) != nil, let remoteHID else { return }
+            do {
+                try await remoteHID.sendKey(key, down: false)
+            } catch where fallsBack(after: error) {}
+            return
+        }
+        if let remoteHID = try await keyInput() {
+            do {
+                try await remoteHID.sendKey(key, down: true)
+                state.withLock { _ = $0.keysDownOverHID.insert(key) }
+                return
+            } catch where fallsBack(after: error) {}
+        }
+        // XCUITest presses a whole keystroke with the modifiers held now; a modifier alone waits
+        // for the key it modifies.
+        if modifier != nil, driver != nil { return }
+        let held = state.withLock { $0.heldModifiers }
+        try await pressWithDriver(Keystroke(key: key, modifiers: held))
     }
 
     public func press(_ keystroke: Keystroke) async throws {
-        if keysGoOverHID, let remoteHID = try await liveInput(for: "keyboard input") {
-            return try await Self.press(keystroke, on: remoteHID)
+        if let remoteHID = try await keyInput() {
+            do {
+                return try await Self.press(keystroke, on: remoteHID)
+            } catch where fallsBack(after: error) {}
         }
+        try await pressWithDriver(keystroke)
+    }
+
+    private func pressWithDriver(_ keystroke: Keystroke) async throws {
         let driver = try requireDriver("keyboard input")
         guard let name = DriverInput.keyName(keystroke.key) else {
-            throw DeviceError.unsupported("the key with HID usage \(keystroke.key.rawValue)")
+            throw DeviceError.unsupported("the key with HID usage \(keystroke.key.rawValue) through the input driver")
         }
         let request = DriverWire.Key(key: name, modifiers: DriverInput.modifierNames(keystroke.modifiers), bundleID: nil)
-        try await driver.withClient { try await $0.perform(.key, request) }
+        try await withFocusHint { try await driver.withClient { try await $0.perform(.key, request) } }
+    }
+
+    /// The runner finds the focused field only in the app it takes for the foreground one, so
+    /// its "nothing has focus" says what to do instead.
+    private func withFocusHint(_ body: () async throws -> Void) async throws {
+        do {
+            try await body()
+        } catch let error as DeviceError {
+            guard case .operationFailed(let message) = error, message.contains("Nothing has keyboard focus") else { throw error }
+            throw DeviceError.operationFailed(
+                "The test runner sees no text field with keyboard focus on \(device.name). Tap a field in the mirror, then try again.")
+        }
     }
 
     /// Holds the modifiers, presses the key, and releases everything in reverse, also when a
@@ -724,23 +783,30 @@ public final class PhysicalDeviceSession: DeviceSession {
         try await Self.press(keystroke, on: remoteHID)
     }
 
-    /// XCUITest types any text the focused field accepts, not only the US layout. Without the
-    /// driver, text on the US layout is typed key by key over HID, waiting before a Tab or a
-    /// final Return as on a simulator (`USKeyboardLayout.submitPause`).
+    /// Text on the US layout is typed key by key over HID, waiting before a Tab or a final Return
+    /// as on a simulator (`USKeyboardLayout.submitPause`). Other text, and whatever is left when
+    /// a send fails, goes to the driver, which types anything the focused field accepts.
     public func typeText(_ text: String) async throws {
-        if keysGoOverHID, let remoteHID = try await liveInput(for: "typing") {
-            guard let strokes = USKeyboardLayout.keystrokes(for: text) else {
-                throw DeviceError.unsupported(
-                    "typing characters outside the US keyboard layout without the input driver (\(driverSetupHint))")
+        var rest = Substring(text)
+        if let strokes = USKeyboardLayout.keystrokes(for: text) {
+            if let remoteHID = try await keyInput() {
+                do {
+                    for index in strokes.indices {
+                        if let pause = USKeyboardLayout.submitPause(before: index, in: strokes) { try await Task.sleep(for: pause) }
+                        try await Self.press(strokes[index], on: remoteHID)
+                        // One keystroke per character.
+                        rest = rest.dropFirst()
+                    }
+                    return
+                } catch where fallsBack(after: error) {}
             }
-            for index in strokes.indices {
-                if let pause = USKeyboardLayout.submitPause(before: index, in: strokes) { try await Task.sleep(for: pause) }
-                try await Self.press(strokes[index], on: remoteHID)
-            }
-            return
+        } else if hidKeyboard, driver == nil {
+            throw DeviceError.unsupported(
+                "typing characters outside the US keyboard layout without the input driver (\(driverSetupHint))")
         }
         let driver = try requireDriver("typing")
-        try await driver.withClient { try await $0.perform(.typeText, DriverWire.TypeText(text: text, bundleID: nil)) }
+        let request = DriverWire.TypeText(text: String(rest), bundleID: nil)
+        try await withFocusHint { try await driver.withClient { try await $0.perform(.typeText, request) } }
     }
 
     public func pressButton(_ button: HardwareButton) async throws {
@@ -1221,5 +1287,18 @@ enum LogParsing {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSSSSSZ"
         return formatter.date(from: text)
+    }
+}
+
+extension KeyModifiers {
+    /// The modifier a modifier key gives, left or right; nil for any other key.
+    init?(modifierKey key: HIDKey) {
+        switch key.rawValue {
+        case 0xE0, 0xE4: self = .control
+        case 0xE1, 0xE5: self = .shift
+        case 0xE2, 0xE6: self = .option
+        case 0xE3, 0xE7: self = .command
+        default: return nil
+        }
     }
 }

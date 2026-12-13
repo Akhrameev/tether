@@ -43,9 +43,12 @@ Tether builds and installs it in the background once control is set up, and the 
 sheet show how far it got or why it failed; without one nothing is installed, and those requests
 fail at once, naming Control Settings…, where the runner can be added later. On a device without
 the input service the runner is required, and set-up builds and starts it before it finishes. The
-runner also types (any text, not only the US keyboard layout), and it takes over touches and
-buttons on a device whose input service cannot be reached; without a runner, keys go to the input
-service, on the US layout. The
+runner takes over touches, keys and buttons on a device whose input service cannot be reached.
+Keys go to the input service first, with or without a runner, so modifiers are held as on the Mac
+and shortcuts such as ⌘A reach whatever has focus; text is typed there key by key on the US
+layout, and the runner types the rest (any text the focused field accepts). The runner types only
+into the app it takes for the one in front, so with the input service unreachable, a text field
+may need a tap in the mirror first. The
 runner plays a touch once the last finger lifts, as the whole gesture with its path and timing, so
 a scroll keeps its speed and curve and flings when released fast, and a pinch moves both fingers;
 it lands a moment after it ends in the window, and a second gesture plays after the first. When an

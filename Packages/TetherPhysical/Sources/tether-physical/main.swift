@@ -53,7 +53,8 @@ let usage = """
                                                 X and Y are points on the display held upright
                                                 (info prints pixels and scale).
       live key <device> NAME [--modifiers shift,command,…]
-                                                One key down, then up: a letter, a digit, or
+                                                One key down, then up: a letter, a digit, a
+                                                modifier alone (shift changes nothing), or
                                                 return, escape, tab, space, delete, up, down…
                                                 Sent even when the device does not list its
                                                 keyboard feature, to find out whether it takes
@@ -544,8 +545,10 @@ func liveCommand(
 /// The keystroke `live key` sends: a key name and `--modifiers`.
 func liveKeystroke(_ arguments: Arguments) throws -> Keystroke {
     let name = try arguments.positional(1, "NAME")
-    guard let key = HIDKey(name: name) else {
-        throw UsageError(description: "Unknown key \(name): use a letter, a digit or one of \(HIDKey.namedKeys.keys.sorted().joined(separator: ", ")).")
+    // A modifier alone (shift, command, …) is the harmless key to try a device with.
+    let modifierKeys: [String: HIDKey] = ["shift": .leftShift, "control": .leftControl, "option": .leftOption, "command": .leftCommand]
+    guard let key = HIDKey(name: name) ?? modifierKeys[name.lowercased()] else {
+        throw UsageError(description: "Unknown key \(name): use a letter, a digit, a modifier (shift, control, option, command) or one of \(HIDKey.namedKeys.keys.sorted().joined(separator: ", ")).")
     }
     return Keystroke(key: key, modifiers: try arguments.value("--modifiers").map(keyModifiers) ?? [])
 }

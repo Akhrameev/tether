@@ -505,13 +505,78 @@ struct LiveInputSessionTests {
     @Test func aKeystrokeCanBeSentStraightToTheService() async throws {
         let setup = try await setup(team: "ABCDE12345")
         let session = try await session(setup)
-        // With a driver, keys from agents go to it; the live key command goes to the service.
+        // The live key command goes to the service whatever the device lists.
         try await session.pressOverLiveInput(Keystroke(key: .escape, modifiers: .command))
         let channel = try #require(setup.opener.latest)
         let command = UInt64(HIDKey.leftCommand.rawValue)
         #expect(channel.sent == [
             .key(usage: command, down: true), .key(usage: 0x29, down: true), .key(usage: 0x29, down: false), .key(usage: command, down: false),
         ])
+        await session.invalidate()
+    }
+
+    @Test func keysGoOverHIDAlsoWithTheDriver() async throws {
+        let setup = try await setup(team: "ABCDE12345")
+        let session = try await session(setup)
+        #expect(session.driver != nil)
+        let command = UInt64(HIDKey.leftCommand.rawValue)
+        let shift = UInt64(HIDKey.leftShift.rawValue)
+        // ⌘A from the window: the modifier is held down on its own, which XCUITest cannot do.
+        try await session.sendKey(.leftCommand, phase: .down)
+        try await session.sendKey(HIDKey(0x04), phase: .down)
+        try await session.sendKey(HIDKey(0x04), phase: .up)
+        try await session.sendKey(.leftCommand, phase: .up)
+        try await session.press(Keystroke(key: .escape))
+        try await session.typeText("Hi")
+        let channel = try #require(setup.opener.latest)
+        #expect(channel.sent == [
+            .key(usage: command, down: true), .key(usage: 0x04, down: true), .key(usage: 0x04, down: false), .key(usage: command, down: false),
+            .key(usage: 0x29, down: true), .key(usage: 0x29, down: false),
+            .key(usage: shift, down: true), .key(usage: 0x0B, down: true), .key(usage: 0x0B, down: false), .key(usage: shift, down: false),
+            .key(usage: 0x0C, down: true), .key(usage: 0x0C, down: false),
+        ])
+        await session.invalidate()
+    }
+
+    /// The driver cannot run in these tests: its project is missing, so reaching it fails with
+    /// that, which shows the input went to it.
+    private func expectDriverWasAsked(_ body: () async throws -> Void) async {
+        do {
+            try await body()
+            Issue.record("the driver was not asked")
+        } catch {
+            #expect(error.localizedDescription.contains("driver project is missing"), "\(error.localizedDescription)")
+        }
+    }
+
+    @Test func aKeyGoesToTheDriverWhenTheServiceFails() async throws {
+        let setup = try await setup(team: "ABCDE12345")
+        let session = try await session(setup)
+        try await session.press(Keystroke(key: .escape))
+        let channel = try #require(setup.opener.latest)
+        channel.breakConnection()
+        await expectDriverWasAsked { try await session.press(Keystroke(key: HIDKey(0x04), modifiers: .command)) }
+        #expect(channel.sent == [.key(usage: 0x29, down: true), .key(usage: 0x29, down: false)])
+        await session.invalidate()
+    }
+
+    @Test func keysGoToTheDriverWhenTheServiceDoesNotOpen() async throws {
+        let setup = try await setup(team: "ABCDE12345", opener: FakeHIDOpener(fails: true))
+        let session = try await session(setup)
+        await expectDriverWasAsked { try await session.sendKey(HIDKey(0x04), phase: .down) }
+        // A modifier alone waits for its key on the driver's route instead of failing.
+        try await session.sendKey(.leftCommand, phase: .down)
+        try await session.sendKey(.leftCommand, phase: .up)
+        await expectDriverWasAsked { try await session.typeText("hi") }
+        #expect(setup.opener.attempts == 1)
+        await session.invalidate()
+    }
+
+    @Test func textOutsideTheUSLayoutGoesToTheDriver() async throws {
+        let setup = try await setup(team: "ABCDE12345")
+        let session = try await session(setup)
+        await expectDriverWasAsked { try await session.typeText("café") }
+        #expect(setup.opener.attempts == 0)
         await session.invalidate()
     }
 
