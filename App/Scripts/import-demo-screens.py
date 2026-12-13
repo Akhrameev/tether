@@ -17,15 +17,19 @@ The JSON is either what Tether's `describe_ui` returned (`nodes` with a `rect` e
 reports for them, and the status bar's own elements (marked `systemBar`) are left out.
 
 <device> is one of iphone, ipad, duo-cover, duo-inner, pixel, watch, and <appearance> light or
-dark. For each one found this writes:
+dark. The watch has a dark shot only, as watchOS has one appearance; its PNG and JSON are the
+`en-top` screenshot and the `en-top-elements` file that Lakeside's watch UI tests keep
+(`Tools/LakesideDemo/WatchUITests`). For each device found this writes:
 
     lakeside-<device>[-landscape]-<appearance>.heic   two pixels to a point, compressed
     lakeside-<device>.json                            size in points, scale, elements
 
 The elements are the screen's top-level accessibility elements (the children of the app's node,
 or of an unlabelled container such as a scroll view),
-read from the light shot's JSON, or the dark one's when there is no light one. Lakeside's title
-is marked as a heading, as its README describes it. Needs macOS's `sips`.
+read from the light shot's JSON, or the dark one's when there is no light one. Those that reach
+beyond the screen (the rest of a list that scrolls) are left out, since the picture does not show
+them whole. Lakeside's title is marked as a heading, as its README describes it. Needs macOS's
+`sips`.
 """
 
 import json
@@ -71,6 +75,9 @@ def describe(path):
                 del node["identifier"]
         if element.get("heading"):
             node["traits"] = ["header"]
+        # XCTest names a navigation bar by its title, as an identifier; that is its label too.
+        if node["type"] == "NavigationBar" and not node.get("label") and node.get("identifier"):
+            node["label"] = node["identifier"]
         nodes.append(node)
     return nodes, tuple(data["points"])
 
@@ -99,6 +106,10 @@ def layout(described, png_size):
     elements = []
     for node in top_level(start):
         rect = node["rect"]
+        # Half a point of slack, for sizes the shot's JSON gives rounded.
+        left, top = rect["x"], rect["y"]
+        if min(left, top) < -0.5 or left + rect["width"] > width + 0.5 or top + rect["height"] > height + 0.5:
+            continue
         element = {"role": node["type"]}
         for key in ("label", "value", "identifier"):
             if node.get(key):

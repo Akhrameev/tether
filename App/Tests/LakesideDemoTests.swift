@@ -52,11 +52,8 @@ struct LakesideDemoTests {
         #expect(layout.pointSize.width > 0 && layout.pointSize.height > 0 && layout.scale >= 2)
         let pixels = screens.pixelSize(of: screen)
         #expect(pixels.width == pixels.width.rounded() && pixels.height == pixels.height.rounded())
-        guard let pictures = screens.pictures(of: screen) else {
-            // The iPad and the watch have no pictures yet; their mirrors show the test pattern.
-            #expect([.iPad, .watch].contains(screen))
-            return
-        }
+        // The watch has a dark picture only, as watchOS has one appearance; it stands for both.
+        let pictures = try #require(screens.pictures(of: screen))
         for appearance in Appearance.allCases {
             // The Duo's inner screen is held sideways: its picture is a landscape one.
             let (image, fits) = try #require(pictures.picture(for: appearance, landscape: screen == .duoInner))
