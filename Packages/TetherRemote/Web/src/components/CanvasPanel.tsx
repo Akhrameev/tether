@@ -18,6 +18,7 @@ import {
   panBy, resizeFromCorner, revealBox, sameViewport, stageMargin, toCanvas, wheelZoomFactor, zoomAbout, zoomTo,
 } from '../lib/canvas.ts';
 import type { Body, CanvasMember, DeviceShapeHint, Viewport } from '../lib/canvas.ts';
+import { foldableDisplayKind } from '../lib/frame.ts';
 import type { Connection } from '../lib/connection.ts';
 import { describeState, describeSystem, unavailabilityAdvice } from '../lib/devices.ts';
 import { InputController } from '../lib/input.ts';
@@ -707,6 +708,10 @@ const CanvasDevice = memo(function CanvasDevice({
     if (!stage || !canvas || !connection || !protocol) return undefined;
     let mounted = true;
     let input: InputController | null = null;
+    // A foldable drawn in 3D keeps the place of its open body on the canvas, closed or open: the
+    // model folds inside it, and a box that changed size as the display switched, partway through
+    // the fold, drew the turning model at another size and threw it about.
+    let openShape: DeviceShapeHint | null = null;
     const mirror: Mirror = new Mirror({
       protocol,
       connection,
@@ -728,14 +733,16 @@ const CanvasDevice = memo(function CanvasDevice({
         input?.syncDisplay();
         const { status, reason, info } = mirror;
         setView((old) => (old.status === status && old.reason === reason ? old : { status, reason }));
-        callbacks.current.onShape(id, info && info.pointWidth > 0 && status !== 'ended' && status !== 'idle'
+        const shape: DeviceShapeHint | null = info && info.pointWidth > 0 && status !== 'ended' && status !== 'idle'
           ? {
             pointWidth: info.pointWidth,
             pointHeight: info.pointHeight,
             turns: protocol.quarterTurns(mirror.orientation),
             foldable: Boolean(mirror.posture),
           }
-          : null);
+          : null;
+        if (shape?.foldable && foldableDisplayKind(shape.pointWidth, shape.pointHeight) === 'inner') openShape = shape;
+        callbacks.current.onShape(id, shape?.foldable && openShape && mirror.isModel3D ? openShape : shape);
         if (selectedRef.current) callbacks.current.onSelectedMirrorChange();
       },
     });
