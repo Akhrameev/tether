@@ -16,7 +16,7 @@ struct DeviceControlTests {
     }
 
     private func consent(in folder: URL) -> DeviceControlConsent {
-        DeviceControlConsent(storage: DeviceControlFile(url: folder.appending(path: "State/DeviceControl.json")), setupHint: "run tether control on")
+        DeviceControlConsent(storage: DeviceControlFile(url: folder.appending(path: "State/DeviceControl.json")), setupHint: "run tether control on", runnerHint: "add a team")
     }
 
     @Test func aMissingFileMeansNothingWasChosen() throws {

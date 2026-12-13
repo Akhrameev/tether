@@ -40,14 +40,19 @@ public final class DeviceControlConsent: DriverConsent, Sendable {
     /// Serializes read-modify-write, so two grants at once do not lose one.
     private let writing = Mutex(())
     public let setupHint: String
+    public let runnerHint: String
 
     /// - Parameters:
     ///   - storage: where the choices are kept.
     ///   - setupHint: the words after "This device does not support touch input" for a device
     ///     that is not set up, naming what the person does: "control is not set up; …".
-    public init(storage: any DeviceControlStorage, setupHint: String) {
+    ///   - runnerHint: the words after "This device does not support reading the UI tree" for a
+    ///     device set up for live input without a team, naming the optional step that adds the
+    ///     test runner.
+    public init(storage: any DeviceControlStorage, setupHint: String, runnerHint: String) {
         self.storage = storage
         self.setupHint = setupHint
+        self.runnerHint = runnerHint
     }
 
     // MARK: Consent
@@ -168,19 +173,37 @@ public enum DeviceControlStage: Int, CaseIterable, Comparable, Sendable {
 
 /// How a device set up for control takes its input.
 public enum DeviceControlRoute: Sendable, Equatable {
-    /// Over the device's own HID service: nothing was installed. The test runner still builds
-    /// the first time the UI tree is asked for, when a team is set.
-    case live
+    /// Over the device's own HID service, which installs nothing. `installsRunner`: a team is
+    /// known, so the test runner (for the UI tree, the foreground app and typing any text) is
+    /// being built and installed in the background; without one nothing is installed.
+    case live(installsRunner: Bool)
     /// Through Tether's test runner, built, installed and started.
     case driver
+}
+
+/// Where Tether's test runner is on a device controlled live, for the Input row and the set-up
+/// sheet's optional step.
+public enum DeviceControlRunnerState: Sendable, Equatable {
+    /// No runner: no team was given, so the UI tree, the foreground app and typing outside the
+    /// US layout are unavailable.
+    case notSetUp
+    /// It is built and starts the first time it is needed.
+    case startsOnFirstUse
+    case building
+    case starting
+    case running
+    /// Building or starting it failed; the message says why and what to do.
+    case failed(String)
 }
 
 /// Sets up control on a device whose consent was just granted, and removes it, through the
 /// device's shared session in the registry.
 public enum DeviceControlSetup {
     /// Opens a fresh session (which may control the device, as consent was granted), then opens
-    /// the device's HID service. When that opens, control is set up and nothing is installed.
-    /// Otherwise it builds the runner, starts it and reads the UI tree once. `sessionReplaced`
+    /// the device's HID service. When that opens, control is set up: with a team, the session
+    /// then builds and starts the runner in the background (`runnerState(of:in:)` follows it);
+    /// without one nothing is installed. Otherwise it builds the runner, starts it and reads
+    /// the UI tree once, which needs a team. `sessionReplaced`
     /// runs once the old session is closed and the new one open, so whoever shows the device
     /// picks up the new one; `progress` hears each stage as it begins.
     @discardableResult
@@ -202,7 +225,8 @@ public enum DeviceControlSetup {
             await progress(.connecting)
             do {
                 try await remoteHID.connect()
-                return .live
+                // Live input works now; with a team, the runner follows without holding it up.
+                return .live(installsRunner: physical.prepareDriverInBackground())
             } catch {
                 liveFailure = error
             }
@@ -222,6 +246,13 @@ public enum DeviceControlSetup {
         await progress(.checking)
         _ = try await physical.uiTree()
         return .driver
+    }
+
+    /// Where the runner is on a device whose session is open, or nil when it has none open or
+    /// is not a real device.
+    public static func runnerState(of device: DeviceDescriptor, in registry: DeviceRegistry) async -> DeviceControlRunnerState? {
+        guard let physical = await registry.openedSession(for: device.id) as? PhysicalDeviceSession else { return nil }
+        return await physical.runnerState()
     }
 
     /// Closes the device's session, which stops its runner, so the next session follows consent

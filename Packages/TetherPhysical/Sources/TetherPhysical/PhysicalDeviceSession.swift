@@ -62,6 +62,10 @@ public final class PhysicalDeviceSession: DeviceSession {
         var orientationSubscribers = 0
         var orientationPoll: Task<Void, Never>?
         var simulatedLocation: GeoLocation?
+        /// Building and starting the runner after live set-up (`prepareDriverInBackground`).
+        var driverPreparation: Task<Void, Never>?
+        /// Why that failed, in full: the driver's own status keeps only a short reason.
+        var driverPreparationFailure: String?
         var invalidated = false
     }
 
@@ -177,7 +181,10 @@ public final class PhysicalDeviceSession: DeviceSession {
             deviceCtl: deviceCtl,
             driver: driver,
             remoteHID: remoteHID,
-            driverSetupHint: backend.options.driverPolicy.setupHint,
+            // A device set up for live input without a team lacks only the runner: name the
+            // optional step that adds it, not set-up as a whole.
+            driverSetupHint: remoteHID != nil && driver == nil
+                ? backend.options.driverPolicy.runnerHint : backend.options.driverPolicy.setupHint,
             displayInfo: info,
             orientation: orientation,
             captureDisplay: capture,
@@ -459,6 +466,54 @@ public final class PhysicalDeviceSession: DeviceSession {
     /// Whether input may go over the device's HID service: the person allowed control and the
     /// device offers the service.
     public var hasLiveInput: Bool { remoteHID != nil }
+
+    /// Builds the runner and starts it on the device without waiting, so the UI tree, the
+    /// foreground app and typing any text are ready when first asked for, while live input
+    /// carries on. For a device just set up for live input with a team. Returns false, and
+    /// does nothing, when the session has no driver (no team). `runnerState()` and
+    /// `diagnostics()` follow it.
+    @discardableResult
+    public func prepareDriverInBackground() -> Bool {
+        guard let driver else { return false }
+        let name = device.name
+        let task = Task { [weak self] in
+            do {
+                // Always build: the team or prefix may have changed since the last build.
+                try await driver.build()
+                try Task.checkCancellation()
+                _ = try await driver.ensureRunning()
+            } catch is CancellationError {
+            } catch {
+                guard !Task.isCancelled else { return }
+                Self.logger.notice("The test runner for \(name, privacy: .public) did not start: \(error.localizedDescription, privacy: .public)")
+                self?.state.withLock { $0.driverPreparationFailure = error.localizedDescription }
+            }
+        }
+        let earlier = state.withLock { state -> Task<Void, Never>? in
+            defer {
+                state.driverPreparation = task
+                state.driverPreparationFailure = nil
+            }
+            return state.driverPreparation
+        }
+        earlier?.cancel()
+        return true
+    }
+
+    /// Where the runner is: nil without live input (the runner is then the only route and set-up
+    /// waits for it), `.notSetUp` without a team.
+    public func runnerState() async -> DeviceControlRunnerState? {
+        guard remoteHID != nil else { return nil }
+        guard let driver else { return .notSetUp }
+        let failure = state.withLock { $0.driverPreparationFailure }
+        switch await driver.status {
+        case .running: return .running
+        case .building: return .building
+        case .starting: return .starting
+        case .failed(let reason): return .failed(failure ?? reason)
+        case .stopped: return failure.map(DeviceControlRunnerState.failed) ?? .startsOnFirstUse
+        }
+    }
 
     /// Opens the device's HID service now rather than on the first input, and returns the Input
     /// row's status. Sends nothing.
@@ -967,13 +1022,17 @@ public final class PhysicalDeviceSession: DeviceSession {
         var parts: [String] = []
         if let remoteHID { parts.append(remoteHID.status) }
         if let driver {
+            let failure = state.withLock { $0.driverPreparationFailure }
             switch await driver.status {
             case .running: parts.append("Ready · XCUITest driver")
             case .building: parts.append("Building the input driver")
             case .starting: parts.append("Starting the input driver")
-            case .stopped: parts.append("The input driver starts on first use")
-            case .failed(let reason): parts.append("Input driver failed: \(reason)")
+            case .stopped:
+                parts.append(failure.map { "Input driver failed: \($0)" } ?? "The input driver starts on first use")
+            case .failed(let reason): parts.append("Input driver failed: \(failure ?? reason)")
             }
+        } else if remoteHID != nil {
+            parts.append("No test runner: add a team for the UI tree")
         }
         let input = parts.isEmpty ? "Not available" : parts.joined(separator: "; ")
         return SessionDiagnostics(
@@ -1047,6 +1106,10 @@ public final class PhysicalDeviceSession: DeviceSession {
             return state.orientationPoll
         }
         poll?.cancel()
+        state.withLock { state in
+            state.driverPreparation?.cancel()
+            state.driverPreparation = nil
+        }
         orientations.finish()
         let following = mirror.withLock { mirror -> Task<Void, Never>? in
             mirror.invalidated = true

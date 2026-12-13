@@ -67,6 +67,7 @@ struct DaemonPhysicalDevicesTests {
         // Nothing is set up until `tether control on` names a device.
         #expect(physical.consent.deviceIDs.isEmpty)
         #expect(physical.consent.setupHint.contains("tether control on"))
+        #expect(physical.consent.runnerHint.contains("--team"))
     }
 
     @Test func aDaemonSomeoneWatchesAsksForTheCameraAndListsEveryRealDevice() throws {

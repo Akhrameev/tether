@@ -47,6 +47,16 @@ public struct PhysicalBackendOptions: Sendable {
                 "it needs the Tether input driver installed on the device; set \(DriverConfiguration.teamVariable) and allow the driver"
             }
         }
+
+        /// What an agent is told when the UI tree, the foreground app or typing outside the US
+        /// layout is asked for on a device that takes live input but has no test runner,
+        /// because no team was given when control was set up.
+        var runnerHint: String {
+            switch self {
+            case .consented(let consent): consent.runnerHint
+            case .never, .simulatorsOnly, .onDemand: setupHint
+            }
+        }
     }
 
     public enum MirrorPolicy: Sendable, Hashable {
@@ -85,6 +95,10 @@ public protocol DriverConsent: Sendable {
     /// The words after "This device does not support touch input" for a device without
     /// consent, naming what the person does to give it: "control is not set up; …".
     var setupHint: String { get }
+    /// The words after "This device does not support reading the UI tree" for a device set up
+    /// for live input without a signing team, naming the optional step that adds the test
+    /// runner: "it needs Tether's test runner, which is not set up; …".
+    var runnerHint: String { get }
 }
 
 /// Physical iPhones and iPads, through `xcrun devicectl` and an XCUITest driver.

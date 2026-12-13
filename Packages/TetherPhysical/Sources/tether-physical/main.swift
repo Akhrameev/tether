@@ -478,6 +478,7 @@ func driverCommand(_ sub: String, arguments: Arguments, client: DriverClient, ca
 struct CommandLineConsent: DriverConsent {
     func allowsDriver(onDeviceWithUDID udid: String) -> Bool { true }
     var setupHint: String { "" }
+    var runnerHint: String { "the live commands never use the test runner" }
 }
 
 /// `live …`: input over the device's HID service only. The driver is kept off (no team), so a

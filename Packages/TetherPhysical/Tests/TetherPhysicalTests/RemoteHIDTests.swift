@@ -399,6 +399,8 @@ struct LiveInputSessionTests {
         "com.apple.coredevice.feature.remote.hid.keyboard",
     ]
 
+    static let missingProject = URL(filePath: "/nonexistent/TetherDriver.xcodeproj")
+
     private struct Setup {
         let backend: PhysicalDeviceBackend
         let consent: DeviceControlConsent
@@ -408,12 +410,17 @@ struct LiveInputSessionTests {
 
     private func setup(consents: Bool = true, team: String? = nil, opener: FakeHIDOpener = FakeHIDOpener()) async throws -> Setup {
         let folder = FileManager.default.temporaryDirectory.appending(path: "LiveInputTests-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let consent = DeviceControlConsent(storage: DeviceControlFile(url: folder.appending(path: "DeviceControl.json")), setupHint: "run tether control on")
+        let consent = DeviceControlConsent(
+            storage: DeviceControlFile(url: folder.appending(path: "DeviceControl.json")), setupHint: "run tether control on",
+            runnerHint: "it needs Tether's test runner; run tether control on with a team"
+        )
         consent.teamID = team
         let fake = ConnectionSwitchTests.FakeDeviceCtl(transport: "wired", features: Self.features, tunnelAddress: "fd00::1")
         let backend = PhysicalDeviceBackend(
             options: PhysicalBackendOptions(
-                driverPolicy: .consented(consent), driverConfiguration: { consent.configuration(projectURL: nil, environment: [:]) },
+                driverPolicy: .consented(consent), // A project that is not there, so a runner build fails at once instead of
+                // running xcodebuild.
+                driverConfiguration: { consent.configuration(projectURL: Self.missingProject, environment: [:]) },
                 pollInterval: .seconds(3600), mirror: .screenshots
             ),
             deviceCtl: DeviceCtl(runner: fake.runner),
@@ -471,7 +478,7 @@ struct LiveInputSessionTests {
 
         try await session.tap(at: middle)
         #expect(channel.frames.count == 4)
-        #expect(await session.diagnostics().input == "Live · CoreDevice HID")
+        #expect(await session.diagnostics().input == "Live · CoreDevice HID; No test runner: add a team for the UI tree")
         await session.invalidate()
         #expect(channel.isInvalidated)
     }
@@ -534,9 +541,58 @@ struct LiveInputSessionTests {
         let device = try #require(try await setup.backend.devices().first)
         let stages = Mutex<[DeviceControlStage]>([])
         let route = try await DeviceControlSetup.setUp(device, in: registry, progress: { stage in stages.withLock { $0.append(stage) } })
-        #expect(route == .live)
+        #expect(route == .live(installsRunner: false))
         #expect(stages.withLock { $0 } == [.connecting])
         #expect(setup.opener.attempts == 1)
+        #expect(await DeviceControlSetup.runnerState(of: device, in: registry) == .notSetUp)
+        await registry.closeSession(for: device.id)
+        #expect(await DeviceControlSetup.runnerState(of: device, in: registry) == nil)
+    }
+
+    @Test func withoutATeamTheRunnersToolsFailAtOnceNamingTheOptionalStep() async throws {
+        let setup = try await setup()
+        let session = try await session(setup)
+        let reads: [@Sendable () async throws -> Void] = [
+            { _ = try await session.uiTree() }, { _ = try await session.foregroundApp() }, { try await session.typeText("é") },
+        ]
+        for read in reads {
+            do {
+                try await read()
+                Issue.record("read without the runner")
+            } catch {
+                #expect(error.localizedDescription.contains("run tether control on with a team"))
+            }
+        }
+        #expect(setup.opener.attempts <= 1)
+        #expect(await session.runnerState() == .notSetUp)
+        #expect(await session.diagnostics().input?.contains("No test runner") == true)
+        await session.invalidate()
+    }
+
+    @Test func withATeamSettingUpInstallsTheRunnerInTheBackground() async throws {
+        let setup = try await setup(team: "ABCDE12345")
+        let registry = DeviceRegistry(backends: [setup.backend])
+        _ = await registry.refresh()
+        let device = try #require(try await setup.backend.devices().first)
+        let route = try await DeviceControlSetup.setUp(device, in: registry)
+        #expect(route == .live(installsRunner: true))
+        // The build fails here (no project); the failure is kept for the sheet and the Input row
+        // while live input carries on.
+        var state: DeviceControlRunnerState?
+        for _ in 0..<200 {
+            state = await DeviceControlSetup.runnerState(of: device, in: registry)
+            if case .failed = state { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard case .failed(let message) = state else {
+            Issue.record("expected the runner to fail, got \(String(describing: state))")
+            return
+        }
+        #expect(message.contains("driver project is missing"))
+        let session = try #require(await registry.openedSession(for: device.id) as? PhysicalDeviceSession)
+        let input = await session.diagnostics().input ?? ""
+        #expect(input.contains("CoreDevice HID") && input.contains("driver project is missing"))
+        try await session.tap(at: CGPoint(x: 10, y: 10))
         await registry.closeSession(for: device.id)
     }
 

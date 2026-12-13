@@ -26,10 +26,15 @@ final class DaemonPhysicalDevices: Sendable {
     /// What a device without consent tells an agent or the browser page.
     static let setupHint =
         "control is not set up: run `tether control on <device>` to allow Tether to control it"
+    /// What a device controlled live without a team tells an agent asking for the UI tree, the
+    /// foreground app or typing outside the US layout.
+    static let runnerHint =
+        "it needs Tether's test runner, which is set up only with your Apple developer team: run `tether control on <device> --team <team ID>`"
 
     init(state: URL, options: DaemonOptions, interactive: Bool, project: DriverProjectCopy? = DaemonPhysicalDevices.carriedProject()) {
         let consent = DeviceControlConsent(
-            storage: DeviceControlFile(url: state.appending(path: "DeviceControl.json")), setupHint: Self.setupHint
+            storage: DeviceControlFile(url: state.appending(path: "DeviceControl.json")), setupHint: Self.setupHint,
+            runnerHint: Self.runnerHint
         )
         let project = project.map {
             DriverProjectCopy(source: $0.source, destination: state.appending(path: "DriverProject", directoryHint: .isDirectory), version: $0.version)

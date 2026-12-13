@@ -14,6 +14,7 @@ private final class Consents: DriverConsent {
 
     func allowsDriver(onDeviceWithUDID udid: String) -> Bool { udids.withLock { $0.contains(udid) } }
     var setupHint: String { "control is not set up; open Tether and choose Set Up Control… on this device" }
+    var runnerHint: String { "it needs Tether's test runner; open Tether, choose Control Settings… and add your team" }
 }
 
 @Suite("Driver consent")
@@ -65,6 +66,8 @@ struct DriverConsentPolicyTests {
     @Test func agentsAreToldHowToSetControlUp() {
         let consented = PhysicalBackendOptions.DriverPolicy.consented(Consents())
         #expect(consented.setupHint.contains("Set Up Control…"))
+        #expect(consented.runnerHint.contains("Control Settings…"))
+        #expect(PhysicalBackendOptions.DriverPolicy.never.runnerHint == PhysicalBackendOptions.DriverPolicy.never.setupHint)
         // The command-line tools keep naming their environment variable.
         #expect(PhysicalBackendOptions.DriverPolicy.never.setupHint.contains(DriverConfiguration.teamVariable))
     }
