@@ -23,7 +23,7 @@
 #   SCENE=hinge OUT=/tmp/clips TETHER_APP=/path/Tether.app Tools/LakesideDemo/record.sh
 #
 # What it does:
-#   1. Builds Lakeside, compiles Tools/NotesDemo's helper.swift and this folder's
+#   1. Builds Lakeside, compiles this folder's window-helper.swift,
 #      film-window.swift and film-helper.swift, and builds the Debug app (into a private derived
 #      data folder) unless TETHER_APP names one already built.
 #   2. Creates the simulators it needs (TetherTest-LakesideFilm, an iPhone 17 on the newest iOS
@@ -494,7 +494,7 @@ fi
 mkdir -p "$WORK"
 say "Building Lakeside and the helpers"
 "$repo/Scripts/heavy.sh" "$here/build-ios.sh" "$WORK/ios" >/dev/null
-xcrun swiftc -O -o "$WORK/helper" "$repo/Tools/NotesDemo/helper.swift"
+xcrun swiftc -O -o "$WORK/helper" "$repo/Tools/LakesideDemo/window-helper.swift"
 xcrun swiftc -O -parse-as-library -o "$WORK/film-window" "$here/film-window.swift"
 xcrun swiftc -O -o "$WORK/film-helper" "$here/film-helper.swift"
 

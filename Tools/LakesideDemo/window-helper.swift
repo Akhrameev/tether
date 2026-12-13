@@ -1,13 +1,13 @@
 // Small Mac-side helpers for record.sh, compiled once per run:
 //
-//   helper window-id <pid>
+//   window-helper window-id <pid>
 //       Prints "<window id> <x> <y> <width> <height>" (points, top-left origin) for the largest
 //       ordinary window of that process, for `screencapture -l`. Reading window numbers, owners
 //       and frames needs no Screen Recording permission (only titles do, and they are not read).
 //       Exits 1 while the process has no such window.
 //
-//   helper prefs-save <domain> <file.plist>
-//   helper prefs-restore <domain> <file.plist>
+//   window-helper prefs-save <domain> <file.plist>
+//   window-helper prefs-restore <domain> <file.plist>
 //       Saves an app's preferences, then puts every key back as it was: keys the run added are
 //       removed, keys it changed get their old value. The Debug build of Tether keeps its own
 //       preferences (selection, window frames, connected agents); the demo run should leave a

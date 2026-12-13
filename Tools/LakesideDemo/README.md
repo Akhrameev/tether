@@ -609,7 +609,7 @@ script puts the Debug app's preferences back as they were when it ends.
 
 `film-window.swift` makes the film from screenshots of the window, up to thirty a second, rather
 than from a capture stream: while a stream films a window, macOS draws a sharing badge over its
-close, minimize and zoom buttons. The script also uses `Tools/NotesDemo/helper.swift`. The process
+close, minimize and zoom buttons. `window-helper.swift` finds Tether's window and saves and restores the Debug app's preferences. The process
 running it needs Screen Recording and Accessibility permission, and ffmpeg with libx264, cwebp and
 img2webp (Homebrew's `ffmpeg` and `webp`).
 
