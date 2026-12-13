@@ -2,7 +2,8 @@
 # The release already carries the archive `Tools/tether-distribution/package.sh` made
 # (`tether-cli-tether-<version>.tgz`); this job uploads that exact file, so npm and Homebrew get the
 # same bytes. npm trusts this workflow through trusted publishing (OpenID Connect), configured on
-# the package's settings page on npmjs.com, so no token is stored anywhere.
+# the package's settings page on npmjs.com, so no token is stored anywhere. That grant only stages
+# a version: it is published once an owner approves it on npmjs.com.
 name: npm
 
 on:
@@ -56,4 +57,6 @@ jobs:
             echo "@tether-cli/tether $version is already on npm."
             exit 0
           fi
-          npm publish "$archive" --access public --registry https://registry.npmjs.org/
+          # The trusted publisher may only stage: an owner approves the version on npmjs.com with
+          # their passkey before it is published.
+          npm stage publish "$archive" --access public --registry https://registry.npmjs.org/
