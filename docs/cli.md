@@ -20,6 +20,7 @@ tether permissions grant notifications com.example.app
 tether camera placeholder                     # animated test pattern, mirror mode, or movie capture
 tether ca-debug color-blended on              # Core Animation debug overlays & memory warnings
 tether add-media photo.png                    # import photos/videos into Photos or Android's gallery
+tether clipboard get | pbcopy                 # the device's pasteboard text; `set` or `send` writes it
 tether fold half-open                         # an iPhone Duo simulator
 tether device-settings set appearance dark    # appearance, text size, accessibility options
 tether location set 51.5007 -0.1246           # or play a route, then clear
@@ -47,6 +48,14 @@ lists the tools, `tether tools <tool>` shows one with its arguments and `tether 
 key=value …` runs any of them by name. Exit statuses tell a failed tool (1) from Tether not running
 (3), from a person declining an approval (4) and from nobody being there to approve (7), so a
 script can stop instead of retrying.
+
+## The device's clipboard
+
+A device's pasteboard is its own. `tether clipboard get` prints its text (nothing, and a note on
+stderr, when it holds none), `tether clipboard set <text>` (or `--stdin`, `--file <path>`) puts
+text on it without pasting, and `tether clipboard send` puts the Mac's clipboard there. Reading
+asks the first time, since a real device's pasteboard may hold a password; writing asks every
+time. [Devices](devices.md#the-clipboard) says how each kind of device is reached.
 
 ## Controlling a real iPhone or iPad without the app
 

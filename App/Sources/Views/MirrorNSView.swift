@@ -16,6 +16,8 @@ final class MirrorNSView: NSView {
         var canMultiTouch = false
         /// A watch: the scroll wheel and ⌘↑/⌘↓ turn the Digital Crown; ⌥-scroll still drags.
         var hasDigitalCrown = false
+        /// The device takes keys: Edit ▸ Cut, Copy and Paste press them on it.
+        var canType = false
         var isCompact = false
         /// Bumped to ask the compact window to fit the device at `zoom`.
         var compactResizeRequest = 0
@@ -54,7 +56,7 @@ final class MirrorNSView: NSView {
     var onControl: ((FrameClick) -> Void)?
     /// The help tag for a button of the drawn device, shown while the pointer is over it.
     var controlHelp: ((FrameControl) -> String)?
-    var onPaste: ((String) -> Void)?
+    /// Edit ▸ Copy on a device that takes no keys: copies the screen instead.
     var onCopy: (() -> Void)?
     var onScaleChange: ((CGFloat) -> Void)?
     var onZoomBeyondFitChange: ((Bool) -> Void)?
@@ -1466,6 +1468,10 @@ final class MirrorNSView: NSView {
             copy(nil)
             return
         }
+        if command, event.charactersIgnoringModifiers?.lowercased() == "x" {
+            cut(nil)
+            return
+        }
         // The device repeats held keys itself.
         guard !event.isARepeat, let key = KeyCodeMap.hidKey(forKeyCode: event.keyCode) else { return }
         heldKeys.insert(key)
@@ -1492,16 +1498,44 @@ final class MirrorNSView: NSView {
         }
     }
 
-    /// Edit ▸ Paste (⌘V) types the Mac clipboard's text on the device.
+    // Edit ▸ Cut, Copy and Paste (⌘X, ⌘C, ⌘V) press the same shortcut on the device, so text is
+    // cut, copied and pasted there, on the device's own pasteboard, as a person holding it would.
+    // Edit ▸ Send Clipboard and Get Clipboard move text between the Mac's clipboard and the
+    // device's pasteboard, and Copy Screen (⌃⌘C) copies the screen as an image.
+
     @objc func paste(_ sender: Any?) {
-        guard let text = NSPasteboard.general.string(forType: .string) else { return }
-        onPaste?(text)
+        pressEditShortcut(Self.vKey)
     }
 
-    /// Edit ▸ Copy (⌘C) copies the screen as an image.
+    /// On a device that takes no keys, copies the screen as an image instead.
     @objc func copy(_ sender: Any?) {
-        onCopy?()
+        if !pressEditShortcut(Self.cKey) { onCopy?() }
     }
+
+    @objc func cut(_ sender: Any?) {
+        pressEditShortcut(Self.xKey)
+    }
+
+    /// Presses ⌘ and `key` on the device; ⌘ only when it is not held down already (it is when
+    /// the shortcut was typed, as the press of ⌘ reached the device too, and not when the item
+    /// was chosen with the mouse). Returns false when the device takes no keys.
+    @discardableResult
+    private func pressEditShortcut(_ key: HIDKey) -> Bool {
+        guard configuration.canType, let onInput else { return false }
+        let holdsCommand = heldKeys.contains(Self.leftCommandKey) || heldKeys.contains(Self.rightCommandKey)
+        if !holdsCommand { onInput(.key(Self.leftCommandKey, .down)) }
+        onInput(.key(key, .down))
+        onInput(.key(key, .up))
+        if !holdsCommand { onInput(.key(Self.leftCommandKey, .up)) }
+        return true
+    }
+
+    // USB HID keyboard usages.
+    private static let cKey = HIDKey(0x06)
+    private static let vKey = HIDKey(0x19)
+    private static let xKey = HIDKey(0x1B)
+    private static let leftCommandKey = HIDKey(0xE3)
+    private static let rightCommandKey = HIDKey(0xE7)
 
     override func resignFirstResponder() -> Bool {
         releaseHeldInput()

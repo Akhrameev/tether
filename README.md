@@ -141,7 +141,8 @@ approvals are asked in a terminal.
   graphics (`tether watch`), framed too, with a toolbar, a device list, an inspector, clicks,
   scrolling, typing, zoom and recording.
 - Click to tap, drag to swipe, pinch with two fingers, type with the Mac's keyboard (Capture
-  Keyboard sends every key, shortcuts included, to the device).
+  Keyboard sends every key, shortcuts included, to the device). Command-C, X and V copy and paste
+  on the device; Send Clipboard and Get Clipboard move text between it and the Mac.
 - Drag up from the bottom edge of an iPhone or iPad simulator's mirror to go Home, including
   from the bottom of the iPhone Duo's inner display.
 - Home, lock, volume, Siri and the app switcher; the Digital Crown and side button on Apple Watch
@@ -287,6 +288,7 @@ the top of this page shows a simulator made for it, running the same sample app.
 | Web view tools and Web Inspector | Yes | No | No | No |
 | View Inspector | Views and constraints, or accessibility elements | Accessibility elements, after Set Up Control… | Accessibility elements | Accessibility elements |
 | An app's files | Yes | No | Debuggable apps | Debuggable apps |
+| Send and Get Clipboard | Yes | Yes | Yes | Yes |
 
 [Devices: what works where](docs/devices.md) has the particulars of every cell. Each kind of device
 can also be used from another machine, through `tether tunnel`.

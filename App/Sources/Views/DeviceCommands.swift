@@ -17,7 +17,7 @@ enum InspectorShortcut {
     }
 }
 
-/// The Device menu, Edit ▸ Copy Screen and the View menu's zoom and inspector items. They act on
+/// The Device menu, Edit ▸ Copy Screen, Send Clipboard and Get Clipboard, and the View menu's zoom and inspector items. They act on
 /// the key window's device and zoom.
 struct DeviceCommands: Commands {
     let model: AppModel
@@ -213,6 +213,15 @@ struct DeviceCommands: Commands {
             }
             .menuShortcut(.copyScreenOtherFrame)
             .disabled(mirror?.canCaptureScreen != true)
+            Divider()
+            // ⌘C and ⌘V copy and paste on the device, with its own pasteboard; these two move
+            // text between that pasteboard and the Mac's clipboard, as in Xcode's Device Hub.
+            Button("Send Clipboard") { mirror?.sendClipboard() }
+                .menuShortcut(.sendClipboard)
+                .disabled(mirror?.canTransferClipboard != true)
+            Button("Get Clipboard") { mirror?.getClipboard() }
+                .menuShortcut(.getClipboard)
+                .disabled(mirror?.canTransferClipboard != true)
         }
 
         CommandGroup(after: .textEditing) {

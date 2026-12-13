@@ -269,6 +269,7 @@ struct MirrorDrawingPreferences: DynamicProperty {
             showsTouches: showsTouches,
             canMultiTouch: mirror.canMultiTouch,
             hasDigitalCrown: mirror.hasDigitalCrown,
+            canType: mirror.canType,
             placeholderDisplaySize: mirror.device.placeholderScreenSize,
             shortcutPolicy: KeyboardCapturePolicy(rawValue: shortcutPolicy) ?? .default,
             designOverlay: designTools.map { designOverlay($0, pixelsPerPoint: mirror.displayInfo.map { CGFloat($0.scale) } ?? 3) }
@@ -306,7 +307,6 @@ extension MirrorNSView {
         onInput = { [weak mirror] in mirror?.send($0) }
         onControl = { [weak mirror] in mirror?.click($0) }
         controlHelp = { [weak mirror] control in mirror.map { control.help(on: $0.device) } ?? control.title }
-        onPaste = { [weak mirror] in mirror?.pasteText($0) }
         onCopy = { [weak mirror] in mirror?.copyScreen() }
         acceptsAppDrop = { [weak mirror] urls in mirror?.acceptsAppDrop(urls) == true }
         onDropApps = { [weak mirror] urls in mirror?.installDroppedApps(urls) }

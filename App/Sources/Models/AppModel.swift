@@ -306,7 +306,8 @@ final class AppModel {
             device: device,
             registry: environment.registry,
             recorder: environment.recording,
-            copiesScreenshotsToClipboard: { environment.copiesScreenshotsToClipboard() }
+            copiesScreenshotsToClipboard: { environment.copiesScreenshotsToClipboard() },
+            clipboard: environment.clipboard
         )
         mirror.recordingDidChange(recordings[device.id])
         return mirror

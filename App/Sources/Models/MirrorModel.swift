@@ -66,13 +66,17 @@ final class MirrorModel {
 
     /// Read each time a screenshot is saved.
     private let copiesScreenshotsToClipboard: @MainActor () -> Bool
+    /// What Send Clipboard reads and Get Clipboard writes.
+    private let clipboard: any TextClipboard
 
     init(
         device: DeviceDescriptor,
         registry: DeviceRegistry,
         recorder: (any RecordingService)? = nil,
-        copiesScreenshotsToClipboard: @escaping @MainActor () -> Bool = { false }
+        copiesScreenshotsToClipboard: @escaping @MainActor () -> Bool = { false },
+        clipboard: (any TextClipboard)? = nil
     ) {
+        self.clipboard = clipboard ?? MemoryClipboard()
         self.deviceID = device.id
         self.device = device
         self.registry = registry
@@ -298,10 +302,45 @@ final class MirrorModel {
             : "This device doesn’t accept input."
     }
 
-    /// Types the Mac clipboard's text.
-    func pasteText(_ text: String) {
-        guard !text.isEmpty, capabilities.contains(.keyboard) else { return }
-        input?.send(.text(text))
+    /// Send Clipboard and Get Clipboard work on any connected device; one without a pasteboard
+    /// says so when asked.
+    var canTransferClipboard: Bool { session != nil }
+
+    /// Edit ▸ Send Clipboard: puts the Mac clipboard's text on the device's pasteboard, so that
+    /// pasting on the device pastes it.
+    func sendClipboard() {
+        guard let session else { return }
+        let clipboard = clipboard
+        Task {
+            do {
+                switch try await ClipboardTransfer.send(from: clipboard, to: session) {
+                case .nothingToSend:
+                    show(Notice(title: "Nothing to Send", message: "The Mac’s clipboard holds no text.", isError: true))
+                default:
+                    show(Notice(title: "Clipboard Sent", message: "Paste on \(device.name) to use it."))
+                }
+            } catch {
+                show(Notice(title: "Could not send the clipboard", message: error.localizedDescription, isError: true))
+            }
+        }
+    }
+
+    /// Edit ▸ Get Clipboard: puts the text on the device's pasteboard on the Mac's clipboard.
+    func getClipboard() {
+        guard let session else { return }
+        let clipboard = clipboard
+        Task {
+            do {
+                switch try await ClipboardTransfer.receive(from: session, into: clipboard) {
+                case .nothingToReceive:
+                    show(Notice(title: "Nothing to Get", message: "\(device.name)’s pasteboard holds no text.", isError: true))
+                default:
+                    show(Notice(title: "Clipboard Received", message: "Paste on this Mac to use it."))
+                }
+            } catch {
+                show(Notice(title: "Could not get the clipboard", message: error.localizedDescription, isError: true))
+            }
+        }
     }
 
     /// Types `text` and returns why it failed, if it did.

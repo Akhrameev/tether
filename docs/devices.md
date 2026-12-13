@@ -25,6 +25,29 @@ sections below it say how simulators, emulators and foldables are managed.
 | Web view tools and Web Inspector | Yes | No | No | No |
 | View Inspector | Views and constraints of apps Tether relaunches for inspection, or that include LookinServer; accessibility elements of others; in the browser page, apps that include LookinServer and accessibility elements | Accessibility elements, once control is set up | Accessibility elements | Accessibility elements |
 | An app's files | Yes | No | Debuggable apps | Debuggable apps |
+| Send and Get Clipboard (below) | Yes (Xcode may also sync the pasteboard with the Mac's) | Yes, with nothing installed | Yes | Yes, through Tether's ADB agent |
+
+## The clipboard
+
+A device's pasteboard is its own. While the mirror has the keyboard, Command-C, Command-X and
+Command-V reach the device as keystrokes, so copy and paste work within the device as they do on it.
+On a device Tether cannot type on, Command-C copies the screen as an image instead, as **Edit ▸ Copy
+Screen** always does. **Edit ▸ Send Clipboard** (Option-Command-V) puts the text on the Mac's
+clipboard on the device's pasteboard, without pasting it, and **Edit ▸ Get Clipboard**
+(Option-Command-C) puts the text on the device's pasteboard on the Mac's clipboard. Only text moves.
+
+| | How Tether reaches the pasteboard |
+| --- | --- |
+| iOS simulator | `devicectl device pasteboard copy` and `paste` |
+| Real iPhone or iPad | The same, over CoreDevice's connection: no runner and no Set Up Control… |
+| Android emulator | The emulator's gRPC `setClipboard` and `getClipboard` |
+| Real Android device | Tether's ADB agent, as the shell user |
+
+Agents use `paste_text` with `insert` false to write it and `get_pasteboard` to read it; the first
+read asks you, since a real device's pasteboard may hold a password. From a shell,
+`tether clipboard get`, `tether clipboard set <text>` and `tether clipboard send` (the Mac's
+clipboard) do the same. The browser page has **Send Clipboard** and **Get Clipboard** in More
+Actions, which use the browser's clipboard, and the clipboard of the computer it runs on.
 
 ## Real iPhones and iPads
 

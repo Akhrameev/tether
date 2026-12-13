@@ -38,6 +38,8 @@ enum MenuShortcut: CaseIterable {
     // Edit
     case copyScreen
     case copyScreenOtherFrame
+    case sendClipboard
+    case getClipboard
     case filterDevices
     // View
     case zoomIn
@@ -74,6 +76,9 @@ enum MenuShortcut: CaseIterable {
         case .showDesign: KeyboardShortcut("h", modifiers: [.command, .control])
         case .copyScreen: KeyboardShortcut("c", modifiers: [.command, .control])
         case .copyScreenOtherFrame: KeyboardShortcut("c", modifiers: [.command, .control, .option])
+        // Beside ⌘V and ⌘C, which paste and copy on the device itself.
+        case .sendClipboard: KeyboardShortcut("v", modifiers: [.command, .option])
+        case .getClipboard: KeyboardShortcut("c", modifiers: [.command, .option])
         case .filterDevices: KeyboardShortcut("f", modifiers: .command)
         case .zoomIn: KeyboardShortcut("=", modifiers: .command)
         case .zoomOut: KeyboardShortcut("-", modifiers: .command)

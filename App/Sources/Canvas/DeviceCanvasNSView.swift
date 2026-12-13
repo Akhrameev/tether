@@ -645,7 +645,6 @@ extension DeviceCanvasNSView {
                 } else {
                     mirrorView.onInput = nil
                     mirrorView.onControl = nil
-                    mirrorView.onPaste = nil
                     mirrorView.onCopy = nil
                     mirrorView.acceptsAppDrop = nil
                     mirrorView.onDropApps = nil

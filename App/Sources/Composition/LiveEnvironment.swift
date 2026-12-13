@@ -162,6 +162,7 @@ func makeLiveEnvironment(secrets: SecretStorage) -> AppEnvironment {
         agentConnections: LiveAgentConnectionService.live(),
         prepareToQuit: prepareToQuit,
         allowsAutomaticClipboard: true,
+        clipboard: SystemClipboard(),
         deviceControl: DeviceControlServices(consent: consent, teams: XcodeAccountTeams(), service: control),
         loginItems: SystemLoginItemService(),
         buildCacheFolder: builds,

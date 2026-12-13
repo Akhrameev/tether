@@ -74,6 +74,9 @@ final class AppEnvironment {
     let prepareToQuit: (@Sendable () async -> Void)?
     /// False in the demo and under tests: nothing they do may reach the Mac's clipboard on its own.
     let allowsAutomaticClipboard: Bool
+    /// What Send Clipboard reads and Get Clipboard writes: the Mac's clipboard in the live app,
+    /// one held in memory in the demo and under tests.
+    let clipboard: any TextClipboard
     /// Set Up Control… for real iPhones and iPads. Nil in the demo and under tests, which never
     /// build or install the test runner.
     let deviceControl: DeviceControlServices?
@@ -126,6 +129,7 @@ final class AppEnvironment {
         agentConnections: (any AgentConnectionService)? = nil,
         prepareToQuit: (@Sendable () async -> Void)? = nil,
         allowsAutomaticClipboard: Bool = false,
+        clipboard: (any TextClipboard)? = nil,
         deviceControl: DeviceControlServices? = nil,
         loginItems: (any LoginItemService)? = nil,
         buildCacheFolder: URL? = nil,
@@ -160,6 +164,7 @@ final class AppEnvironment {
         self.agentConnections = agentConnections ?? FakeAgentConnectionService()
         self.prepareToQuit = prepareToQuit
         self.allowsAutomaticClipboard = allowsAutomaticClipboard
+        self.clipboard = clipboard ?? MemoryClipboard()
         self.deviceControl = deviceControl
         self.loginItems = loginItems ?? FakeLoginItemService()
         self.buildCacheFolder = buildCacheFolder
