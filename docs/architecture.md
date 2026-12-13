@@ -2,6 +2,8 @@
 
 This document describes Tether's architecture. It covers the host processes, the device backends, the local and remote video pipelines, the MCP server, and the build flow.
 
+For a visual overview, open [`architecture.html`](./architecture.html) in a browser. It shows the process topology, the streaming pipeline, and the tool call steps.
+
 ## Contents
 
 - [1. Overview and process topology](#1-overview-and-process-topology)
@@ -31,17 +33,20 @@ Tether runs as one of two macOS host processes. Both hosts use the same Swift pa
 All clients share the host's live [`DeviceRegistry`](../Packages/TetherCore/Sources/TetherCore/DeviceRegistry.swift) and open device sessions.
 
 ```text
-  AI Agents (Claude Code, Codex, …)            Shell / CI / Terminal Mirror
-         │  MCP over stdio                            │  MCP over Unix socket (or HTTP tunnel)
-         ▼                                            ▼
-    ┌──────────┐                                ┌────────────┐
-    │tether-mcp│  (stdio ↔ socket relay,        │ tether CLI │  (`tether watch` opens 3 sockets:
-    │  (Rust)  │   auto-starts host if needed)  │   (Rust)   │   frames, control, inspector)
-    └────┬─────┘                                └─────┬──────┘
-         └───────────────────────┬────────────────────┘
-                                 │  Unix domain socket (<state>/mcp.sock)
-  ┌──────────────────────────────▼─────────────────────────────────────────────┐
-  │                 Host Process: Tether.app  OR  tether-daemon                │
+     AI Agents (Claude Code, Codex, …)            Shell / CI / tether watch
+                  │  MCP over stdio                            │  MCP tool calls
+                  ▼                                            ▼
+     ┌─────────────────────────┐                 ┌───────────────────────────┐
+     │ tether-mcp (Rust)       │                 │ tether CLI (Rust)         │
+     │ stdio ↔ socket relay    │                 │ 1 conn/cmd; `watch` uses  │
+     │ auto-starts host        │                 │ parallel client conns     │
+     └────────────┬────────────┘                 └─────────────┬─────────────┘
+                  └─────────────────────┬──────────────────────┘
+                                        │  Unix socket (<state>/mcp.sock)
+                                        │  or HTTP tunnel
+                                        ▼
+  ┌────────────────────────────────────────────────────────────────────────────┐
+  │         Host Process: Tether.app  OR  tether-daemon (`tether serve`)       │
   │                                                                            │
   │  ┌──────────────────────┐   UniFFI traits   ┌───────────────────────────┐  │
   │  │ Rust Core (Core/)    │◄─────────────────►│ Swift Host Services       │  │
@@ -49,29 +54,35 @@ All clients share the host's live [`DeviceRegistry`](../Packages/TetherCore/Sour
   │  │   tools, locks,      │                   │ • MirrorNSView / Canvas   │  │
   │  │   approvals, builds) │                   │ • SurfaceRecorder / Buffer│  │
   │  │ • tether-net (proxy) │                   │ • ViewProbe / WebInspector│  │
-  │  │ • tether-remote      │◄──────────────────┤ • RemoteControlServer &   │  │
-  │  │   (Noise/SPAKE2/ABR) │  (TetherRemote)   │   WebClientServer / Relay │  │
-  │  └──────────────────────┘                   └──────┬──────────┬─────────┘  │
-  │                                                    │          │            │
-  │              ┌─────────────────────────────────────┘          │            │
-  │              ▼  DeviceBackends (IOSurface frames + native HID)│            │
-  │  ┌───────────────────┐ ┌────────────────────┐ ┌───────────────┴──────────┐ │
-  │  │ TetherSimulator   │ │ TetherPhysical     │ │ TetherAndroid            │ │
-  │  │ CoreSimulator /   │ │ devicectl, USB     │ │ Pure-Swift ADB, Console, │ │
-  │  │ SimulatorKit /    │ │ AVFoundation,      │ │ Emulator gRPC (MMAP),    │ │
-  │  │ dtuhidd XPC       │ │ RemoteXPC, XCUITest│ │ TetherAndroidAgent.dex   │ │
-  │  └───────────────────┘ └────────────────────┘ └──────────────────────────┘ │
-  └───────────────────────────────────────┬───────────────────────┬────────────┘
-                                          │ TCP + Bonjour         │ HTTP / HTTPS + /ws
-                                          │ (Noise KK / XXpsk3)   │ (Noise KK / XXpsk3)
-                                          ▼                       ▼
-                              ┌───────────────────────┐  ┌─────────────────────┐
-                              │ iOS Companion App     │  │ Browser SPA (React) │
-                              │ (iOS/, SwiftUI +      │  │ tether-remote-wasm  │
-                              │ AVSampleBufferDisplay │  │ WebCodecs / MJPEG + │
-                              │ Layer + Rust FFI)     │  │ WebGL2 3D foldable  │
-                              └───────────────────────┘  └─────────────────────┘
+  │  │ • tether-remote      │◄─────────────────►│ • RemoteControlServer     │  │
+  │  │   (Noise/SPAKE2/ABR) │  (TetherRemote)   │ • WebClientServer / Relay │  │
+  │  └──────────────────────┘                   └─────────────┬─────────────┘  │
+  │                                                           │                │
+  │                     DeviceBackends (IOSurface + HID)      │                │
+  │           ┌───────────────────────┬───────────────────────┴─┐              │
+  │           ▼                       ▼                         ▼              │
+  │  ┌───────────────────┐  ┌─────────────────────┐  ┌──────────────────────┐  │
+  │  │ TetherSimulator   │  │ TetherPhysical      │  │ TetherAndroid        │  │
+  │  │ CoreSimulator /   │  │ devicectl, USB      │  │ Pure-Swift ADB, gRPC │  │
+  │  │ SimulatorKit /    │  │ AVFoundation,       │  │ (MMAP), Console,     │  │
+  │  │ dtuhidd XPC       │  │ RemoteXPC, XCUITest │  │ TetherAndroidAgent   │  │
+  │  └───────────────────┘  └─────────────────────┘  └──────────────────────┘  │
+  └─────────────────────────┬──────────────────────────────┬───────────────────┘
+                            │ TCP + Bonjour                │ HTTP / HTTPS + /ws
+                            │ (Noise KK / XXpsk3)          │ (Noise KK / XXpsk3)
+                            ▼                              ▼
+              ┌───────────────────────────┐  ┌───────────────────────────┐
+              │ iOS Companion App (iOS/)  │  │ Browser SPA (React)       │
+              │ SwiftUI + Rust FFI +      │  │ tether-remote-wasm +      │
+              │ AVSampleBufferDisplayLayer│  │ WebCodecs/MJPEG + WebGL2  │
+              └───────────────────────────┘  └───────────────────────────┘
 ```
+
+The diagram shows `Tether.app`. `tether-daemon` (`tether serve`) runs the same core, backends, recorder, proxy, and browser page, with three differences:
+
+- It has no window, so it has no `MirrorNSView` or canvas. Approvals appear in the terminal.
+- It does not announce itself over Bonjour, so the iOS companion app does not find it. Remote clients use the browser page.
+- It does not run the `TetherViewProbe` client. Only the app's View Inspector window uses that client.
 
 ### Repository layout
 
@@ -167,24 +178,37 @@ Inside [`App/`](../App/Sources):
 Remote streaming uses three Rust crates (`tether-remote`, `tether-remote-ffi`, `tether-remote-wasm`), [`Packages/TetherRemote`](../Packages/TetherRemote), the browser SPA ([`Packages/TetherRemote/Web`](../Packages/TetherRemote/Web)), and the iOS app ([`iOS/`](../iOS)).
 
 ```text
-  DeviceDisplay (IOSurface, event-driven)
-        │
-        ▼
-  FramePacer (token bucket + min spacing + latest-pending slot)
-        │
-        ├── H.264: VideoEncoder (VTCompressionSession, ConstrainedHigh,
-        │          low-latency, 4:2:0, no B-frames, restingEncoder for Duo)
-        └── MJPEG: MjpegEncoder (CIContext + Lanczos, adaptive quality)
-        │
-        ▼  paced by Rust BitrateController (skips frames while send queue is full)
-  tether-remote (Rust sans-I/O framing + Noise KK / XXpsk3 ChaCha20-Poly1305)
-        │
-        ├── TCP + Bonjour (RemoteControlServer) ──► iOS App (tether-remote-ffi
-        │                                           → AVSampleBufferDisplayLayer)
-        │
-        └── HTTP/HTTPS + /ws ByteRelay          ──► Browser (tether-remote-wasm
-            (WebClientServer)                       → WebCodecs VideoDecoder or
-                                                    MJPEG → Presenter → 2D/WebGL2)
+                ┌───────────────────────────────────────────┐
+                │  DeviceDisplay (IOSurface, event-driven)  │
+                └─────────────────────┬─────────────────────┘
+                                      ▼
+                ┌───────────────────────────────────────────┐
+                │  FramePacer (token bucket + min spacing   │
+                │              + latest-pending slot)       │
+                └─────────────────────┬─────────────────────┘
+                     ┌────────────────┴────────────────┐
+                     ▼                                 ▼
+      ┌──────────────────────────────┐  ┌──────────────────────────────┐
+      │ VideoEncoder (H.264)         │  │ MjpegEncoder (fallback)      │
+      │ VTCompressionSession 4:2:0   │  │ CIContext + Lanczos JPEG     │
+      │ ConstrainedHigh, no B-frames │  │ adaptive quality 0.42–0.72   │
+      │ restingEncoder for Duo       │  │                              │
+      └──────────────┬───────────────┘  └──────────────┬───────────────┘
+                     └────────────────┬────────────────┘
+                                      │  Rust BitrateController
+                                      ▼  (skips encode if send queue full)
+                ┌───────────────────────────────────────────┐
+                │  tether-remote (Rust sans-I/O framing +   │
+                │  Noise KK / XXpsk3 ChaCha20-Poly1305)     │
+                └────┬─────────────────────────────────┬────┘
+       TCP + Bonjour │                                 │ HTTP/HTTPS + /ws
+ RemoteControlServer │                                 │ WebClientServer / Relay
+                     ▼                                 ▼
+      ┌──────────────────────────────┐  ┌──────────────────────────────┐
+      │ iOS App (tether-remote-ffi)  │  │ Browser (tether-remote-wasm) │
+      │ AVSampleBufferDisplayLayer   │  │ WebCodecs or MJPEG           │
+      │                              │  │ → Presenter → 2D / WebGL2    │
+      └──────────────────────────────┘  └──────────────────────────────┘
 ```
 
 ### Protocol and security
@@ -196,8 +220,8 @@ Remote streaming uses three Rust crates (`tether-remote`, `tether-remote-ffi`, `
   - **Pairing**: Runs SPAKE2 (Ed25519) on the 6-digit code so the code never crosses the wire. HKDF-SHA-256 mixes the shared secret and Hello transcript into a PSK for `Noise_XXpsk3_25519_ChaChaPoly_SHA256`, which exchanges long-term X25519 keys. `PairingGate` enforces cooldowns and attempt limits.
   - **Sessions**: Reconnects use `Noise_KK_25519_ChaChaPoly_SHA256` for mutual authentication and forward secrecy. The Noise prologue binds both Hello messages to block downgrade attacks.
 - **Versions ([`version.rs`](../Core/crates/tether-remote/src/version.rs))**:
-  - **v1**: Device list, H.264 stream, touch, keys, buttons, orientation.
-  - **v2**: Browser debugging tools.
+  - **v1**: Device list, video streams, input, screenshots.
+  - **v2**: Tool calls (`ListTools`, `CallTool`).
   - **v3**: Foldable posture and display-revision-scoped touches.
   - **v4**: Host-rendered 3D Duo shells (`FoldableModelFrame` + `FoldableModelAck`).
   - **v5**: MJPEG fallback and chunked media uploads.
@@ -225,7 +249,7 @@ Remote streaming uses three Rust crates (`tether-remote`, `tether-remote-ffi`, `
   - Runs `tether-remote-wasm` for end-to-end Noise encryption over `/ws`.
   - Decodes H.264 with WebCodecs `VideoDecoder`, or switches automatically to MJPEG.
   - `Presenter` fits a smooth timeline to host capture times and adds a small jitter buffer. During active touch or key input (plus 1 s after), it lowers that delay to keep control fast.
-  - Two Web Workers (`shellDecoder.ts` / `shellPng.ts`) decode 3D Duo shell PNGs off the main thread. `foldable3d.ts` warps live video onto the 3D screen mesh in WebGL2.
+  - Two Web Workers (`shellDecoder.ts`, `shellPng.ts`) decode 3D Duo shell PNGs off the main thread. `foldable3d.ts` warps live video onto the 3D screen mesh in WebGL2.
   - Hidden tabs release their stream after 10 s (`HIDDEN_RELEASE_MS`). Swapping `protocol.ts` and `transport.ts` produces a standalone static demo build.
 
 ---
@@ -240,17 +264,17 @@ Platform-independent logic lives in [`Core/`](../Core/README.md) so `Tether.app`
 
 - **Swift implements foreign traits**: Core traits cover devices (`FfiDeviceHost`, `FfiSessionHost`), approvals (`FfiApprovalHost`), handoffs (`FfiHandoffHost`), recording (`FfiRecordingHost`), and observation (`FfiServerObserver`). Optional hosts add network, Lookin, prompts, web inspector, window/app settings, browser pairing, and rolling buffer.
 - **Rust exports services**: `FfiAgentServer`, `FfiXcodeBuilder`, `FfiBuildHistory`, `FfiNetworkEngine`, accessibility audit, VoiceOver order, and crash summaries.
-- **Runtime and cancellation**: Rust runs all async work on one 4-thread Tokio runtime (`tether-core`). Dropping a Rust future cancels its Swift task. Because UniFFI does not propagate Swift cancellation into Rust, long Rust operations expose an explicit `cancel()` method.
+- **Runtime and cancellation**: Rust runs its async work on one 4-thread Tokio runtime in `tether-ffi`. The network engine has its own runtime. Dropping a Rust future cancels its Swift task. Because UniFFI does not propagate Swift cancellation into Rust, long Rust operations expose an explicit `cancel()` method.
 
 ### MCP server, `tether-mcp`, CLI and `tether watch`
 
 - **[`AgentServer`](../Core/crates/tether-core/src/server/mod.rs)** serves MCP (`rmcp`) on a Unix domain socket with one Tokio task per client and per-call cancellation. An adjacent `<socket>.state` file (mode `0600`) stores PID, start time, and on/off state.
 - **[`tether-mcp`](../Core/crates/tether-mcp/src/lib.rs)** relays agent stdio to the Unix socket. If no host runs (unless `TETHER_MCP_NO_LAUNCH=1`), it starts `Tether.app --launched-by-agent` (hidden) or `tether-daemon`.
 - **`tether` CLI and `tether tunnel`** call the same tools over the Unix socket or over HTTP from another machine. Each failure kind returns its own exit code. See [`docs/cli.md`](./cli.md).
-- **[`tether watch`](../Core/crates/tether-cli/src/watch.rs)** draws a live, interactive framed device in Kitty-protocol terminals over three separate connections:
-  1. **Frames**: Calls `watch_frame` with the last frame hash and target box size. Still screens return `"unchanged"`.
-  2. **Control**: Sends mouse taps, drags, scrolls, and keystrokes.
-  3. **Inspector**: Loads device lists and UI outlines without stalling video.
+- **[`tether watch`](../Core/crates/tether-cli/src/watch.rs)** is a CLI client that draws a live device mirror in Kitty-protocol terminals. It sends normal MCP tool calls over separate client connections to the same host socket (or `--url`) so slow calls never block video or taps:
+  1. **Frames**: Calls `watch_frame` in a loop with the last frame hash and target box size. Still screens return `"unchanged"`.
+  2. **Control**: Opens lazily for mouse taps, drags, scrolls, keystrokes, and device menu actions.
+  3. **Inspector**: Opens lazily for inspector tab queries. A `build_and_run` call uses its own temporary connection so Stop can close it to cancel the build.
 
 ### Tool execution pipeline
 
@@ -260,11 +284,11 @@ Every `tools/call` in [`Core/crates/tether-core/src/tools/`](../Core/crates/teth
   tools/call
     → 1. Validate arguments (tools/call.rs)
     → 2. Resolve target device
-    → 3. Approval gate (auto-allow safe reads; prompt user for sensitive actions)
-    → 4. DeviceLocks (fair per-device tokio::sync::Mutex; `batch` holds one turn)
-    → 5. UprightSession (rotate screenshots/trees upright; map taps back to native)
-    → 6. Run tool on DeviceSession / host (resolve @eN refs, optional UI settle)
-    → 7. Emit activity event to ServerObserver (Agent tab & v6 browser feed)
+    → 3. Approval gate (auto-allow safe reads; prompt for sensitive calls)
+    → 4. DeviceLocks (fair per-device Mutex; `batch` holds one turn)
+    → 5. UprightSession (rotate outputs upright; map taps back to native)
+    → 6. Run on DeviceSession / host (resolve @eN refs, optional settle)
+    → 7. Emit activity event to ServerObserver (Agent tab & v6 web feed)
 ```
 
 - **Human handoff (`request_user`)**: Pauses the tool and prompts the user when Face ID, a passcode, sign-in, or purchase needs a person.

@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tether architecture</title>
+<style>
+  :root {
+    --bg: #fbfbf9;
+    --surface: #ffffff;
+    --ink: #1c1d1f;
+    --muted: #5f646b;
+    --line: #d5d7da;
+    --accent: #0b6bcb;
+    --accent-soft: #e8f1fb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #141516;
+      --surface: #1d1f21;
+      --ink: #ececec;
+      --muted: #a0a5ac;
+      --line: #3a3d41;
+      --accent: #6cb2f5;
+      --accent-soft: #1b2a3a;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #141516;
+    --surface: #1d1f21;
+    --ink: #ececec;
+    --muted: #a0a5ac;
+    --line: #3a3d41;
+    --accent: #6cb2f5;
+    --accent-soft: #1b2a3a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 1000px; margin: 0 auto; padding: 48px 16px 72px; }
+  h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.25rem; margin: 56px 0 8px; }
+  p { margin: 0 0 16px; max-width: 68ch; }
+  .lede { color: var(--muted); font-size: 1.05rem; }
+  a { color: var(--accent); }
+  code { font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; }
+  figure { margin: 20px 0 0; }
+  .scroll {
+    overflow-x: auto;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  svg { display: block; width: 100%; min-width: 760px; height: auto; color: var(--ink); }
+  figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 10px; max-width: 68ch; }
+  .b { fill: var(--bg); stroke: currentColor; stroke-width: 1.2; }
+  .host { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.6; }
+  .a { fill: none; stroke: currentColor; stroke-width: 1.2; }
+  .t { font-size: 14px; font-weight: 600; fill: currentColor; text-anchor: middle; }
+  .s { font-size: 11.5px; fill: var(--muted); text-anchor: middle; }
+  .l { font-size: 11.5px; fill: var(--muted); }
+  .h { font-size: 13px; font-weight: 600; fill: var(--accent); }
+  table { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
+  .tablewrap { overflow-x: auto; margin-top: 16px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); min-width: 150px; }
+  th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+  ol.steps { list-style: none; counter-reset: step; margin: 20px 0 0; padding: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  ol.steps li {
+    counter-increment: step;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 0.92rem;
+  }
+  ol.steps li::before { content: counter(step); display: block; color: var(--accent); font-weight: 700; font-size: 0.8rem; }
+  ol.steps strong { display: block; }
+  ol.steps span { color: var(--muted); }
+  footer { margin-top: 56px; color: var(--muted); font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Tether architecture</h1>
+  <p class="lede">One host process owns the devices. Agents, the command line, the iOS app and the browser page all connect to that host. This page shows the main paths. <a href="architecture.md">How Tether works</a> has the details.</p>
+
+  <h2>Processes and connections</h2>
+  <p>The host is <code>Tether.app</code> or the headless <code>tether-daemon</code>. Both run the same Rust core and the same Swift packages. The daemon has no window and does not announce itself over Bonjour, so its remote client is the browser page.</p>
+  <figure>
+    <div class="scroll">
+      <svg viewBox="0 0 960 656" role="img" aria-label="Agents and the command line reach the host over a Unix socket. The host joins a Rust core and Swift services over UniFFI, drives three device backends, and serves the iOS app and the browser page over encrypted connections.">
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0 0 L10 5 L0 10 z" fill="currentColor"/>
+          </marker>
+        </defs>
+
+        <rect class="b" x="120" y="16" width="280" height="44" rx="8"/>
+        <text class="t" x="260" y="43">AI agents</text>
+        <rect class="b" x="560" y="16" width="280" height="44" rx="8"/>
+        <text class="t" x="700" y="43">Shell, CI, tether watch</text>
+
+        <line class="a" x1="260" y1="60" x2="260" y2="102" marker-end="url(#arrow)"/>
+        <text class="l" x="270" y="85">MCP over stdio</text>
+        <line class="a" x1="700" y1="60" x2="700" y2="102" marker-end="url(#arrow)"/>
+        <text class="l" x="710" y="85">commands</text>
+
+        <rect class="b" x="120" y="104" width="280" height="56" rx="8"/>
+        <text class="t" x="260" y="128">tether-mcp</text>
+        <text class="s" x="260" y="146">relays stdio, starts the host if needed</text>
+        <rect class="b" x="560" y="104" width="280" height="56" rx="8"/>
+        <text class="t" x="700" y="128">tether CLI</text>
+        <text class="s" x="700" y="146">same tools, one exit code per failure kind</text>
+
+        <line class="a" x1="260" y1="160" x2="260" y2="214" marker-end="url(#arrow)"/>
+        <text class="l" x="270" y="191">Unix socket</text>
+        <line class="a" x1="700" y1="160" x2="700" y2="214" marker-end="url(#arrow)"/>
+        <text class="l" x="710" y="191">Unix socket or HTTP tunnel</text>
+
+        <rect class="host" x="40" y="216" width="880" height="304" rx="12"/>
+        <text class="h" x="60" y="242">Host process: Tether.app or tether-daemon</text>
+
+        <rect class="b" x="72" y="260" width="300" height="96" rx="8"/>
+        <text class="t" x="222" y="286">Rust core</text>
+        <text class="s" x="222" y="306">tether-core: MCP server, tools, locks, approvals</text>
+        <text class="s" x="222" y="323">tether-net: capture proxy</text>
+        <text class="s" x="222" y="340">tether-remote: protocol and encryption</text>
+
+        <rect class="b" x="588" y="260" width="300" height="96" rx="8"/>
+        <text class="t" x="738" y="286">Swift host services</text>
+        <text class="s" x="738" y="306">DeviceRegistry: one session per device</text>
+        <text class="s" x="738" y="323">mirror, recorder, inspectors</text>
+        <text class="s" x="738" y="340">remote and browser servers</text>
+
+        <line class="a" x1="374" y1="308" x2="586" y2="308" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+        <text class="l" x="480" y="300" text-anchor="middle">UniFFI traits</text>
+
+        <polyline class="a" points="738,356 738,384 196,384 196,410" marker-end="url(#arrow)"/>
+        <line class="a" x1="480" y1="384" x2="480" y2="410" marker-end="url(#arrow)"/>
+        <polyline class="a" points="738,384 764,384 764,410" marker-end="url(#arrow)"/>
+        <text class="l" x="480" y="376" text-anchor="middle">frames in, input out</text>
+
+        <rect class="b" x="72" y="412" width="248" height="76" rx="8"/>
+        <text class="t" x="196" y="438">TetherSimulator</text>
+        <text class="s" x="196" y="458">CoreSimulator, SimulatorKit,</text>
+        <text class="s" x="196" y="474">guest HID service</text>
+        <rect class="b" x="356" y="412" width="248" height="76" rx="8"/>
+        <text class="t" x="480" y="438">TetherPhysical</text>
+        <text class="s" x="480" y="458">devicectl, USB screen capture,</text>
+        <text class="s" x="480" y="474">CoreDevice HID, XCUITest driver</text>
+        <rect class="b" x="640" y="412" width="248" height="76" rx="8"/>
+        <text class="t" x="764" y="438">TetherAndroid</text>
+        <text class="s" x="764" y="458">ADB protocol, emulator gRPC,</text>
+        <text class="s" x="764" y="474">on-device agent</text>
+
+        <line class="a" x1="260" y1="520" x2="260" y2="582" marker-end="url(#arrow)"/>
+        <text class="l" x="270" y="549">TCP + Bonjour</text>
+        <text class="l" x="270" y="565">Noise encryption</text>
+        <line class="a" x1="700" y1="520" x2="700" y2="582" marker-end="url(#arrow)"/>
+        <text class="l" x="710" y="549">HTTP or HTTPS + WebSocket</text>
+        <text class="l" x="710" y="565">Noise encryption</text>
+
+        <rect class="b" x="120" y="584" width="280" height="56" rx="8"/>
+        <text class="t" x="260" y="608">iOS companion app</text>
+        <text class="s" x="260" y="626">tether-remote through Swift bindings</text>
+        <rect class="b" x="560" y="584" width="280" height="56" rx="8"/>
+        <text class="t" x="700" y="608">Browser page</text>
+        <text class="s" x="700" y="626">tether-remote as WebAssembly</text>
+      </svg>
+    </div>
+    <figcaption>Every client shares the host's device list and its open device sessions. The Mac window, a recording, a browser stream and an agent's tool call all use the same session.</figcaption>
+  </figure>
+
+  <h2>Device backends</h2>
+  <p>Each backend gives the host the same two things: frames as GPU surfaces, and a way to send input.</p>
+  <div class="tablewrap">
+    <table>
+      <thead>
+        <tr><th>Device</th><th>Screen</th><th>Input</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>iOS and watchOS simulators</td><td>The simulator's own display surface. An idle screen sends no frames.</td><td>The guest HID service over XPC, or the legacy HID client on older runtimes.</td></tr>
+        <tr><td>iPhones and iPads</td><td>Live capture over USB. A screenshot loop over Wi-Fi.</td><td>CoreDevice HID with nothing installed. An optional XCUITest driver adds the UI tree and Unicode text.</td></tr>
+        <tr><td>Android emulators</td><td>gRPC screenshots over shared memory.</td><td>gRPC and the emulator console.</td></tr>
+        <tr><td>Android devices</td><td>H.264 from an on-device agent, decoded with VideoToolbox.</td><td>The agent's control stream over ADB. Plain <code>adb</code> commands are the fallback.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Remote streaming</h2>
+  <p>The host encodes a frame only when the screen changes and the link can take it.</p>
+  <figure>
+    <div class="scroll">
+      <svg viewBox="0 0 960 472" role="img" aria-label="Frames go from the device display through a pacer to an H.264 or MJPEG encoder, then through the encrypted tether-remote protocol to the iOS app or the browser page.">
+        <defs>
+          <marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0 0 L10 5 L0 10 z" fill="currentColor"/>
+          </marker>
+        </defs>
+
+        <rect class="b" x="340" y="16" width="280" height="52" rx="8"/>
+        <text class="t" x="480" y="39">DeviceDisplay</text>
+        <text class="s" x="480" y="56">GPU surfaces, sent on change</text>
+
+        <line class="a" x1="480" y1="68" x2="480" y2="102" marker-end="url(#arrow2)"/>
+        <text class="l" x="490" y="90">latest frame only</text>
+
+        <rect class="b" x="340" y="104" width="280" height="52" rx="8"/>
+        <text class="t" x="480" y="127">FramePacer</text>
+        <text class="s" x="480" y="144">rate limit, the last frame of a burst always sends</text>
+
+        <polyline class="a" points="480,156 480,176 260,176 260,198" marker-end="url(#arrow2)"/>
+        <polyline class="a" points="480,176 700,176 700,198" marker-end="url(#arrow2)"/>
+
+        <rect class="b" x="120" y="200" width="280" height="56" rx="8"/>
+        <text class="t" x="260" y="224">H.264 encoder</text>
+        <text class="s" x="260" y="242">VideoToolbox, real time, no B-frames</text>
+        <rect class="b" x="560" y="200" width="280" height="56" rx="8"/>
+        <text class="t" x="700" y="224">MJPEG encoder</text>
+        <text class="s" x="700" y="242">for browsers without WebCodecs</text>
+
+        <polyline class="a" points="260,256 260,280 480,280 480,302" marker-end="url(#arrow2)"/>
+        <polyline class="a" points="700,256 700,280 480,280"/>
+        <text class="l" x="490" y="296">bitrate set by the Rust controller</text>
+
+        <rect class="host" x="300" y="304" width="360" height="56" rx="8"/>
+        <text class="t" x="480" y="328">tether-remote</text>
+        <text class="s" x="480" y="346">framing, pairing, Noise session encryption</text>
+
+        <polyline class="a" points="480,360 480,380 260,380 260,402" marker-end="url(#arrow2)"/>
+        <polyline class="a" points="480,380 700,380 700,402" marker-end="url(#arrow2)"/>
+        <text class="l" x="250" y="374" text-anchor="end">TCP</text>
+        <text class="l" x="710" y="374">WebSocket</text>
+
+        <rect class="b" x="120" y="404" width="280" height="52" rx="8"/>
+        <text class="t" x="260" y="427">iOS companion app</text>
+        <text class="s" x="260" y="444">AVSampleBufferDisplayLayer</text>
+        <rect class="b" x="560" y="404" width="280" height="52" rx="8"/>
+        <text class="t" x="700" y="427">Browser page</text>
+        <text class="s" x="700" y="444">WebCodecs or MJPEG, canvas or WebGL2</text>
+      </svg>
+    </div>
+    <figcaption>The same Rust protocol code runs on the host, in the iOS app and in the browser. When the send queue fills, new frames wait and the controller lowers the bitrate.</figcaption>
+  </figure>
+
+  <h2>A tool call, step by step</h2>
+  <p>Every MCP tool call goes through the same steps in the Rust core, whoever sends it.</p>
+  <ol class="steps">
+    <li><strong>Validate</strong><span>Check the arguments.</span></li>
+    <li><strong>Resolve</strong><span>Find the target device.</span></li>
+    <li><strong>Approve</strong><span>Allow safe reads. Ask the person for sensitive calls.</span></li>
+    <li><strong>Take a turn</strong><span>A fair lock for each device keeps calls in order.</span></li>
+    <li><strong>Turn upright</strong><span>Rotate outputs upright and map taps back.</span></li>
+    <li><strong>Run</strong><span>Call the device session or the host.</span></li>
+    <li><strong>Report</strong><span>Send an activity event to the Agent tab.</span></li>
+  </ol>
+
+  <footer>Source and full description: <a href="architecture.md">docs/architecture.md</a>.</footer>
+</main>
+</body>
+</html>
