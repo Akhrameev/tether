@@ -64,6 +64,20 @@ signed `appcast.xml`, and pass that release's download directory to the packagin
 release as GitHub's latest so Sparkle can still fetch its appcast. Releases up to 0.2.1 kept the
 archive under tags of its own (`cli-v0.2.1`).
 
+The tap also has a cask for the Mac app, `Casks/tether.rb`, which pins the disk image's SHA-256.
+After `Scripts/release-mac.sh`, write it into a clone of the tap (`ldakhoa/homebrew-tether`) and
+commit it there with the formula:
+
+```sh
+Tools/tether-distribution/update-cask.sh <version> build/release/Tether-<version>.dmg <tap clone>
+```
+
+The cask links no command, so `brew install tether` and `brew install --cask tether` from the tap
+install side by side: Homebrew's `bin` folder keeps the formula's `tether`, and the app links its
+own from `~/.local/bin` when asked in Settings ▸ Agents. The app updates itself with Sparkle, so the
+cask is marked `auto_updates` and `brew upgrade` skips it; an outdated cask matters only for new
+installs.
+
 Verify the downloaded package with `brew test tether` and `npx @tether-cli/tether serve --demo` on a
 clean Apple silicon Mac. Check that the pairing link opens and that a second device can connect
 with `--network`.
