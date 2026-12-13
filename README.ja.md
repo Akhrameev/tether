@@ -65,7 +65,7 @@ Model Context Protocol（MCP）サーバを通じて Claude Code、Codex、Curso
 
    その他のエージェントについては[エージェントの接続](README.md#connecting-an-agent)を参照してください。
 
-何もインストールせずに試すには：macOS 26 を搭載した Apple シリコン Mac と Node.js があれば、次のコマンド 1 つで
+何もインストールせずに試すには：macOS 26 を搭載した Apple シリコン Mac と Node.js があれば、次のコマンド 1 つ（[npm パッケージ](https://www.npmjs.com/package/@tether-cli/tether)）で
 架空のデバイスを備えた Tether のホストが起動し、ブラウザページへのリンクが表示されます。Xcode もシミュレータも
 不要です。
 

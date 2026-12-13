@@ -64,8 +64,8 @@ approving anything risky.
    [Connecting an agent](#connecting-an-agent) has the other agents.
 
 To look before installing anything: on an Apple silicon Mac with macOS 26 and Node.js, one command
-starts Tether's host with made-up devices, no Xcode or simulator needed, and prints a link to its
-browser page:
+from [Tether's npm package](https://www.npmjs.com/package/@tether-cli/tether) starts Tether's host
+with made-up devices, no Xcode or simulator needed, and prints a link to its browser page:
 
 ```sh
 npx @tether-cli/tether serve --demo
@@ -344,8 +344,9 @@ Without the Mac app, point the agent at the standalone `tether-mcp` instead; see
 The `tether` command, `tether-mcp`, the daemon and the browser page run without installing or
 opening `Tether.app`. The host needs an Apple silicon Mac with macOS 26 or later, and Xcode for iOS
 simulators. Install them with Homebrew (`brew tap ldakhoa/tether`, then `brew install tether`), or
-run the same package with Node.js without installing it: `npx @tether-cli/tether` starts the host,
-and `npx @tether-cli/tether <command>` runs any other `tether` command.
+run [the same package from npm](https://www.npmjs.com/package/@tether-cli/tether) with Node.js
+without installing it: `npx @tether-cli/tether` starts the host, and
+`npx @tether-cli/tether <command>` runs any other `tether` command.
 
 ```sh
 tether serve                 # the browser page on http://localhost:48632/, and the CLI and MCP socket

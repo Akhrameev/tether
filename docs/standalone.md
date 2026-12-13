@@ -17,8 +17,9 @@ brew install tether
 tether serve
 ```
 
-Or run the same package with Node.js, without installing it: `npx @tether-cli/tether` starts the
-host, and `npx @tether-cli/tether <command>` runs any other `tether` command.
+Or run [the same package from npm](https://www.npmjs.com/package/@tether-cli/tether) with Node.js,
+without installing it: `npx @tether-cli/tether` starts the host, and
+`npx @tether-cli/tether <command>` runs any other `tether` command.
 
 `tether serve` prints a pairing link for the browser page; add `--network` to open it from another
 computer or phone on the same network, or `--tailscale` from one on the Mac's Tailscale tailnet. The

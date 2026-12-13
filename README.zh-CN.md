@@ -63,7 +63,7 @@ Model Context Protocol（MCP）服务器开放给 Claude Code、Codex、Cursor �
 
    其他智能体的添加方法见[连接智能体](README.md#connecting-an-agent)。
 
-想在安装任何东西之前先看看：在装有 macOS 26 和 Node.js 的 Apple 芯片 Mac 上，一条命令即可启动带虚构设备的
+想在安装任何东西之前先看看：在装有 macOS 26 和 Node.js 的 Apple 芯片 Mac 上，一条命令（[npm 包](https://www.npmjs.com/package/@tether-cli/tether)）即可启动带虚构设备的
 Tether 主机，不需要 Xcode 或模拟器，并打印出浏览器页面的链接：
 
 ```sh
