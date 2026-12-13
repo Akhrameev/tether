@@ -140,8 +140,12 @@ What the devices do:
 - The iPhone Duo folds from the page's posture buttons and hinge slider, its hinge moving as a
   hand moves it (at once with reduced motion). It opens flat on its inner display and uses the
   cover display once closed past 20°, the inner one again once opened past 40°, as the real one
-  does: the stream switches format and the page draws the Duo in its 2D frame, bent at the
-  hinge (the demo has no 3D model). Lakeside goes on where it was on whichever display is in use.
+  does, and Lakeside goes on where it was on whichever display is in use. The page draws the
+  Duo's 3D model, as from a real host, from shells a real host rendered (see "The 3D iPhone
+  Duo"); until they have loaded, a moment after the first picture, it draws its 2D frame, bent at
+  the hinge, and then turns to the model at rest without a jump. While the model is drawn, a fold
+  that ends on the other display switches to it as the fold begins, as a simulator does once its
+  posture is set, so the body has the new display's picture as it turns.
 - A device sends a frame only when its picture changes, as a real one does: a new screen of
   Lakeside fades in from the last one at the display's rate (at once with reduced motion), a
   spinner turns at 15 frames a second, and a still screen sends nothing. The status pill's
@@ -288,6 +292,49 @@ pressed row or the agreed rules by copying that part over the plain screen's pic
 writes a cut by scaling the whole capture first, losslessly, and taking the rectangle on whole
 pixels, so it lands exactly where it came from. A cut must cover everything that differs between
 the two captures, and nothing else on them may differ.
+
+### The 3D iPhone Duo
+
+A real host renders the Duo's body as it folds (the shell: a picture of the body with the screens
+cut out, the mesh the page lays the screen's picture on, and where the buttons are) and sends one
+for each step of its animation. The demo plays shells a real host rendered once, from
+`src/demo/shells/duo.bin`, and sends them in the same messages (`foldableModelFrame`), so the
+page's 3D drawing, its timing and its acknowledgements run as they do against a host.
+`src/demo/duoShells.ts` moves the hinge with the host's spring, from the moment a fold begins: on
+one display the shell is the recorded one at rest nearest the hinge's angle (every 2° on the cover
+display, every 4° on the inner one, and at 22°, 130° and 180°); while the body turns from one
+display to the other it plays the recorded turn nearest the fold, by time, and the hinge goes on
+from where the turn left it. For a stage of another size the shells are moved and scaled as the
+host's framing would place them. The host draws the same shells in both appearances, so one
+recording serves both.
+
+The file holds about 210 shells, their pictures as lossless WebP (a fifth of the PNG the host
+sends) and their meshes as compressed whole numbers. It loads in the background after the first
+picture, in a chunk and a worker of its own (`src/demo/shellLibrary.ts`), which turn the pictures
+back into the PNG the page decodes. Until it has loaded, or when it cannot load (no
+`createImageBitmap`, a failed request), the page draws the 2D frame. With reduced motion a fold
+shows its end at once, as on a host.
+
+The shells are recorded from a simulator of your own, with a `tether-remote-host` the script
+starts on a free port and stops at the end (see the top of each script for the options):
+
+```sh
+UDID=$(xcrun simctl create TetherTest-DuoShells com.apple.CoreSimulator.SimDeviceType.iPhone-Duo \
+    com.apple.CoreSimulator.SimRuntime.iOS-27-1)
+Scripts/heavy.sh Scripts/build-remote-core.sh --debug
+(cd Packages/TetherRemote && ../../Scripts/heavy.sh swift build --product tether-remote-host)
+Scripts/with-simulator.sh "$UDID" node Packages/TetherRemote/Web/scripts/record-duo-shells.ts <library>
+node Packages/TetherRemote/Web/scripts/pack-duo-shells.ts <library>   # writes src/demo/shells/duo.bin
+xcrun simctl delete "$UDID"
+```
+
+`record-duo-shells.ts` folds the Duo through the motions the demo plays and keeps every shell the
+host sends, as PNG and JSON, in `<library>/shells/`. Nothing of the simulator is written: a shell
+has no screen in it. `pack-duo-shells.ts` keeps the shells at rest of the tables and the shells of
+each turn until it meets the tables, and checks that the dark appearance's shells are the light
+one's. Record again when the host's model changes (its shape, materials, framing or spring). The
+simulator cannot be opened by angle from its cover display past about 40°, so the turn from the
+cover display to the inner one is recorded from the postures' buttons.
 
 ## Working on the page
 

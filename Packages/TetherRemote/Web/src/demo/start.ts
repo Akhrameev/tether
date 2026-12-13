@@ -103,6 +103,8 @@ export function startHost(): DemoHost {
     appearance: appearance ?? (prefers('(prefers-color-scheme: dark)') ? 'dark' : 'light'),
     agent: !prefers('(prefers-reduced-motion: reduce)'),
     transitions: !prefers('(prefers-reduced-motion: reduce)'),
+    // The 3D Duo's recorded shells come in their own chunk and file, after the first picture.
+    shells: () => import('./shellLibrary.ts').then((module) => module.loadDuoShells()),
   });
   setKeyWanter(() => host.devices.some((device) => device.app.editing));
 

@@ -7,6 +7,7 @@ import type { Orientation, Posture } from '../types.ts';
 import { nativeToUpright, uprightSize } from './geometry.ts';
 import { AgentLoop, type Activity } from './agent.ts';
 import type { ClientMessage, DemoHostLike, HostSession } from './client.ts';
+import type { DuoShellAnimator, ShellAnimatorOptions, ShellLibrary } from './duoShells.ts';
 import { HOST_ID, HOST_NAME, HOST_PUBLIC_KEY } from './identity.ts';
 import { LakesideApp } from './lakeside.ts';
 import { initialMemory, type DeviceMemory } from './memory.ts';
@@ -43,6 +44,12 @@ export const POSTURE_ANGLES: Record<Posture, number> = { closed: 0, halfOpen: 13
 /** A foldable uses its inner display from this angle up, and its cover display from the next down. */
 const INNER_FROM = 40;
 const COVER_FROM = 20;
+/**
+ * While the page draws the 3D model, a fold that ends on the other display switches to it this long
+ * after it begins, as a simulator does once its posture is set, and the model turns the body from
+ * the fold's start, as a host's does.
+ */
+const MODEL_SWITCH_MS = 50;
 
 export interface HostOptions {
   /** Draws a frame; the default draws the screenshots with a canvas. */
@@ -57,7 +64,25 @@ export interface HostOptions {
   /** Whether a change of screen fades from one to the next (not with reduced motion). */
   transitions?: boolean;
   now?: () => number;
+  /**
+   * Loads the recorded shells of the 3D iPhone Duo (`shellLibrary.ts`), called once, after the
+   * page's first picture. Without it the page draws the Duo in its 2D frame.
+   */
+  shells?: () => Promise<DuoShells>;
 }
+
+/** The recorded shells of the 3D Duo, and what plays them for one stream. */
+export interface DuoShells {
+  library: ShellLibrary;
+  animate(options: Omit<ShellAnimatorOptions, 'library'>): DuoShellAnimator;
+}
+
+/**
+ * When the recorded shells start to load: this long after the Duo's first picture went to the page
+ * (time for the page to show it), then when the page is idle, or this much later at the latest.
+ */
+const SHELLS_AFTER_PICTURE_MS = 300;
+const SHELLS_IDLE_MS = 1500;
 
 /** A picture of a device's screen for a copy of it drawn outside the page. */
 export interface MirrorFrame {
@@ -88,6 +113,22 @@ export interface ScreenChange {
 
 const nowUs = () => Math.round((performance.timeOrigin + performance.now()) * 1000);
 
+/** A fold under way: the hinge moving from one angle to another, as a hand moves it. */
+interface Fold {
+  from: number;
+  to: number;
+  start: number;
+  duration: number;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * With the 3D model, the display the fold shows (inner or not) whatever the hinge's angle: its
+   * starting display, then the one it ends on from a moment after it begins.
+   */
+  inner?: boolean;
+  switchTimer?: ReturnType<typeof setTimeout>;
+  done: () => void;
+}
+
 /** One made-up device and the copy of Lakeside it runs. */
 export class DemoDevice implements ToolDevice {
   readonly spec: DeviceSpec;
@@ -111,7 +152,7 @@ export class DemoDevice implements ToolDevice {
   /** Goes up with every switch between a foldable's displays, as touches name the display. */
   displayRevision = 0;
   /** The fold under way: from and to which angle, since when, and who waits for its end. */
-  #fold: { from: number; to: number; start: number; duration: number; timer: ReturnType<typeof setTimeout> | undefined; done: () => void } | null = null;
+  #fold: Fold | null = null;
   #host: DemoHost;
   #pid: number;
   /** What the screen showed after the last change, for the fade from it to the next screen. */
@@ -140,6 +181,11 @@ export class DemoDevice implements ToolDevice {
   /** Whether the device folds: it has a cover display and an inner one. */
   get foldable(): boolean {
     return Boolean(this.spec.inner);
+  }
+
+  /** Whether a fold is under way. */
+  get folding(): boolean {
+    return this.#fold !== null;
   }
 
   /** The display in use, for a foldable. */
@@ -194,15 +240,30 @@ export class DemoDevice implements ToolDevice {
     return new Promise((resolve) => {
       const from = this.hingeAngle;
       const duration = this.#host.transitions ? Math.abs(to - from) / 180 * FOLD_MS : 0;
-      const fold = {
-        from, to, start: performance.now(), duration, timer: undefined as ReturnType<typeof setTimeout> | undefined,
+      const fold: Fold = {
+        from, to, start: performance.now(), duration, timer: undefined,
         done: () => {
           clearTimeout(fold.timer);
+          clearTimeout(fold.switchTimer);
           if (this.#fold === fold) this.#fold = null;
           resolve();
         },
       };
       this.#fold = fold;
+      this.#host.foldStarted(this, to);
+      if (duration > 0 && this.#host.modelPlays(this)) {
+        // The display the fold ends on, as the model decides it, is the one shown throughout: the
+        // fold's own display at once, the other one a moment after the fold begins.
+        const inner = to >= INNER_FROM ? true : to <= COVER_FROM ? false : this.#inner;
+        fold.inner = this.#inner;
+        if (inner !== this.#inner) {
+          fold.switchTimer = setTimeout(() => {
+            if (this.#fold !== fold) return;
+            fold.inner = inner;
+            this.#setHinge(this.hingeAngle);
+          }, MODEL_SWITCH_MS);
+        }
+      }
       const step = () => {
         if (this.#fold !== fold) return;
         const progress = duration > 0 ? Math.min(1, (performance.now() - fold.start) / duration) : 1;
@@ -219,7 +280,7 @@ export class DemoDevice implements ToolDevice {
   /** Moves the hinge, switching displays past the thresholds, and tells the streams. */
   #setHinge(angle: number): void {
     this.hingeAngle = angle;
-    const inner = angle >= INNER_FROM ? true : angle <= COVER_FROM ? false : this.#inner;
+    const inner = this.#fold?.inner ?? (angle >= INNER_FROM ? true : angle <= COVER_FROM ? false : this.#inner);
     const switched = inner !== this.#inner;
     if (switched) {
       this.#inner = inner;
@@ -363,6 +424,11 @@ interface Stream {
   maxLongSide: number;
   /** Whether a foldable's posture has been sent, which follows the stream's first frame. */
   postureSent: boolean;
+  /**
+   * The 3D model the page asked for: the stage it is drawn in, and what plays the recorded
+   * shells once they are loaded.
+   */
+  model: { view: { width: number; height: number }; animator: DuoShellAnimator | null } | null;
   /** The frame rate the page asked for. */
   maxFps: number;
   sequence: number;
@@ -415,6 +481,10 @@ class Session implements HostSession {
 
   get streams(): Iterable<Stream> { return this.#streams.values(); }
 
+  hasStream(stream: Stream): boolean {
+    return this.#streams.get(stream.id) === stream;
+  }
+
   handle(message: ClientMessage): void {
     if (this.closed) return;
     const host = this.#host;
@@ -458,9 +528,13 @@ class Session implements HostSession {
         }
         return;
       }
-      case 'configureFoldableModel':
-        // The demo draws no 3D model: the page shows the Duo in its 2D frame, bent at the hinge.
-        this.send({ type: 'foldableModelUnavailable', streamId: message.streamId });
+      case 'configureFoldableModel': {
+        const stream = this.#streams.get(message.streamId as number);
+        if (stream) host.configureModel(stream, message);
+        return;
+      }
+      case 'foldableModelAck':
+        this.#streams.get(message.streamId as number)?.model?.animator?.ack(Number(message.sequence));
         return;
       case 'text':
         if (device && typeof message.text === 'string') {
@@ -520,7 +594,7 @@ class Session implements HostSession {
         this.close();
         return;
       default:
-        // feedback, pings, the 3D foldable model's messages: nothing to do for these devices.
+        // feedback, pings: nothing to do for these devices.
         return;
     }
   }
@@ -543,6 +617,7 @@ class Session implements HostSession {
       height: 0,
       maxLongSide: Number(message.maxLongSide) > 0 ? Number(message.maxLongSide) : Number.POSITIVE_INFINITY,
       postureSent: false,
+      model: null,
       maxFps: fps,
       sequence: 0,
       sentVersion: -1,
@@ -562,6 +637,7 @@ class Session implements HostSession {
     const stream = this.#streams.get(streamId);
     if (!stream) return;
     clearTimeout(stream.timer);
+    stream.model?.animator?.stop();
     this.#streams.delete(streamId);
   }
 
@@ -616,7 +692,10 @@ class Session implements HostSession {
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    for (const stream of this.#streams.values()) clearTimeout(stream.timer);
+    for (const stream of this.#streams.values()) {
+      clearTimeout(stream.timer);
+      stream.model?.animator?.stop();
+    }
     this.#streams.clear();
     this.#host.sessionClosed(this);
   }
@@ -642,6 +721,8 @@ export class DemoHost implements DemoHostLike {
   #picture: NonNullable<HostOptions['picture']>;
   #feed: Feed | null = null;
   #activity: Activity[] = [];
+  #loadShells: HostOptions['shells'];
+  #shells: Promise<DuoShells> | null = null;
 
   constructor(options: HostOptions = {}) {
     const now = options.now ?? Date.now;
@@ -650,6 +731,7 @@ export class DemoHost implements DemoHostLike {
     this.transitions = options.transitions ?? false;
     this.#screenshot = options.screenshot ?? renderScreenshot;
     this.#picture = options.picture ?? renderPicture;
+    this.#loadShells = options.shells;
     this.devices = DEVICES.map((spec) => new DemoDevice(this, spec, appearance, now));
     const started = Date.now();
     for (const device of this.devices) {
@@ -729,6 +811,96 @@ export class DemoHost implements DemoHostLike {
       }
       if (stream.postureSent) stream.session.send(device.postureEvent(stream.id));
     }
+  }
+
+  /** Whether a page draws a foldable's 3D model now. */
+  modelPlays(device: DemoDevice): boolean {
+    for (const stream of this.#streamsOf(device)) if (stream.model?.animator) return true;
+    return false;
+  }
+
+  /** A foldable began to fold toward `degrees`: its 3D models move from now, as a host's do. */
+  foldStarted(device: DemoDevice, degrees: number): void {
+    for (const stream of this.#streamsOf(device)) stream.model?.animator?.fold(degrees);
+  }
+
+  /**
+   * The page asked for a stream's 3D model, or for it at another size, or for none. The model
+   * starts once the recorded shells are loaded, and the page draws the 2D frame until then.
+   */
+  configureModel(stream: Stream, message: ClientMessage): void {
+    if (message.enabled === false) {
+      stream.model?.animator?.stop();
+      stream.model = null;
+      return;
+    }
+    if (!this.#loadShells || !stream.device.foldable) {
+      stream.session.send({ type: 'foldableModelUnavailable', streamId: stream.id });
+      return;
+    }
+    const view = { width: Number(message.viewWidth), height: Number(message.viewHeight) };
+    if (!(view.width > 0 && view.height > 0)) return;
+    if (stream.model) {
+      stream.model.view = view;
+      stream.model.animator?.resize(view);
+      return;
+    }
+    const model: NonNullable<Stream['model']> = { view, animator: null };
+    stream.model = model;
+    this.#shellsLoaded(stream).then(
+      (shells) => this.#startModel(stream, model, shells),
+      (error: unknown) => {
+        console.warn(error);
+        if (stream.model !== model) return;
+        stream.model = null;
+        stream.session.send({ type: 'foldableModelUnavailable', streamId: stream.id });
+      },
+    );
+  }
+
+  /**
+   * The recorded shells, loaded once, when the page has a moment after the Duo's first picture: the
+   * file is the largest the demo loads, and must not hold up the picture or what it needs.
+   */
+  #shellsLoaded(stream: Stream): Promise<DuoShells> {
+    const load = this.#loadShells;
+    if (!load) return Promise.reject(new Error('The demo has no recorded shells.'));
+    this.#shells ??= new Promise<void>((resolve) => {
+      const idle = (globalThis as { requestIdleCallback?: (run: () => void, options: { timeout: number }) => void }).requestIdleCallback;
+      const afterPicture = () => {
+        if (!stream.postureSent && !stream.session.closed) {
+          setTimeout(afterPicture, 50);
+          return;
+        }
+        setTimeout(() => {
+          if (idle) idle(() => resolve(), { timeout: SHELLS_IDLE_MS });
+          else setTimeout(resolve, SHELLS_IDLE_MS / 3);
+        }, SHELLS_AFTER_PICTURE_MS);
+      };
+      afterPicture();
+    }).then(load);
+    return this.#shells;
+  }
+
+  /** Starts a stream's model from where its Duo is, once the Duo is not folding. */
+  #startModel(stream: Stream, model: NonNullable<Stream['model']>, shells: DuoShells): void {
+    if (stream.model !== model || stream.session.closed || !stream.session.hasStream(stream)) return;
+    const device = stream.device;
+    if (device.folding || !this.#running) {
+      // Switching to the model mid-fold would jump: it waits for the Duo to come to rest.
+      setTimeout(() => this.#startModel(stream, model, shells), 100);
+      return;
+    }
+    model.animator = shells.animate({
+      streamId: stream.id,
+      view: model.view,
+      display: device.display ?? 'inner',
+      hingeAngle: device.hingeAngle,
+      animate: this.transitions,
+      send: (event) => stream.session.send(event),
+      nowUs,
+      running: () => this.#running && !stream.session.closed,
+    });
   }
 
   orientationChanged(device: DemoDevice): void {
@@ -821,6 +993,7 @@ export class DemoHost implements DemoHostLike {
       for (const stream of session.streams) {
         stream.sentVersion = -1;
         this.pump(stream);
+        stream.model?.animator?.resume();
       }
     }
   }

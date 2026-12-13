@@ -532,7 +532,7 @@ test('the iPhone Duo folds between its inner and cover displays, running the sam
     settable: ['closed', 'halfOpen', 'open'], angleSettable: true, displayRevision: 0,
   });
 
-  // No 3D model: the page draws the Duo in 2D.
+  // A host without the recorded shells (`shells`) has no 3D model: the page draws the Duo in 2D.
   client.send({ type: 'configureFoldableModel', streamId: info.streamId, enabled: true });
   assert.deepEqual(client.events.at(-1), { type: 'foldableModelUnavailable', streamId: info.streamId });
 
