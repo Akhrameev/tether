@@ -1,9 +1,9 @@
 import CoreGraphics
-import TetherCore
 
-/// One frame for the simulator's digitizer: where the fingers are, in display points.
-struct DigitizerFrame: Equatable, Sendable {
-    enum Event: Equatable, Sendable {
+/// One frame for a device's digitizer, as Apple's `dtuhidd` takes it on a simulator and on a real
+/// iPhone or iPad: where the fingers are, in display points.
+public struct DigitizerFrame: Equatable, Sendable {
+    public enum Event: Equatable, Sendable {
         /// The first finger lands.
         case start
         case position
@@ -11,25 +11,70 @@ struct DigitizerFrame: Equatable, Sendable {
         case end
     }
 
-    var first: CGPoint
-    var second: CGPoint?
-    var event: Event
+    public var first: CGPoint
+    public var second: CGPoint?
+    public var event: Event
+
+    public init(first: CGPoint, second: CGPoint?, event: Event) {
+        self.first = first
+        self.second = second
+        self.event = event
+    }
+
+    /// A display point as a 0…1 fraction of the display, clamped to its edges: the digitizer's
+    /// coordinates, in the display's native (portrait) orientation.
+    public static func ratio(for point: CGPoint, in pointSize: CGSize) -> CGPoint {
+        guard pointSize.width > 0, pointSize.height > 0 else { return .zero }
+        return CGPoint(
+            x: min(max(point.x / pointSize.width, 0), 1),
+            y: min(max(point.y / pointSize.height, 0), 1)
+        )
+    }
+
+    /// A touch near the bottom of the upright picture can start the system Home gesture.
+    /// dtuhidd names that edge in native framebuffer coordinates, which rotate with the display.
+    public static func homeEdge(for point: CGPoint, in size: CGSize, orientation: DeviceOrientation) -> DigitizerEdge {
+        let uprightSize = orientation.uprightSize(for: size)
+        let uprightPoint = orientation.uprightPoint(for: point, in: size)
+        guard uprightPoint.x >= 0, uprightPoint.x <= uprightSize.width,
+              uprightPoint.y >= uprightSize.height - 8, uprightPoint.y <= uprightSize.height
+        else { return .none }
+        switch orientation {
+        case .portrait: return .bottom
+        case .landscapeLeft: return .left
+        case .portraitUpsideDown: return .top
+        case .landscapeRight: return .right
+        }
+    }
 }
 
-/// Turns per-finger `TouchPoint` updates into the simulator's whole-hand digitizer frames. The
-/// simulator digitizer knows two contacts; a frame lists every finger still down, plus the ones
-/// lifting in it, lowest finger first.
-struct TouchTracker: Sendable {
-    static let maxFingers = 2
+/// The screen edge a contact starts on, in the display's native orientation, with dtuhidd's
+/// numbering. Starting on the bottom edge (of the upright picture) lets the system take the
+/// touch as the Home gesture.
+public enum DigitizerEdge: UInt64, Sendable {
+    case none = 0
+    case top = 1
+    case left = 2
+    case bottom = 3
+    case right = 4
+}
 
-    private(set) var fingersDown: [Int: CGPoint] = [:]
+/// Turns per-finger `TouchPoint` updates into whole-hand digitizer frames. The digitizer knows
+/// two contacts; a frame lists every finger still down, plus the ones lifting in it, lowest
+/// finger first.
+public struct TouchTracker: Sendable {
+    public static let maxFingers = 2
+
+    public private(set) var fingersDown: [Int: CGPoint] = [:]
+
+    public init() {}
 
     /// The frame to send for `touches`, or nil when nothing changes on the device (a finger that
     /// is not down lifting). Throws for fingers the digitizer cannot represent; the state is then
     /// unchanged.
-    mutating func apply(_ touches: [TouchPoint]) throws -> DigitizerFrame? {
+    public mutating func apply(_ touches: [TouchPoint]) throws -> DigitizerFrame? {
         if let finger = touches.first(where: { $0.finger < 0 || $0.finger >= Self.maxFingers })?.finger {
-            throw DeviceError.unsupported("finger \(finger): the simulator tracks two fingers (0 and 1)")
+            throw DeviceError.unsupported("finger \(finger): the digitizer tracks two fingers (0 and 1)")
         }
         let wasEmpty = fingersDown.isEmpty
         var next = fingersDown
@@ -66,7 +111,7 @@ struct TouchTracker: Sendable {
         return DigitizerFrame(first: first, second: ordered.dropFirst().first, event: event)
     }
 
-    mutating func reset() {
+    public mutating func reset() {
         fingersDown = [:]
     }
 }
@@ -89,19 +134,19 @@ struct TouchTracker: Sendable {
 /// along a curve, never rest. The rests come out of the time the sender has left for the moves
 /// that follow, which are thinned the same way, so a stroke keeps its duration, apart from the
 /// rest before the lift.
-struct StrokePacer: Sendable {
-    enum Step: Equatable, Sendable {
+public struct StrokePacer: Sendable {
+    public enum Step: Equatable, Sendable {
         case send([TouchPoint])
         case wait(Duration)
     }
 
     /// Two frames at 60 Hz: with one, the corner was still missed now and then.
-    static let hold: Duration = .milliseconds(34)
+    public static let hold: Duration = .milliseconds(34)
     /// Moves closer together than this are thinned. Below a 60 Hz frame, so moves sent once a
     /// frame (a swipe) all go through.
-    static let interval: Duration = .milliseconds(12)
+    public static let interval: Duration = .milliseconds(12)
     /// Turns sharper than this, in degrees, are corners.
-    static let cornerAngle: Double = 30
+    public static let cornerAngle: Double = 30
 
     private var active = false
     private var beforeLast: CGPoint?
@@ -113,9 +158,11 @@ struct StrokePacer: Sendable {
     /// dense path rather than moving once a frame, as a swipe does.
     private var dense = false
 
+    public init() {}
+
     /// What to do for `touches`, arriving at `now` while `fingersDown` fingers are down: send them,
     /// possibly after a held-back move and a rest, or nothing for now.
-    mutating func plan(_ touches: [TouchPoint], fingersDown: Int, now: ContinuousClock.Instant) -> [Step] {
+    public mutating func plan(_ touches: [TouchPoint], fingersDown: Int, now: ContinuousClock.Instant) -> [Step] {
         guard touches.count == 1, let touch = touches.first, touch.finger == 0,
               fingersDown == (touch.phase == .began ? 0 : 1)
         else {
@@ -177,12 +224,12 @@ struct StrokePacer: Sendable {
         lastSent = time
     }
 
-    static func distance(_ a: CGPoint, _ b: CGPoint) -> Double {
+    public static func distance(_ a: CGPoint, _ b: CGPoint) -> Double {
         hypot(b.x - a.x, b.y - a.y)
     }
 
     /// Whether going a → b → c turns by more than `cornerAngle` at b.
-    static func isCorner(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> Bool {
+    public static func isCorner(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> Bool {
         let first = CGVector(dx: b.x - a.x, dy: b.y - a.y)
         let second = CGVector(dx: c.x - b.x, dy: c.y - b.y)
         let lengths = hypot(first.dx, first.dy) * hypot(second.dx, second.dy)
