@@ -249,8 +249,35 @@ claude mcp add --scope user tether -- "$PWD/build/standalone/bin/tether-mcp"
 codex mcp add tether -- "$PWD/build/standalone/bin/tether-mcp"
 ```
 
+With only Node.js, the npm package (version 0.4.2 and later) runs the same helper:
+
+```sh
+claude mcp add --scope user tether -- npx -y @tether-cli/tether@latest tether-mcp
+```
+
 Or pass `TETHER_MCP_SOCKET` (and optionally `TETHER_DAEMON`) in the MCP client environment to talk
 to a pre-started daemon.
+
+When nothing listens on the socket, the helper starts `tether-daemon` in the background, with no
+terminal to ask in, so it refuses the tools that ask first (installing an app, opening a URL and
+the like). Start `tether serve` in a terminal before the agent to answer them there.
+
+### From the plugin directories and the MCP Registry
+
+From version 0.4.2, the npm package is listed as `io.github.ldakhoa/tether` in the
+[MCP Registry](https://registry.modelcontextprotocol.io), from which MCP clients install it and
+run `npx @tether-cli/tether tether-mcp`. The repository is also a Claude Code plugin with the MCP
+server and the agent skill:
+
+```sh
+claude plugin install tether --marketplace ldakhoa/tether
+```
+
+These entries run the npm package, so they need Node.js. With the Mac app installed they reach
+`Tether.app` when it is running, since both use the same socket; to have the agent start the app
+rather than the standalone host, point it at `/Applications/Tether.app/Contents/MacOS/tether-mcp`
+instead (see [Connecting an agent](../README.md#connecting-an-agent)). With Homebrew,
+`tether-mcp` is on your PATH and needs no Node.js.
 
 ## 5. Use the CLI from another machine
 

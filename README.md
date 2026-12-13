@@ -348,7 +348,10 @@ there (Settings ▸ General ▸ AutoFill & Passwords turns it back on), because 
 sheet swallows typed passwords.
 
 Without the Mac app, point the agent at the standalone `tether-mcp` instead; see
-[Tether without the Mac app](docs/standalone.md#4-connect-an-mcp-agent-without-tetherapp).
+[Tether without the Mac app](docs/standalone.md#4-connect-an-mcp-agent-without-tetherapp). From
+version 0.4.2, Tether is also in the MCP Registry and installs as a Claude Code plugin
+(`claude plugin install tether --marketplace ldakhoa/tether`); both run the npm package, see
+[the plugin directories and the MCP Registry](docs/standalone.md#from-the-plugin-directories-and-the-mcp-registry).
 
 ## Standalone CLI and browser UI without the Mac app
 
