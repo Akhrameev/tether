@@ -87,6 +87,37 @@ export function resizedLongSide({
   return null;
 }
 
+/**
+ * The stream size for a foldable once both of its screens have been shown. A stream asked for
+ * while only one screen had been seen (the page connected with the device folded, say) was sized
+ * for that screen; when the other needs more, however little, the stream is asked for once more at
+ * that size, so the picture does not depend on the posture the page happened to connect in. That
+ * waits (`'later'`) until the screen the stream now shows has drawn a picture: a new stream while
+ * the screen just turned toward the viewer is still lighting would make it wait for its first
+ * picture again. After that the usual margins of `resizedLongSide` apply. Null keeps the stream.
+ */
+export function foldableLongSide({
+  wanted,
+  requested,
+  encoded,
+  sizedForBoth,
+  screenShown,
+}: {
+  wanted: number;
+  requested: number;
+  encoded: number;
+  /** The stream was asked for when both screens' sizes were known. */
+  sizedForBoth: boolean;
+  /** The screen the stream shows has drawn a picture since the last fold. */
+  screenShown: boolean;
+}): number | null | 'later' {
+  if (!sizedForBoth && wanted > 0 && encoded > 0) {
+    const atDeviceResolution = encoded < requested - 2;
+    if (wanted > encoded + 2 && !atDeviceResolution) return screenShown ? wanted : 'later';
+  }
+  return resizedLongSide({ wanted, requested, encoded });
+}
+
 export type TouchTarget =
   | { type: 'touches'; deviceId: string }
   | { type: 'foldableTouches'; streamId: number; displayRevision: number };
@@ -234,6 +265,10 @@ export class Mirror {
    * screen's size and replace the stream (a new encoder and keyframe) once the page notices.
    */
   #foldableLongSides: Partial<Record<'cover' | 'inner', number>> = {};
+  /** The stream asked for last was sized knowing both of a foldable's screens. */
+  #sizedForBothScreens = false;
+  /** A picture of the screen the stream now shows has been drawn (false right after a fold). */
+  #displayDrawn = false;
   #resizeTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   #hiddenTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   /** Set while the stream is given back because the page is hidden; it restarts when shown. */
@@ -613,6 +648,8 @@ export class Mirror {
   async show(deviceId: string, device: Device | null = null): Promise<void> {
     this.stop();
     if (deviceId !== this.deviceId) this.#foldableLongSides = {};
+    this.#sizedForBothScreens = false;
+    this.#displayDrawn = false;
     this.deviceId = deviceId;
     this.#device = device;
     this.status = 'starting';
@@ -715,6 +752,7 @@ export class Mirror {
     if (displayChanged) {
       this.#foldable3D?.setVideoDisplay(foldableDisplayKind(info.pointWidth, info.pointHeight));
       this.#wasLiveVideo3D = false;
+      this.#displayDrawn = false;
       this.#canvas.hidden = true;
     } else {
       this.#turnPicture();
@@ -771,19 +809,27 @@ export class Mirror {
     const screen = this.#screenRect;
     if (this.status !== 'live' || !this.info || !screen || this.#pendingResize !== null) return;
     let wanted = wantedLongSide(Math.max(screen.width, screen.height) * this.#displayScale, globalThis.devicePixelRatio);
+    let bothScreens = false;
     if (this.posture) {
       const display = foldableDisplayKind(this.info.pointWidth, this.info.pointHeight);
       this.#foldableLongSides[display] = wanted;
-      wanted = Math.max(wanted, this.#foldableLongSides[display === 'cover' ? 'inner' : 'cover'] ?? 0);
+      const other = this.#foldableLongSides[display === 'cover' ? 'inner' : 'cover'];
+      bothScreens = other !== undefined;
+      wanted = Math.max(wanted, other ?? 0);
     }
-    const resized = resizedLongSide({
-      wanted,
-      requested: this.#requestedLongSide,
-      encoded: Math.max(this.info.width, this.info.height),
-    });
+    const sizes = { wanted, requested: this.#requestedLongSide, encoded: Math.max(this.info.width, this.info.height) };
+    const resized = bothScreens
+      ? foldableLongSide({ ...sizes, sizedForBoth: this.#sizedForBothScreens, screenShown: this.#displayDrawn })
+      : resizedLongSide(sizes);
+    if (resized === 'later') {
+      this.#scheduleResize();
+      return;
+    }
     // A new frame rate keeps the size asked for before.
     const next = resized ?? (this.#streamFps !== this.#maxFps ? this.#requestedLongSide : null);
     if (next === null || !this.deviceId) return;
+    // Asked again at the old size for a new frame rate, the stream still has the old one's sizing.
+    if (resized !== null) this.#sizedForBothScreens = bothScreens;
     const preference = this.info.codec === 'mjpeg' ? 'mjpeg' : this.#codecPreference;
     void this.#replaceStream(next, streamCodecs(preference, this.#connection.protocolVersion));
   }
@@ -1290,6 +1336,7 @@ export class Mirror {
       counters.width = width;
       counters.height = height;
       this.#drawnSinceFrame = true;
+      this.#displayDrawn = true;
       // Latency is measured here, at the refresh that shows the frame, so it includes the wait.
       this.#connection.frameDisplayed(streamId, frame.captureUs, size);
       const hasLive3D = using3D && Boolean(this.#foldable3D?.hasLiveVideo);
