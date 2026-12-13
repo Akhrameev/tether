@@ -6,7 +6,7 @@ sections below it say how simulators, emulators and foldables are managed.
 
 | | iOS simulator | Real iPhone or iPad | Android emulator | Real Android device |
 | --- | --- | --- | --- | --- |
-| Mirror, screenshots | Yes | Yes | Yes (gRPC or 60 fps H.264) | Yes (60 fps H.264 agent over ADB) |
+| Mirror, screenshots | Yes | Yes (the Mac app also plays audio when the USB stream carries it) | Yes (gRPC or 60 fps H.264) | Yes (60 fps H.264 agent over ADB) |
 | Touch, keys, buttons, the screen as text | Yes | After Set Up Control…, or `tether control on` without the Mac app (below); the screen as text also needs your developer team | Yes (multi-touch, fingerprint sensor) | Yes (multi-touch) |
 | CLI from another machine | Via `tether tunnel` | Via `tether tunnel` | Via `tether tunnel` | Via `tether tunnel` |
 | Apps and crash reports | Yes | Yes | Yes | Yes |
@@ -81,9 +81,20 @@ Over USB its mirror is the live screen stream macOS offers for connected iPhones
 60 frames a second, which macOS puts behind camera access and asks about once. Over Wi-Fi, or
 without that access, the mirror is a series of screenshots and much slower.
 
+If the USB stream includes sound, Tether plays it through the Mac's audio output while the device
+is open in a mirror window or on the canvas. Adjust the volume on the Mac. Screenshots carry no
+audio, and the preview doesn't add sound to recordings or remote streams.
+
 When the screen turns off, the Mac window and device canvas hide the last frame. **Wake** presses
 Home. Once a fresh lock screen arrives you can tap and swipe it. If USB video pauses, Tether tries
-screenshots instead.
+screenshots instead. Audio playback is independent of the lock screen.
+
+On a device with control set up and live keyboard and button support, choose **Unlock…** to press
+Home and open a numeric keypad on the Mac, even if the mirror doesn't show the device's keypad.
+Click one digit at a time. Tether checks that the device still requires a passcode before sending
+each key. It doesn't save the passcode or retry it. The device decides whether to unlock, and the
+keypad closes when it does. If the device doesn't accept keys, requires the first unlock after
+a restart, or uses a passcode with letters, unlock it on the device itself.
 
 Without the Mac app, `tether serve` lists, mirrors and controls real iPhones and iPads the same way
 (see [Tether without the Mac app](standalone.md#real-iphones-and-ipads)). It only mirrors them until

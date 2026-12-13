@@ -155,6 +155,7 @@ final class MirrorModel {
     private func startViewing() {
         guard isShown, let session, device.kind == .physical,
               device.platform == .iOS || device.platform == .iPadOS else { return }
+        (session as? any DeviceAudioPreview)?.setAudioPreviewEnabled(true)
         let updates = session.screenStateUpdates()
         screenStateTask = Task { [weak self] in
             for await state in updates {
@@ -166,6 +167,7 @@ final class MirrorModel {
     }
 
     private func stopViewing() {
+        (session as? any DeviceAudioPreview)?.setAudioPreviewEnabled(false)
         screenStateTask?.cancel()
         screenStateTask = nil
         stopLockPicture()
@@ -478,6 +480,12 @@ final class MirrorModel {
     var canWake: Bool {
         if case .asleep = screenState { return canPressButtons }
         return false
+    }
+
+    var unlockSession: PhysicalDeviceSession? {
+        guard screenState == .locked, isShown, let physical = session as? PhysicalDeviceSession,
+              physical.supportsLockScreenKeypad else { return nil }
+        return physical
     }
 
     func wake() {

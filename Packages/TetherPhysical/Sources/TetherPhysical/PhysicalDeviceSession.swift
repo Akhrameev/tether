@@ -19,7 +19,7 @@ import TetherCore
 /// to screenshots. The switch is announced through `activeDisplayUpdates()`, the way a foldable
 /// announces a change of screen, so the Mac window and browser streams carry on with the new
 /// display instead of reconnecting, and the input driver keeps running.
-public final class PhysicalDeviceSession: DeviceSession {
+public final class PhysicalDeviceSession: DeviceSession, DeviceAudioPreview {
     public let capabilities: DeviceCapabilities
 
     let record: PhysicalMapping.DeviceRecord
@@ -92,8 +92,20 @@ public final class PhysicalDeviceSession: DeviceSession {
         var pendingPanelFrame: (frame: DisplayFrame, received: ContinuousClock.Instant)?
         var previewUnavailable = false
         /// The live USB stream, when open.
-        var capture: (any DeviceDisplay)?
+        var capture: (any DeviceDisplay)? {
+            didSet {
+                guard previewsAudio, oldValue !== capture else { return }
+                (oldValue as? any DeviceAudioPreview)?.setAudioPreviewEnabled(false)
+                (capture as? any DeviceAudioPreview)?.setAudioPreviewEnabled(true)
+            }
+        }
         var directCapture: (any DeviceDisplay)? { panel == nil ? capture : nil }
+        var previewsAudio = false {
+            didSet {
+                guard previewsAudio != oldValue else { return }
+                (capture as? any DeviceAudioPreview)?.setAudioPreviewEnabled(previewsAudio)
+            }
+        }
         /// Screenshots, when there is no live stream and the device has a display.
         var polling: PollingDisplay?
         /// Counts display switches, so each one is announced as a new `ActiveDisplay`.
@@ -399,6 +411,12 @@ public final class PhysicalDeviceSession: DeviceSession {
     /// The live stream on USB, else a display built from screenshots.
     public var display: (any DeviceDisplay)? {
         mirror.withLock { $0.directCapture ?? $0.polling }
+    }
+
+    public func setAudioPreviewEnabled(_ enabled: Bool) {
+        mirror.withLock { mirror in
+            mirror.previewsAudio = enabled && !mirror.invalidated
+        }
     }
 
     /// Where the mirror's picture comes from now, for the diagnostics.
@@ -1025,6 +1043,38 @@ public final class PhysicalDeviceSession: DeviceSession {
 
     // MARK: Keyboard and buttons
 
+    public var supportsLockScreenKeypad: Bool {
+        hidKeyboard && PhysicalMapping.liveInputCapabilities(features: record.features).contains(.hardwareButtons)
+    }
+
+    public func sendLockScreenInput(_ input: LockScreenInput) async throws {
+        guard supportsLockScreenKeypad, let remoteHID, screenStates.latest == .locked else {
+            throw DeviceError.unsupported("lock screen input")
+        }
+        try await remoteHID.connect()
+        let lock = try await readLockState()
+        try Task.checkCancellation()
+        guard lock.passcodeRequired == true, lock.unlockedSinceBoot == true, screenStates.latest == .locked,
+              state.withLock({ !$0.invalidated && $0.screenStateSubscribers > 0 }) else {
+            throw DeviceError.operationFailed("The device is no longer ready for lock screen input.")
+        }
+        switch input {
+        case .showKeypad:
+            try await remoteHID.press(.home, hold: .milliseconds(60))
+        case .digit(let digit):
+            guard (0...9).contains(digit), let key = HIDKey(name: String(digit)) else {
+                throw DeviceError.unsupported("a non-numeric lock screen key")
+            }
+            try await Self.press(Keystroke(key: key), on: remoteHID)
+        case .delete: try await Self.press(Keystroke(key: .deleteBackward), on: remoteHID)
+        case .submit: try await Self.press(Keystroke(key: .returnKey), on: remoteHID)
+        }
+    }
+
+    public enum LockScreenInput: Sendable {
+        case showKeypad, digit(Int), delete, submit
+    }
+
     /// Keys go over the HID service first, also when there is a driver: XCUITest types only into
     /// the app it takes for the focused one, presses whole keystrokes and has no name for a
     /// modifier alone, so held modifiers and ⌘ shortcuts need HID. The driver takes a key when
@@ -1540,6 +1590,7 @@ public final class PhysicalDeviceSession: DeviceSession {
         let (following, video) = mirror.withLock { mirror -> (Task<Void, Never>?, Task<Void, Never>?) in
             mirror.invalidated = true
             mirror.pendingPanelFrame = nil
+            mirror.previewsAudio = false
             mirror.panelVideo?.cancel()
             mirror.panelRelease?.cancel()
             mirror.panelRelease = nil

@@ -208,7 +208,7 @@ struct DeviceCanvasItemOverlay: View {
     /// Whether there is anything to show, so an empty overlay takes no clicks.
     @MainActor
     static func hasContent(device: DeviceDescriptor, mirror: MirrorModel?) -> Bool {
-        if let mirror { return mirror.phase != .live || mirror.display == nil || mirror.hidesScreen }
+        if let mirror { return mirror.phase != .live || mirror.display == nil || mirror.hidesScreen || mirror.unlockSession != nil }
         return !device.isBooted
     }
 }

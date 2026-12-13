@@ -119,10 +119,16 @@ struct ConnectionSwitchTests {
     }
 
     /// Stands in for the USB screen-capture stream.
-    final class FakeCapture: DeviceDisplay {
+    final class FakeCapture: DeviceDisplay, DeviceAudioPreview {
         let info = DisplayInfo(pixelSize: CGSize(width: 1320, height: 2868), scale: 3)
         let video = Broadcaster<DisplayFrame>(delivery: .latestOnly, replaysLatest: true)
         var latestFrame: DisplayFrame? { video.latest }
+        private let audio = Mutex(false)
+        var previewsAudio: Bool { audio.withLock { $0 } }
+
+        func setAudioPreviewEnabled(_ enabled: Bool) {
+            audio.withLock { $0 = enabled }
+        }
 
         init(frame: DisplayFrame? = nil) {
             if let frame { video.send(frame) }
@@ -287,6 +293,7 @@ struct ConnectionSwitchTests {
         _ = try await backend.devices()
         let session = try #require(try await backend.openSession(for: Self.phone) as? PhysicalDeviceSession)
         let display = try #require(session.display as? PollingDisplay)
+        session.setAudioPreviewEnabled(true)
         let consumer = Task { for await _ in display.frames() {} }
         defer { consumer.cancel() }
         let start = ContinuousClock.now
@@ -294,8 +301,10 @@ struct ConnectionSwitchTests {
         #expect(session.mirrorDescription == "Screen capture · USB")
         #expect(display.latestFrame?.surface === surface)
         #expect(session.display === display)
+        #expect(capture.previewsAudio)
         deviceCtl.setTransport("localNetwork")
         _ = try await backend.devices()
+        #expect(!capture.previewsAudio)
         let unplugged = ContinuousClock.now
         while display.latestFrame?.surface === surface, ContinuousClock.now - unplugged < .seconds(3) { try await Task.sleep(for: .milliseconds(20)) }
         #expect(session.mirrorDescription == "Screenshots")
@@ -470,6 +479,33 @@ struct ConnectionSwitchTests {
     }
 
     // MARK: An open session
+
+    @Test func audioPreviewFollowsTheUSBSourceAndStopsOnInvalidation() async throws {
+        let deviceCtl = FakeDeviceCtl(transport: "wired")
+        let backend = backend(deviceCtl, capture: FakeCaptureSource())
+        _ = try await backend.devices()
+        let session = try #require(try await backend.openSession(for: Self.phone) as? PhysicalDeviceSession)
+        let first = try #require(session.display as? FakeCapture)
+        #expect(!first.previewsAudio)
+        session.setAudioPreviewEnabled(true)
+        #expect(first.previewsAudio)
+        session.setAudioPreviewEnabled(false)
+        #expect(!first.previewsAudio)
+        session.setAudioPreviewEnabled(true)
+        deviceCtl.setTransport("localNetwork")
+        _ = try await backend.devices()
+        await session.followingFinished()
+        #expect(!first.previewsAudio)
+
+        deviceCtl.setTransport("wired")
+        _ = try await backend.devices()
+        await session.followingFinished()
+        let second = try #require(session.display as? FakeCapture)
+        #expect(second.previewsAudio)
+        await session.invalidate()
+        session.setAudioPreviewEnabled(true)
+        #expect(!second.previewsAudio)
+    }
 
     @Test func aSessionOpenedOnWiFiMovesToTheLiveStreamWhenPluggedIn() async throws {
         let deviceCtl = FakeDeviceCtl(transport: "localNetwork")

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import TetherTheme
 import TetherCore
+import TetherPhysical
 
 /// One booted device: the mirror in its drawn frame, the bar under it, and banners. The rest of
 /// its controls are in the title bar (`CanvasToolbar`).
@@ -277,9 +278,18 @@ struct MirrorStateOverlay: View {
                         }
                     }
                 case .locked:
-                    if mirror.hidesScreen {
-                        message("Device Locked", detail: "Unlock the device to resume mirroring.")
+                    VStack(spacing: 10) {
+                        if mirror.hidesScreen {
+                            message("Device Locked", detail: mirror.unlockSession == nil
+                                ? "Unlock the device to resume mirroring."
+                                : "The lock screen may not appear in the mirror.")
+                        }
+                        if let session = mirror.unlockSession {
+                            UnlockButton(session: session)
+                                .id(ObjectIdentifier(session))
+                        }
                     }
+                    .padding(.top, 8)
                 }
             case .idle, .connecting:
                 ProgressView()
@@ -308,6 +318,92 @@ struct MirrorStateOverlay: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+        }
+    }
+}
+
+private struct UnlockButton: View {
+    let session: PhysicalDeviceSession
+    @State private var showsKeypad = false
+
+    var body: some View {
+        Button("Unlock…", systemImage: "lock.open") { showsKeypad = true }
+            .buttonStyle(.themeProminent)
+            .popover(isPresented: $showsKeypad) {
+                UnlockKeypad(session: session)
+            }
+    }
+}
+
+private struct UnlockKeypad: View {
+    let session: PhysicalDeviceSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var sending: Task<Void, Never>?
+    @State private var failed = false
+    @State private var digitsSent = 0
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("Unlock \(session.device.name)").font(.headline)
+            Text(failed ? "Couldn’t send the key. Unlock the device itself."
+                 : "Click one digit at a time. Only the device can confirm your passcode.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                ForEach(0..<3, id: \.self) { row in
+                    GridRow {
+                        ForEach(1...3, id: \.self) { column in
+                            digit(row * 3 + column)
+                        }
+                    }
+                }
+                GridRow {
+                    Button { send(.delete) } label: {
+                        Image(systemName: "delete.backward").frame(width: 36, height: 24)
+                    }
+                    .accessibilityLabel("Delete")
+                    digit(0)
+                    Button { send(.submit) } label: {
+                        Image(systemName: "return").frame(width: 36, height: 24)
+                    }
+                    .accessibilityLabel("Return")
+                }
+            }
+            .buttonStyle(.bordered)
+            .disabled(sending != nil || failed)
+            Text(sending == nil ? "Digits sent: \(digitsSent)" : "Sending…")
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+        }
+        .padding(16)
+        .frame(width: 252)
+        .onAppear { send(.showKeypad) }
+        .onDisappear { sending?.cancel() }
+    }
+
+    private func digit(_ value: Int) -> some View {
+        Button { send(.digit(value)) } label: {
+            Text(String(value)).font(.title3.monospacedDigit()).frame(width: 36, height: 24)
+        }
+    }
+
+    private func send(_ input: PhysicalDeviceSession.LockScreenInput) {
+        guard sending == nil, !failed else { return }
+        sending = Task {
+            defer { sending = nil }
+            do {
+                try await session.sendLockScreenInput(input)
+                switch input {
+                case .digit: digitsSent += 1
+                case .delete: digitsSent = max(0, digitsSent - 1)
+                case .showKeypad, .submit: digitsSent = 0
+                }
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
         }
     }
 }

@@ -379,7 +379,7 @@ public final class FakeBackend: DeviceBackend {
 }
 
 /// Records everything it is asked to do and draws touches on its fake screen.
-public final class FakeSession: DeviceSession {
+public final class FakeSession: DeviceSession, DeviceAudioPreview {
     public enum Event: Hashable, Sendable {
         case touch(TouchPhase, CGPoint)
         /// A touch from any finger but the first.
@@ -426,6 +426,7 @@ public final class FakeSession: DeviceSession {
 
     private struct State {
         var events: [Event] = []
+        var previewsAudio = false
         /// The app actions on offer (see `setAppActions`).
         var appActions: AppActionKinds = []
         var statusBar: StatusBarOverride?
@@ -739,6 +740,12 @@ public final class FakeSession: DeviceSession {
 
     public func screenStateUpdates() -> AsyncStream<DeviceScreenState> {
         screenStates.stream()
+    }
+
+    public var previewsAudio: Bool { state.withLock { $0.previewsAudio } }
+
+    public func setAudioPreviewEnabled(_ enabled: Bool) {
+        state.withLock { $0.previewsAudio = enabled }
     }
 
     public func diagnostics() async -> SessionDiagnostics {

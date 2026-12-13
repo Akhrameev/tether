@@ -403,6 +403,7 @@ struct LiveInputSessionTests {
 
     private struct Setup {
         let backend: PhysicalDeviceBackend
+        let deviceCtl: ConnectionSwitchTests.FakeDeviceCtl
         let consent: DeviceControlConsent
         let opener: FakeHIDOpener
         let phone = DeviceID(Fixture.phoneID)
@@ -432,7 +433,7 @@ struct LiveInputSessionTests {
             let udid = try #require(await backend.hardwareUDID(for: phone))
             consent.grant(udid: udid, deviceID: phone)
         }
-        return Setup(backend: backend, consent: consent, opener: opener)
+        return Setup(backend: backend, deviceCtl: fake, consent: consent, opener: opener)
     }
 
     private func session(_ setup: Setup) async throws -> PhysicalDeviceSession {
@@ -455,11 +456,39 @@ struct LiveInputSessionTests {
         let setup = try await setup(consents: false)
         let session = try await session(setup)
         #expect(session.remoteHID == nil)
+        #expect(!session.supportsLockScreenKeypad)
         #expect(!session.capabilities.contains(.touch))
         await #expect(throws: DeviceError.self) {
             try await session.sendLiveTouches([TouchPoint(finger: 0, phase: .began, location: CGPoint(x: 10, y: 10))])
         }
         #expect(setup.opener.attempts == 0)
+        await session.invalidate()
+    }
+
+    @Test func lockScreenInputUsesLiveKeysOnlyWhileTheDeviceStillNeedsAPasscode() async throws {
+        let setup = try await setup()
+        setup.deviceCtl.awake.withLock { $0 = true }
+        let session = try await session(setup)
+        #expect(session.supportsLockScreenKeypad)
+        await #expect(throws: DeviceError.self) { try await session.sendLockScreenInput(.digit(2)) }
+        #expect(setup.opener.attempts == 0)
+        var states = session.screenStateUpdates().makeAsyncIterator()
+        try #require(await states.next() == .locked)
+        try await session.sendLockScreenInput(.showKeypad)
+        try await session.sendLockScreenInput(.digit(2))
+        try await session.sendLockScreenInput(.delete)
+        try await session.sendLockScreenInput(.submit)
+        let channel = try #require(setup.opener.latest)
+        #expect(channel.sent == [
+            .button(page: 0x0C, usage: 0x40, down: true), .button(page: 0x0C, usage: 0x40, down: false),
+            .key(usage: 0x1F, down: true), .key(usage: 0x1F, down: false),
+            .key(usage: 0x2A, down: true), .key(usage: 0x2A, down: false),
+            .key(usage: 0x28, down: true), .key(usage: 0x28, down: false),
+        ])
+        await #expect(throws: DeviceError.self) { try await session.sendLockScreenInput(.digit(10)) }
+        setup.deviceCtl.passcodeRequired.withLock { $0 = false }
+        await #expect(throws: DeviceError.self) { try await session.sendLockScreenInput(.digit(3)) }
+        #expect(channel.sent.count == 8)
         await session.invalidate()
     }
 

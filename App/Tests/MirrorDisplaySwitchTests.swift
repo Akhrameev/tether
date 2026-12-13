@@ -15,6 +15,33 @@ struct MirrorDisplaySwitchTests {
         #expect(SessionCard.frameRateLabel(59.98) == "60 fps")
     }
 
+    @Test func audioPlaysOnlyWhileTheMacShowsTheMirror() async throws {
+        let device = DeviceDescriptor(
+            id: "PHONE", name: "Test iPhone", kind: .physical, platform: .iOS, osVersion: "27.0",
+            modelName: "iPhone", state: .booted, backendID: "fake", connection: .usb)
+        let registry = DeviceRegistry(backends: [FakeBackend(devices: [device])])
+        _ = await registry.refresh()
+        let session = try #require(try await registry.session(for: device.id) as? FakeSession)
+        let mirror = MirrorModel(device: device, registry: registry)
+        mirror.connect()
+        try await waitUntil { mirror.phase == .live }
+        #expect(!session.previewsAudio)
+        mirror.addViewer()
+        mirror.addViewer()
+        mirror.removeViewer()
+        #expect(session.previewsAudio)
+        mirror.removeViewer()
+        #expect(!session.previewsAudio)
+        mirror.addViewer()
+        #expect(session.previewsAudio)
+        mirror.stopMirroring()
+        #expect(!session.previewsAudio)
+        mirror.connect()
+        try await waitUntil { mirror.phase == .live }
+        #expect(session.previewsAudio)
+        mirror.removeViewer()
+    }
+
     @Test func wakingAllowsTouchOnlyAfterAFreshLockScreenAndResumesOnUnlock() async throws {
         let device = DeviceDescriptor(
             id: "PHONE", name: "Test iPhone", kind: .physical, platform: .iOS, osVersion: "27.0",
@@ -56,6 +83,7 @@ struct MirrorDisplaySwitchTests {
         try await waitUntil { mirror.lockPicture == .live }
         #expect(!mirror.hidesScreen)
         #expect(!mirror.canType)
+        #expect(mirror.unlockSession == nil)
         mirror.send(.text("test"))
         mirror.send(.key(HIDKey(4), .down))
         #expect(await mirror.typeText("test") != nil)
