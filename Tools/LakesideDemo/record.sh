@@ -2,7 +2,8 @@
 # Films Tether at work on Lakeside: the Debug build of Tether, live (not the demo), mirrors a
 # simulator running Lakeside while an agent, here the `tether` command, drives it. Each scene is
 # filmed from Tether's window and cut to a short loop (an MP4 and a WebP still of the same size).
-# The agent scene is also cut to agent-sign-in.webp, the recording at the top of Tether's README.
+# The agent scene is also cut to agent-sign-in.webp, the recording in the agent section of
+# Tether's README.
 #
 #   SCENE=agent     an iPhone 17, the inspector on the Agent tab: the agent reads the sign-in
 #                   screen, fills Email and Password, taps Sign in and waits for Lakeside Cabin.

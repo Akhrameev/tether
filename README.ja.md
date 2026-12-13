@@ -33,9 +33,7 @@
   <a href="README.md#building-from-source">ソースからビルド</a>
 </p>
 
-<p align="center">
-  <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="サンプルの宿泊予約アプリを実行している iPhone シミュレータをミラーリングしている Tether のメインウインドウの録画。エージェントが tether コマンドを通じてサインイン画面をテキストとして読み取り、メールアドレスとパスワードを入力して Sign in をタップし、キャビンの詳細画面が表示されるのを待ちます。各呼び出しはミラーの隣の Agent タブに表示され、ミラー上のバナーにはエージェントの名前が示されます。">
-</p>
+https://github.com/user-attachments/assets/21def012-15cb-4d7b-94b2-e3908d4ac4c3
 
 Tether は無料でオープンソースの、Mac 向けオールインワン・デバイスアプリです。デバイスの画面を Mac のウインドウに
 表示し、そのままタッチや文字入力ができます。アプリ開発中によく使うツール（ログ、クラッシュレポート、ネットワーク通信、
@@ -110,6 +108,10 @@ tether serve
 - **ワンクリックでセットアップ。** Claude Code、Codex、Cursor、VS Code、Antigravity に対応し、その他の
   MCP クライアント向けには貼り付け用のスニペットがあります。エージェントスキルが、Claude Code と Codex に
   ツールの上手な使い方を教えます。
+
+<p align="center">
+  <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="サンプルの宿泊予約アプリを実行している iPhone シミュレータをミラーリングしている Tether のメインウインドウの録画。エージェントが tether コマンドを通じてサインイン画面をテキストとして読み取り、メールアドレスとパスワードを入力して Sign in をタップし、キャビンの詳細画面が表示されるのを待ちます。各呼び出しはミラーの隣の Agent タブに表示され、ミラー上のバナーにはエージェントの名前が示されます。">
+</p>
 
 ### `tether` コマンド
 

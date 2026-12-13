@@ -33,9 +33,7 @@
   <a href="#building-from-source">Build from source</a>
 </p>
 
-<p align="center">
-  <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="A recording of Tether's main window mirroring an iPhone simulator that runs a sample cabin-booking app. An agent working through the tether command reads the sign-in screen as text, fills in the email and password, taps Sign in and waits for the cabin's listing. Each call appears in the Agent tab beside the mirror, and a banner over the mirror names the agent.">
-</p>
+https://github.com/user-attachments/assets/21def012-15cb-4d7b-94b2-e3908d4ac4c3
 
 Tether is a free, open-source, all-in-one device app for the Mac. It shows a device's screen in a
 Mac window, lets you touch and type on it, and puts the tools you reach for while building an app
@@ -109,6 +107,10 @@ See [Standalone CLI and browser UI without the Mac app](#standalone-cli-and-brow
 - **Set up in one click** for Claude Code, Codex, Cursor, VS Code and Antigravity, with a snippet
   to paste for any other MCP client. An agent skill teaches Claude Code and Codex how to use the
   tools well.
+
+<p align="center">
+  <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="A recording of Tether's main window mirroring an iPhone simulator that runs a sample cabin-booking app. An agent working through the tether command reads the sign-in screen as text, fills in the email and password, taps Sign in and waits for the cabin's listing. Each call appears in the Agent tab beside the mirror, and a banner over the mirror names the agent.">
+</p>
 
 ### The `tether` command
 
