@@ -383,7 +383,8 @@ or `DecompressionStream` are missing the browser's decoder is used.
 
 When the 3D model is unavailable on the host, the browser lacks WebGL2 or the connection is on
 protocol version 3, the mirror falls back automatically to the 2D drawn cover/inner body with CSS
-perspective bend. Use Closed, Partially Open, Open, or the Hinge Angle slider below the picture.
+perspective bend. Use Closed, Partially Open or Open below the picture, or hold Option for the
+Hinge Angle slider that takes their place, as in the Mac app.
 When the host reports a read-only hinge, the toolbar explains why. The demo host includes a Duo for
 trying both displays without a simulator:
 

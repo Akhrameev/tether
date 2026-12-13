@@ -451,6 +451,8 @@ test('the first frame of the other display is drawn while the Duo rests, not whi
   const innerSize = `${innerFrame.width}x${innerFrame.height}`;
   await until(() => renders.some((each) => `${each.width}x${each.height}` !== innerSize), 3000);
   const coverSize = renders.map((each) => `${each.width}x${each.height}`).find((size) => size !== innerSize);
+  // The drawing ahead has begun: let the clock move on, so it is not counted as drawn after the fold.
+  await wait(20);
   const foldedAt = Date.now();
   const formats = page.events.filter((event) => event.type === 'streamFormat').length;
   page.fold('closed');

@@ -92,6 +92,7 @@ import type {
   HardwareButton,
   MirrorView,
   Orientation,
+  Posture,
   Rect,
   RemoteTool,
   Screenshot,
@@ -389,6 +390,8 @@ export function App() {
     isModel3D: false,
   });
   const [pendingFoldAngle, setPendingFoldAngle] = useState<number | null>(null);
+  // The posture asked for, shown pressed while the hinge moves there, not the ones it passes.
+  const [pendingFoldPosture, setPendingFoldPosture] = useState<Posture | null>(null);
   const [capturingScreenshot, setCapturingScreenshot] = useState(false);
   const [screenshot, setScreenshot] = useState<Screenshot | null>(null);
   const [recording, setRecording] = useState<{ deviceId: string; startedAt: number } | null>(null);
@@ -1128,10 +1131,14 @@ export function App() {
           showToast(`The device did not fold. ${errorMessage(error)}`);
         }
       },
-      idle: () => setPendingFoldAngle(null),
+      idle: () => {
+        setPendingFoldAngle(null);
+        setPendingFoldPosture(null);
+      },
     });
     bench?.foldRequested();
     setPendingFoldAngle(target.type === 'hingeAngle' ? target.degrees : null);
+    setPendingFoldPosture(target.type === 'posture' ? target.posture : null);
     foldSenderRef.current.request({ deviceId: mirror.deviceId, target });
   }, [showToast]);
 
@@ -1845,6 +1852,7 @@ export function App() {
       statistics={statisticsStore}
       posture={mirrorView.posture}
       pendingAngle={pendingFoldAngle}
+      pendingPosture={pendingFoldPosture}
       capturingScreenshot={capturingScreenshot}
       canRecord={canRecord}
       canGoBack={canGoBack}
