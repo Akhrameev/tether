@@ -662,18 +662,9 @@ public final class SimulatorSession: DeviceSession {
         }
     }
 
-    /// How long to wait before the keystroke at `index`, so that a field has what was typed into
-    /// it before a Tab leaves it or a closing Return submits it. A simulator takes characters in
-    /// far more slowly than they can be sent (about one every 50 ms in Safari's address bar,
-    /// which submitted "re" of a longer search when Return followed at once), so the wait grows
-    /// with the length of the run. A Return with more text after it is a line break: no wait.
+    /// How long to wait before the keystroke at `index` (see `USKeyboardLayout.submitPause`).
     static func submitPause(before index: Int, in strokes: [Keystroke]) -> Duration? {
-        let submits: Set<HIDKey> = [.returnKey, .tab]
-        guard index > 0, submits.contains(strokes[index].key), !submits.contains(strokes[index - 1].key),
-              strokes[index].key == .tab || strokes[index...].allSatisfy({ submits.contains($0.key) })
-        else { return nil }
-        let run = strokes[..<index].reversed().prefix { !submits.contains($0.key) }.count
-        return .milliseconds(min(max(run * 100, 500), 5000))
+        USKeyboardLayout.submitPause(before: index, in: strokes)
     }
 
     public func pressButton(_ button: HardwareButton) async throws {
