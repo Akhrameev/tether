@@ -48,9 +48,14 @@ The script uses the version reported by `tether --version` and writes two files 
 
 The script creates local files. A release needs the archive at the generated formula's URL,
 the formula in the tap, and the archive published under `@tether-cli/tether` in the npm registry.
-`Scripts/publish-npm.sh` publishes the newest archive with a token of the npm account that owns
-the scope (a granular access token with "Bypass two-factor authentication"), read from `NPM_TOKEN`
-or from the login keychain, where `Scripts/publish-npm.sh --save-token` stores it.
+Publishing the GitHub release publishes the archive to npm: `.github/workflows/npm.yml` downloads
+it from the release and runs `npm publish` under npm's trusted publishing, which the package's
+settings on npmjs.com grant to that workflow file in this repository. Run the workflow by hand with
+a release tag to publish an older release's archive again. `Scripts/publish-npm.sh` publishes the
+newest local archive by hand with a token of the npm account that owns the scope, read from
+`NPM_TOKEN` or from the login keychain, where `Scripts/publish-npm.sh --save-token` stores it; npm
+accepts a token that skips two-factor authentication only for a while longer, so prefer the
+workflow.
 The archive's `README.md`, the package's page on npm, is `npm-README.md` here.
 
 The Mac app and the `tether` command share one version number, so one GitHub release carries both:
