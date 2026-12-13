@@ -70,7 +70,7 @@ Model Context Protocol（MCP）サーバを通じて Claude Code、Codex、Curso
 不要です。
 
 ```sh
-npx @ldakhoa1/tether serve --demo
+npx @tether-cli/tether serve --demo
 ```
 
 Mac アプリを使わず、`tether` コマンド、MCP サーバ、ブラウザページだけが必要な場合は、Homebrew で

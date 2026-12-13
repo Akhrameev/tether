@@ -67,7 +67,7 @@ Model Context Protocol（MCP）服务器开放给 Claude Code、Codex、Cursor �
 Tether 主机，不需要 Xcode 或模拟器，并打印出浏览器页面的链接：
 
 ```sh
-npx @ldakhoa1/tether serve --demo
+npx @tether-cli/tether serve --demo
 ```
 
 不用 Mac 应用，只需要 `tether` 命令、MCP 服务器和浏览器页面？用 Homebrew 安装并启动主机：
