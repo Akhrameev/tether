@@ -10,6 +10,8 @@
 # it every publish fails with EOTP). It is read from NPM_TOKEN, or else from the login keychain,
 # where --save-token puts it under the service "tether-npm-token" (another name:
 # TETHER_NPM_TOKEN_SERVICE). It never goes into the repository or a file that stays on disk.
+# When npm still asks for a one-time password (EOTP), pass the authenticator's current code in
+# NPM_OTP.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -43,4 +45,6 @@ chmod 600 "$config"
 printf '//registry.npmjs.org/:_authToken=%s\n' "$token" > "$config"
 
 NPM_CONFIG_USERCONFIG="$config" npm whoami --registry https://registry.npmjs.org/
-NPM_CONFIG_USERCONFIG="$config" npm publish "$archive" --access public --registry https://registry.npmjs.org/
+otp=()
+[[ -n "${NPM_OTP:-}" ]] && otp=(--otp "$NPM_OTP")
+NPM_CONFIG_USERCONFIG="$config" npm publish "$archive" --access public --registry https://registry.npmjs.org/ ${otp[@]+"${otp[@]}"}
