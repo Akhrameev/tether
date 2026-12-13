@@ -168,7 +168,7 @@ purchase with Face ID"), the `device`, and `reason` (`authentication`, `device_l
 `other`). It waits until they say it is done, however long that takes. After "done", read the
 screen again (section 4) before you go on. If they decline, or nobody is there, stop and ask how to continue.
 `handle_alert` never answers a prompt like these: when `get_alert` says only the person can
-answer it, ask with `request_user`.
+answer it, ask with `request_user`. For visual UI feedback, call `request_review` (`message`, `device`) to let the person draw numbered annotations and return refs and crops; read or save reviews with `list_reviews`, `get_review` and `save_review`, and call `resolve_note` (`review_id`, `note`, `summary`, optional `needs_user`) once fixed.
 
 ## 10. Capture network traffic
 
@@ -228,7 +228,7 @@ you did not start the task with unless the person asked.
 
 The `tether` command reaches the same tools: `tether devices`, `tether elements --refs`,
 `tether tap @e2 --settle`, `tether back`, `tether rotate landscape-left`, `tether wait-for "Welcome" --within 20`, `tether screenshot -o shot.png`,
-`tether logs --level error --last 60`, `tether crash --latest --app <name> --wait 60`, `tether network start|requests|conditions 3g`, `tether build-run <project> --scheme <name>`, `tether location set 51.5 -0.12`, `tether defaults <bundle id>`, `tether audit`, `tether views tree`.
+`tether logs --level error --last 60`, `tether crash --latest --app <name> --wait 60`, `tether network start|requests|conditions 3g`, `tether build-run <project> --scheme <name>`, `tether location set 51.5 -0.12`, `tether defaults <bundle id>`, `tether audit`, `tether views tree`, `tether review request|list|show|resolve`.
 Every tool has a command (reference.md); `tether call <tool> key=value …` (or `--args '<json>'`) also reaches any by name. `tether tools` lists what this Tether offers, `tether tools <tool>` shows one tool's arguments
 and `tether <command> --help` shows an example. Texts name commands, not tools (`--json` keeps the tool's own). Results go to stdout; images are saved to files and the path is printed.
 `tether watch` (the live screen in a terminal, which the person can click, type in, zoom, record, switch devices and inspect them from) is for a person: it needs a tty, so do not run it yourself. Its device list and inspector start, shut down, rename and delete devices, change device settings, send notifications, change permissions and the status bar, reset the keychain, manage apps, read logs and crash reports, record network traffic, build and run and check accessibility through the ordinary tools, so these show in the activity list like yours.

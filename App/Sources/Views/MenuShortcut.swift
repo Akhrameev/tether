@@ -26,6 +26,7 @@ enum MenuShortcut: CaseIterable {
     case screenshot
     case screenshotOtherFrame
     case recording
+    case reviewScreen
     case reconnect
     case openInNewWindow
     // Device ▸ Design Tools
@@ -66,6 +67,7 @@ enum MenuShortcut: CaseIterable {
         case .screenshot: KeyboardShortcut("s", modifiers: .command)
         case .screenshotOtherFrame: KeyboardShortcut("s", modifiers: [.command, .option])
         case .recording: KeyboardShortcut("r", modifiers: [.command, .option])
+        case .reviewScreen: KeyboardShortcut("a", modifiers: [.command, .shift])
         case .reconnect: KeyboardShortcut("r", modifiers: [.command, .shift])
         case .openInNewWindow: KeyboardShortcut("n", modifiers: [.command, .option])
         case .showGrid: KeyboardShortcut("g", modifiers: [.command, .control])

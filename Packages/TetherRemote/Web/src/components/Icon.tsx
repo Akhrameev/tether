@@ -21,6 +21,7 @@ import {
   Palette,
   PanelLeft,
   PanelRight,
+  PencilLine,
   Phone,
   Plug,
   RefreshCw,
@@ -87,6 +88,7 @@ const LUCIDE_MAP: Record<string, ComponentType<LucideProps>> = {
   globe: Globe,
   network: Network,
   'status-bar': Signal,
+  review: PencilLine,
 };
 
 export function Icon({ name, className = 'icon' }: { name: string; className?: string }) {

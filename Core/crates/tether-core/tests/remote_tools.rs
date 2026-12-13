@@ -922,6 +922,9 @@ fn the_host_offers_listed_tools_supported_by_its_backends() {
             "save_emulator_snapshot",
             "paste_text",
             "get_pasteboard",
+            "list_reviews",
+            "get_review",
+            "save_review",
         ]
     );
 }

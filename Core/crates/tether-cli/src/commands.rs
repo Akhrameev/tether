@@ -141,6 +141,11 @@ const TOOL_COMMANDS: &[(&str, &str)] = &[
     ("rotate", "rotate"),
     ("batch", "batch"),
     ("request_user", "ask"),
+    ("request_review", "review request"),
+    ("list_reviews", "review list"),
+    ("get_review", "review show"),
+    ("resolve_note", "review resolve"),
+    ("save_review", "review save"),
     ("start_browser_pairing", "remote browser"),
     ("get_device_settings", "device-settings"),
     ("set_device_setting", "device-settings set"),
@@ -2534,6 +2539,95 @@ fn ask(p: &Parsed) -> Built {
     plan("request_user", args)
 }
 
+fn review(p: &Parsed) -> Built {
+    let action = p.positionals.first().map(String::as_str).unwrap_or("list");
+    let mut args = Map::new();
+    match action {
+        "list" => {
+            if p.positionals.len() > 1 {
+                return Err("review list takes no arguments".into());
+            }
+            set_flag(&mut args, "open_only", p.has("open"));
+            set(&mut args, "limit", opt_whole(p, "limit")?);
+            if p.has("json") {
+                args.insert("format".into(), json!("json"));
+            }
+            plan("list_reviews", args)
+        }
+        "show" => {
+            let id = p.positionals.get(1).map(String::as_str).unwrap_or("latest");
+            args.insert("id".into(), json!(id));
+            if p.has("no-images") {
+                args.insert("include_images".into(), json!(false));
+            }
+            if p.has("json") {
+                args.insert("format".into(), json!("json"));
+            }
+            plan("get_review", args)
+        }
+        "request" => {
+            if p.positionals.len() < 2 {
+                return Err("missing message for the reviewer".into());
+            }
+            args.insert("message".into(), json!(p.positionals[1..].join(" ")));
+            if p.has("json") {
+                args.insert("format".into(), json!("json"));
+            }
+            plan("request_review", args)
+        }
+        "resolve" => {
+            let review_id = p
+                .positionals
+                .get(1)
+                .ok_or_else(|| "missing review id (e.g. r1)".to_owned())?;
+            let note_raw = p
+                .positionals
+                .get(2)
+                .ok_or_else(|| "missing note number (e.g. 1)".to_owned())?;
+            let note = note_raw
+                .parse::<u64>()
+                .ok()
+                .filter(|&n| n >= 1)
+                .ok_or_else(|| format!("note must be a positive integer, not \"{note_raw}\""))?;
+            if p.positionals.len() < 4 {
+                return Err("missing resolution summary".into());
+            }
+            args.insert("review_id".into(), json!(review_id));
+            args.insert("note".into(), json!(note));
+            args.insert("summary".into(), json!(p.positionals[3..].join(" ")));
+            set_flag(&mut args, "needs_user", p.has("needs-user"));
+            if p.has("no-after") {
+                args.insert("capture_after".into(), json!(false));
+            }
+            plan("resolve_note", args)
+        }
+        "save" => {
+            set_text(&mut args, "request_id", p.value("request"));
+            set_text(&mut args, "title", p.value("title"));
+            set_text(&mut args, "prompt", p.value("prompt"));
+            if p.has("approved") {
+                args.insert("outcome".into(), json!("approved"));
+            } else if p.has("declined") {
+                args.insert("outcome".into(), json!("declined"));
+            }
+            if let Some(text) = p.value("note") {
+                let kind = p.value("kind").unwrap_or("change");
+                args.insert(
+                    "notes".into(),
+                    json!([{"number": 1, "kind": kind, "text": text}]),
+                );
+            }
+            if p.has("json") {
+                args.insert("format".into(), json!("json"));
+            }
+            plan("save_review", args)
+        }
+        other => Err(format!(
+            "review takes request, list, show, resolve or save, not \"{other}\""
+        )),
+    }
+}
+
 /// The steps of a batch from a file or stdin: the list itself, or an object holding `steps`.
 fn batch(p: &Parsed) -> Built {
     let source = positional(p, 0, "file of steps (JSON), or - for stdin")?;
@@ -3192,6 +3286,30 @@ pub static COMMANDS: &[Cmd] = &[
         notes: "For Face ID, a passcode, signing in, a purchase or a captcha. Tether shows the message beside the device and the command waits until the person says they are done; raise --timeout if that may take more than five minutes. It needs Tether's window: the standalone host has no one watching and refuses.",
         example: "tether ask \"Sign in with the test account, then press Done\" --reason authentication",
         build: ask,
+    },
+    Cmd {
+        name: "review",
+        group: Group::Control,
+        summary: "Request a visual screen review, read saved reviews, or resolve notes.",
+        usage: "request <message> | list [--open] [--limit <n>] | show [<id>|latest] [--no-images] | resolve <id> <note> <summary> [--needs-user] [--no-after] | save [--note <text>] [--kind <bug|change|question>]",
+        options: &[
+            Opt::flag("open", "Only reviews with open or needs-user notes (list)."),
+            Opt::value("limit", "count", "Maximum reviews to list. Default 20."),
+            Opt::flag("no-images", "Omit inline screenshots and crops (show)."),
+            Opt::flag("needs-user", "Mark the note as waiting for the user (resolve)."),
+            Opt::flag("no-after", "Do not capture an after-screenshot crop (resolve)."),
+            Opt::value("note", "text", "Note text to save on the current screen (save)."),
+            Opt::value("kind", "kind", "bug, change or question. Default change (save)."),
+            Opt::value("title", "title", "Screen title (save)."),
+            Opt::value("prompt", "text", "Prompt context (save)."),
+            Opt::value("request", "id", "Pending request_review id to answer (save)."),
+            Opt::flag("approved", "Approve the screen with no notes (save)."),
+            Opt::flag("declined", "Decline a pending review request (save)."),
+        ],
+        max_positionals: usize::MAX,
+        notes: "request opens Tether's review mode on the device and waits until the person approves or sends annotated notes. list and show inspect saved reviews (with @e… refs, marked screenshots and per-note crops). resolve closes a note and captures a cropped after-screenshot for before/after verification.",
+        example: "tether review request \"Check the booking screen\"\n  tether review list --open\n  tether review show latest\n  tether review resolve r1 1 \"Added price to Reserve button\"",
+        build: review,
     },
     // Devices
     Cmd {

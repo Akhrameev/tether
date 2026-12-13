@@ -525,6 +525,28 @@ final class MirrorModel {
         }
     }
 
+    /// Upright screen capture with raw PNG bytes, used when freezing a screen for visual review.
+    struct UprightSnapshot {
+        let image: CGImage
+        let pngData: Data
+        let pointSize: CGSize
+        let scale: Double
+    }
+
+    func captureUprightSnapshot() async throws -> UprightSnapshot {
+        guard let session else {
+            throw DeviceError.operationFailed("No active display session.")
+        }
+        let screenshot = try await uprightScreenshot(from: session, orientation: orientation, framed: false)
+        let png = try screenshot.encoded(.png)
+        return UprightSnapshot(
+            image: screenshot.image,
+            pngData: png,
+            pointSize: screenshot.pointSize,
+            scale: screenshot.scale
+        )
+    }
+
     /// The screen as a person holding the device sees it, inside the drawn device when `framed`.
     /// The frame is drawn offscreen at the screenshot's own pixel scale.
     private func uprightScreenshot(from session: any DeviceSession, orientation: DeviceOrientation, framed: Bool) async throws -> Screenshot {

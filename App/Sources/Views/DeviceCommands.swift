@@ -141,6 +141,22 @@ struct DeviceCommands: Commands {
             Button(mirror?.recording == nil ? "Start Recording" : "Stop Recording") { mirror?.toggleRecording() }
                 .menuShortcut(.recording)
                 .disabled(mirror == nil || (mirror?.canRecord != true && mirror?.recording == nil))
+            Button(device.map { model.reviews.isReviewing($0.id) } == true ? "Exit Review" : "Review Screen") {
+                guard let mirror else { return }
+                if model.reviews.isReviewing(mirror.deviceID) {
+                    model.reviews.endReview(for: mirror.deviceID)
+                } else {
+                    Task {
+                        await model.reviews.startReview(for: mirror)
+                        if let win = target?.window, !win.isCompact {
+                            win.inspectorTab = .review
+                            win.showsInspector = true
+                        }
+                    }
+                }
+            }
+            .menuShortcut(.reviewScreen)
+            .disabled(mirror?.canCaptureScreen != true)
             Divider()
             Button("Reconnect") { mirror?.reconnect() }
                 .menuShortcut(.reconnect)
@@ -184,6 +200,7 @@ struct DeviceCommands: Commands {
                 Menu("Simulate Agent") {
                     Button("Swipe") { Task { await demo.simulateTap(on: device) } }
                     Button("Ask for Approval") { Task { await demo.simulateApproval(on: device) } }
+                    Button("Ask for Review") { Task { await demo.simulateReview(on: device) } }
                     Button("Start or Stop Recording") { Task { await demo.simulateRecording(on: device) } }
                 }
             }

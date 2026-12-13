@@ -257,6 +257,20 @@ tether buffer stop
 
 - `request_user`: `message`*, `device`, `reason` (`authentication` | `device_locked` | `other`).
 
+## Visual review
+
+- `request_review`: `message`*, `device`, `format` (`text` | `json`). Freezes the device's screen
+  in Tether for the person to approve or draw numbered notes, returning refs, coordinates, marked
+  screenshots and zoomed crops.
+- `list_reviews`: `device`, `open_only`, `limit`, `format` (`text` | `json`). Saved reviews and
+  pending review requests, newest first.
+- `get_review`: `id`* (a review id such as "r1", or "latest"), `device`, `include_images`,
+  `format` (`text` | `json`).
+- `resolve_note`: `review_id`*, `note`*, `summary`*, `needs_user`, `capture_after`, `device`.
+  Marks a note resolved (or needing the person) and captures a fresh after-crop by default.
+- `save_review`: `device`, `request_id`, `outcome` (`submitted` | `approved` | `declined`),
+  `prompt`, `title`, `notes`, `context`, `format` (`text` | `json`).
+
 ## Network capture (offered when Tether can record traffic)
 
 Simulators and Android emulators are routed automatically. On an emulator Tether puts its
@@ -410,6 +424,7 @@ folder; its browser page is offered capture only with `tether serve --browser-ne
 | `tether builds [--scheme s] [--project p] [--since 7d] [--result r] [--limit n]` | `build_history` |
 | `tether batch <file.json \| ->` | `batch` |
 | `tether ask <message> [--reason r]` | `request_user` |
+| `tether review request <message>`, `tether review [list] [--open-only] [--limit n]`, `tether review show [<id>] [--no-images]`, `tether review resolve <review-id> <note> <summary> [--needs-user] [--no-capture]`, `tether review save [--request-id id] [--outcome o] [--prompt p] [--title t] [--notes json]` | `request_review`, `list_reviews`, `get_review`, `resolve_note`, `save_review` |
 | `tether save-screenshot [file \| folder]` (kept on the Mac running Tether) | `save_screenshot` |
 | `tether settings`, `tether settings set <key> <value>`, `tether diagnostics [--output folder]` | `get_tether_settings`, `set_tether_setting`, `export_diagnostics` |
 | `tether remote browser [--network] [--tailscale] [--allow-host name] [--tunnel \| --public-origin <url>]` | `start_browser_pairing` |

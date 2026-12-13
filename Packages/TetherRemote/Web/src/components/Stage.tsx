@@ -5,7 +5,7 @@
 
 import { AlertTriangle, Loader2, Power, Smartphone } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { PointerEvent, Ref } from 'react';
+import type { PointerEvent, ReactNode, Ref } from 'react';
 import type { Connection } from '../lib/connection.ts';
 import type { TouchStore } from '../lib/liveStore.ts';
 import { DevicePlaceholder } from './DevicePlaceholder.tsx';
@@ -32,7 +32,7 @@ interface MeasureBox {
  * A tool of the page's own that has the screen while it is on. The device gets no input from the
  * stage while any of them is on, so a new one belongs here.
  */
-export type StageMode = 'inspect' | 'measure' | 'magnify' | null;
+export type StageMode = 'inspect' | 'measure' | 'magnify' | 'review' | null;
 
 interface StageProps {
   hidden: boolean;
@@ -67,6 +67,8 @@ interface StageProps {
   message: StageMessage;
   /** Show Device Frame, for the device drawn while it shows no picture. */
   showsFrame: boolean;
+  /** Frozen-screen SVG annotation overlay rendered when `mode === 'review'`. */
+  reviewOverlay?: ReactNode;
 }
 
 function GridOverlay({
@@ -244,6 +246,7 @@ export function Stage({
   onInspectLeave,
   message,
   showsFrame,
+  reviewOverlay,
 }: StageProps) {
   const [measureBox, setMeasureBox] = useState<MeasureBox | null>(null);
   const draggingMeasureRef = useRef(false);
@@ -458,6 +461,8 @@ export function Stage({
         <MagnifierLayer canvasRef={canvasRef} screenRect={screenRect} uprightPoints={uprightPoints}
           onStop={onStopMeasuring} />
       )}
+
+      {mode === 'review' && reviewOverlay}
 
       {/* Over the whole canvas while Inspect is on, where a click picks an element. */}
       <div

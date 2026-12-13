@@ -107,6 +107,9 @@ See [Standalone CLI and browser UI without the Mac app](#standalone-cli-and-brow
 - **Set up in one click** for Claude Code, Codex, Cursor, VS Code and Antigravity, with a snippet
   to paste for any other MCP client. An agent skill teaches Claude Code and Codex how to use the
   tools well.
+- **Review what the agent built.** Freeze the screen, draw numbered notes on it (each one snapped
+  to the element under it), and send them to the agent as text with marked screenshots and crops.
+  An agent can ask for a review and wait for your answer, then close each note as it fixes it.
 
 <p align="center">
   <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="A recording of Tether's main window mirroring an iPhone simulator that runs a sample cabin-booking app. An agent working through the tether command reads the sign-in screen as text, fills in the email and password, taps Sign in and waits for the cabin's listing. Each call appears in the Agent tab beside the mirror, and a banner over the mirror names the agent.">
@@ -204,6 +207,7 @@ approvals are asked in a terminal.
 | App Actions | Send a push notification (iOS simulators), grant or revoke runtime permissions, override the status bar, reset the keychain (iOS simulators). |
 | Accessibility | Audits the screen for missing labels, small touch targets, low text contrast, unlabelled images and repeated labels, at the largest text size too; steps through the screen in the order VoiceOver reads it, outlining each element, tapping it and reading it aloud. |
 | Agent | The MCP server's switch, connected agents and what they did on this device. |
+| Review | Notes drawn on a frozen screen for an agent (Device ▸ Review Screen, ⇧⌘A), and the saved reviews with what is still open. |
 
 ### Inspect views and web pages
 
@@ -384,7 +388,8 @@ machine.
   use from another machine.
 - [Devices: what works where](docs/devices.md): the full table, real devices, managing simulators
   and emulators, and iPhone Duo.
-- [Inspecting views and web pages](docs/inspecting.md): the View Inspector and the Web Inspector.
+- [Inspecting views and web pages](docs/inspecting.md): the View Inspector, the Web Inspector and
+  visual reviews.
 - [Remote control](docs/remote.md): the browser page and the companion app.
 - [Tether without the Mac app](docs/standalone.md): the standalone host, CLI and MCP server.
 - [URLSession metrics](Packages/TetherNetworkMetrics/README.md): an app's requests in the Network

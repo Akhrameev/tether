@@ -281,7 +281,7 @@ struct InspectorTabPicker: View {
     static let width: CGFloat = WindowLayout.inspectorWidth - 24
     /// A toolbar control's height.
     static let height: CGFloat = 36
-    static let pillSize = CGSize(width: 30, height: 28)
+    static let pillSize = CGSize(width: 24, height: 26)
     /// Keeps the first and last pills as far from the capsule's ends as from its top and bottom.
     static let endInset: CGFloat = 2
 
@@ -301,7 +301,7 @@ struct InspectorTabPicker: View {
                     window.inspectorTab = tab
                 } label: {
                     Image(systemName: tab.systemImage)
-                        .font(.system(size: 16))
+                        .font(.system(size: 14))
                         .foregroundStyle(appearsActive ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(.rect)

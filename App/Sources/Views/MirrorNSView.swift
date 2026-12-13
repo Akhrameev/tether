@@ -1267,6 +1267,14 @@ final class MirrorNSView: NSView {
         )
     }
 
+    /// Re-runs the active pointer tool's layer draw and cursor after external SwiftUI state changed
+    /// (for example, switching tools, deleting a note, or undoing in visual review mode).
+    func refreshPointerTool() {
+        guard pointerTool != nil else { return }
+        refreshCanvasCursor()
+        drawPointerTool()
+    }
+
     private func drawPointerTool() {
         guard let tool = pointerTool, let canvas = toolContext() else { return }
         CATransaction.begin()

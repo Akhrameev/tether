@@ -208,10 +208,10 @@ pub const REMOTE_SYSTEM_ACTIONS: [&str; 5] = [
 
 /// Every tool a remote client may call. Adding one is a security decision: see the module
 /// documentation for what may never be here.
-pub const REMOTE_TOOLS: [RemoteTool; 61] = [
+pub const REMOTE_TOOLS: [RemoteTool; 64] = [
     RemoteTool {
         tool: Tool::DescribeUi,
-        arguments: &["interactive_only", "reading_order", "format"],
+        arguments: &["interactive_only", "refs", "reading_order", "format"],
     },
     RemoteTool {
         tool: Tool::AccessibilityAudit,
@@ -512,6 +512,36 @@ pub const REMOTE_TOOLS: [RemoteTool; 61] = [
     RemoteTool {
         tool: Tool::GetPasteboard,
         arguments: &[],
+    },
+    // Visual reviews: list, read, and save/edit/delete reviews from the browser's Review mode.
+    RemoteTool {
+        tool: Tool::ListReviews,
+        arguments: &["open_only", "limit", "format"],
+    },
+    RemoteTool {
+        tool: Tool::GetReview,
+        arguments: &[
+            "id",
+            "include_images",
+            "raw_screens",
+            "screens_only",
+            "format",
+        ],
+    },
+    RemoteTool {
+        tool: Tool::SaveReview,
+        arguments: &[
+            "review_id",
+            "remove",
+            "note_status",
+            "request_id",
+            "outcome",
+            "prompt",
+            "title",
+            "notes",
+            "context",
+            "format",
+        ],
     },
 ];
 
@@ -1207,6 +1237,9 @@ mod tests {
                 "save_emulator_snapshot",
                 "paste_text",
                 "get_pasteboard",
+                "list_reviews",
+                "get_review",
+                "save_review",
             ]
         );
     }
@@ -1304,7 +1337,7 @@ mod tests {
             ),
             ("launch_app", r#"{"name":"Notes"}"#),
             ("describe_ui", r#"{"device":"Other iPhone"}"#),
-            ("describe_ui", r#"{"refs":true}"#),
+            ("describe_ui", r#"{"include_offscreen":true}"#),
             (
                 "list_app_files",
                 r#"{"bundle_id":"com.example.app","group":"group.com.example.app"}"#,

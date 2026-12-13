@@ -131,6 +131,11 @@ pub enum Tool {
     SetUpDeviceControl,
     RemoveDeviceControl,
     StartBrowserPairing,
+    RequestReview,
+    ListReviews,
+    GetReview,
+    ResolveNote,
+    SaveReview,
 }
 
 /// Annotations as MCP reports them. Read-only tools leave destructive and idempotent unset,
@@ -145,7 +150,7 @@ pub struct Annotations {
 }
 
 impl Tool {
-    pub const ALL: [Self; 124] = [
+    pub const ALL: [Self; 129] = [
         Self::ListDevices,
         Self::BootDevice,
         Self::ShutdownDevice,
@@ -270,6 +275,11 @@ impl Tool {
         Self::SetUpDeviceControl,
         Self::RemoveDeviceControl,
         Self::StartBrowserPairing,
+        Self::RequestReview,
+        Self::ListReviews,
+        Self::GetReview,
+        Self::ResolveNote,
+        Self::SaveReview,
     ];
 
     /// The frame buffer tools need the host’s display capture service.
@@ -440,6 +450,11 @@ impl Tool {
                 super::device_control::name(self)
             }
             Self::StartBrowserPairing => super::browser::name(),
+            Self::RequestReview
+            | Self::ListReviews
+            | Self::GetReview
+            | Self::ResolveNote
+            | Self::SaveReview => super::review::name(self),
         }
     }
 
@@ -729,6 +744,11 @@ impl Tool {
                 super::device_control::title(self)
             }
             Self::StartBrowserPairing => super::browser::title(),
+            Self::RequestReview
+            | Self::ListReviews
+            | Self::GetReview
+            | Self::ResolveNote
+            | Self::SaveReview => super::review::title(self),
         }
     }
 
@@ -943,6 +963,11 @@ impl Tool {
                 super::device_control::description(self)
             }
             Self::StartBrowserPairing => super::browser::description(),
+            Self::RequestReview
+            | Self::ListReviews
+            | Self::GetReview
+            | Self::ResolveNote
+            | Self::SaveReview => super::review::description(self),
         }
     }
 
@@ -992,6 +1017,8 @@ impl Tool {
                 | Self::ReadAppFile
                 | Self::ListEmulatorSnapshots
                 | Self::GetPasteboard
+                | Self::ListReviews
+                | Self::GetReview
         );
         if read_only {
             return Annotations {
@@ -2014,6 +2041,11 @@ impl Tool {
                 )])),
                 &["steps"],
             ),
+            Self::RequestReview
+            | Self::ListReviews
+            | Self::GetReview
+            | Self::ResolveNote
+            | Self::SaveReview => super::review::schema(self),
         }
     }
 }
@@ -2071,6 +2103,9 @@ pub fn instructions() -> &'static str {
      To try a code change, use build_and_run with the Xcode project; it returns compiler errors when the build fails. \
      When you reach something only a person can do (Face ID, a passcode, signing in, a purchase, a captcha), \
      call request_user and wait for them instead of trying to get around it. \
+     To ask the person to visually review a screen and annotate changes directly on it, call request_review; \
+     it returns numbered notes anchored to accessibility refs (@e…), coordinates, marked screenshots, and zoomed crops. \
+     Use list_reviews and get_review to read saved reviews, and close each addressed note with resolve_note (which captures a before/after crop for verification). \
      When a permission prompt or alert may be on screen (after launching an app or opening a camera, location or photo screen), read it with get_alert and answer it with handle_alert instead of tapping its buttons by coordinates; handle_alert never answers one that needs the person (needs_person), so ask them with request_user. \
      When the screen shows web content (Safari, a hybrid app, an in-app browser), the accessibility tree is thin inside it: list_webviews shows what a simulator can inspect, inspect_webview_element finds an element by CSS selector and gives the point to tap (then call tap with it instead of guessing from a screenshot), get_webview_html and get_webview_console read the markup and the page's console, and evaluate_webview_js runs a script in the page (the user is asked first). \
      To see how an app's UIKit screens are built (classes, frames, hidden views, view controllers), use the lookin_ tools on apps that embed LookinServer in Debug builds; lookin_status says which do. \

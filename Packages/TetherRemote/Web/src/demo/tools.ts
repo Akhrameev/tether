@@ -75,6 +75,9 @@ const DEVICE_TOOLS: ReadonlyArray<readonly [name: string, title: string]> = [
   ['save_emulator_snapshot', 'Save emulator snapshot'],
   ['paste_text', 'Paste Unicode text'],
   ['get_pasteboard', 'Read pasteboard text'],
+  ['list_reviews', 'List reviews'],
+  ['get_review', 'Read review'],
+  ['save_review', 'Save visual review'],
 ];
 
 /** The tools that act on no one device. */
@@ -253,10 +256,156 @@ function readLogs(device: ToolDevice, args: Record<string, unknown>, now: number
   return lines.length ? lines.join('\n') : `No log lines match in the last ${Math.round(seconds)} seconds.`;
 }
 
+interface DemoSavedReview {
+  id: string;
+  createdAt: string;
+  deviceId: string;
+  deviceName: string;
+  deviceKind: string;
+  prompt: string | null;
+  outcome: string;
+  notes: Array<{
+    number: number;
+    screenIndex: number;
+    kind: string;
+    text: string;
+    status: string;
+    elements: unknown[];
+    linkedNotes: number[];
+    resolution: null;
+  }>;
+}
+
+const demoReviews = new WeakMap<ToolDevice, DemoSavedReview[]>();
+
+function reviewsOf(device: ToolDevice): DemoSavedReview[] {
+  let list = demoReviews.get(device);
+  if (!list) {
+    list = [];
+    demoReviews.set(device, list);
+  }
+  return list;
+}
+
+function uiRefs(device: ToolDevice) {
+  const tree = uiTree(device);
+  const elements = tree.root.children.map((el, index) => ({
+    ref: `@e${index + 1}`,
+    role: el.role,
+    label: el.label ?? null,
+    identifier: el.identifier ?? null,
+    value: el.value ?? null,
+    frame: el.frame,
+    enabled: el.enabled,
+  }));
+  return { screen: tree.screen, elements };
+}
+
+function listDemoReviews(device: ToolDevice): ToolOutput {
+  const list = reviewsOf(device);
+  return said(json({
+    reviews: list.map((r) => ({
+      id: r.id,
+      createdAt: r.createdAt,
+      updatedAt: r.createdAt,
+      deviceId: r.deviceId,
+      deviceName: r.deviceName,
+      deviceKind: r.deviceKind,
+      requestedBy: null,
+      prompt: r.prompt,
+      outcome: r.outcome,
+      screenCount: 1,
+      noteCount: r.notes.length,
+      openNotes: r.notes.filter((n) => n.status === 'open').length,
+      resolvedNotes: 0,
+      acceptedNotes: 0,
+      needsUserNotes: 0,
+      previewText: r.notes.find((n) => n.text.trim())?.text.trim() ?? null,
+    })),
+    pending: [],
+  }));
+}
+
+function getDemoReview(device: ToolDevice, args: Record<string, unknown>): ToolOutput {
+  const id = typeof args.id === 'string' ? args.id.trim() : '';
+  if (!id) return refused('Specify a review id.');
+  const list = reviewsOf(device);
+  const found = id === 'latest' ? list[0] : list.find((r) => r.id === id);
+  if (!found) return refused(`No review "${id}" exists.`);
+  return said(json(found));
+}
+
+function saveDemoReview(device: ToolDevice, args: Record<string, unknown>, now: number): ToolOutput {
+  const list = reviewsOf(device);
+  const existingId = typeof args.review_id === 'string' && args.review_id.trim() ? args.review_id.trim() : null;
+  if (existingId && args.remove === true) {
+    const idx = list.findIndex((r) => r.id === existingId);
+    if (idx >= 0) list.splice(idx, 1);
+    return said(`Deleted review ${existingId}.`);
+  }
+  if (existingId && args.note_status && typeof args.note_status === 'object') {
+    const found = list.find((r) => r.id === existingId);
+    if (!found) return refused(`Review "${existingId}" was not found.`);
+    const upd = args.note_status as Record<string, unknown>;
+    const noteNum = typeof upd.note === 'number' ? Math.floor(upd.note) : 0;
+    const status = typeof upd.status === 'string' ? upd.status : 'open';
+    const target = found.notes.find((n) => n.number === noteNum);
+    if (target) {
+      target.status = status;
+      if (status === 'open') {
+        const comment = typeof upd.comment === 'string' ? upd.comment.trim() : '';
+        if (comment) target.text = target.text ? `${target.text}\nFollow-up: ${comment}` : comment;
+        target.resolution = null;
+      }
+    }
+    return said(json(found));
+  }
+  const rawNotes = Array.isArray(args.notes) ? args.notes : [];
+  const notes = rawNotes
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => ({
+      number: typeof item.number === 'number' && item.number >= 1 ? Math.floor(item.number) : idx + 1,
+      screenIndex: 1,
+      kind: typeof item.kind === 'string' ? item.kind : 'change',
+      text: typeof item.text === 'string' ? item.text : '',
+      status: 'open',
+      elements: Array.isArray(item.elements) ? item.elements : [],
+      linkedNotes: Array.isArray(item.linked_notes) ? item.linked_notes.filter((n): n is number => typeof n === 'number') : [],
+      resolution: null,
+    }));
+  if (existingId) {
+    const idx = list.findIndex((r) => r.id === existingId);
+    if (idx < 0) return refused(`Review "${existingId}" was not found.`);
+    list[idx] = {
+      ...list[idx],
+      prompt: typeof args.prompt === 'string' ? args.prompt : list[idx].prompt,
+      outcome: typeof args.outcome === 'string' ? args.outcome : list[idx].outcome,
+      notes,
+    };
+    return said(json(list[idx]));
+  }
+  const record: DemoSavedReview = {
+    id: `r${list.length + 1}`,
+    createdAt: new Date(now).toISOString(),
+    deviceId: device.spec.id,
+    deviceName: device.spec.name,
+    deviceKind: device.spec.kind,
+    prompt: typeof args.prompt === 'string' ? args.prompt : null,
+    outcome: typeof args.outcome === 'string' ? args.outcome : (notes.length ? 'submitted' : 'approved'),
+    notes,
+  };
+  list.unshift(record);
+  return said(json(record));
+}
+
 type Handler = (device: ToolDevice, args: Record<string, unknown>, now: number) => ToolOutput;
 
 const HANDLERS: Record<string, Handler> = {
-  describe_ui: (device, args) => said(json(args.reading_order === true ? readingOrder(device) : { ...uiTree(device), omitted: 0 })),
+  describe_ui: (device, args) => said(json(
+    args.reading_order === true ? readingOrder(device)
+      : args.refs === true ? uiRefs(device)
+        : { ...uiTree(device), omitted: 0 },
+  )),
   // No checks run on a drawing: the audit counts the screen's elements and says it is pretend.
   accessibility_audit: (device) => said(json({
     issues: [], elementsChecked: uiTree(device).root.children.length, contrastChecked: 0,
@@ -315,6 +464,9 @@ const HANDLERS: Record<string, Handler> = {
   list_app_permissions: apps.listPermissions,
   set_app_permission: apps.setPermission,
   send_push_notification: apps.sendPush,
+  list_reviews: listDemoReviews,
+  get_review: getDemoReview,
+  save_review: saveDemoReview,
 };
 
 /** Answers one tool call on a device. */

@@ -34,14 +34,14 @@ pub(crate) struct SnapshotFilter {
 
 #[derive(Serialize)]
 pub(crate) struct Snapshot {
-    screen: ScreenSize,
-    elements: Vec<RefElement>,
+    pub(crate) screen: ScreenSize,
+    pub(crate) elements: Vec<RefElement>,
 }
 
 #[derive(Serialize)]
-struct ScreenSize {
-    width: f64,
-    height: f64,
+pub(crate) struct ScreenSize {
+    pub(crate) width: f64,
+    pub(crate) height: f64,
 }
 
 impl Snapshot {
@@ -57,25 +57,25 @@ impl Snapshot {
 }
 
 #[derive(Clone, Serialize)]
-struct RefElement {
+pub(crate) struct RefElement {
     #[serde(skip)]
     id: u64,
     #[serde(rename = "ref")]
-    reference: String,
-    role: String,
+    pub(crate) reference: String,
+    pub(crate) role: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    label: Option<String>,
+    pub(crate) label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    value: Option<String>,
+    pub(crate) value: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    identifier: Option<String>,
-    enabled: bool,
+    pub(crate) identifier: Option<String>,
+    pub(crate) enabled: bool,
     #[serde(serialize_with = "serialize_frame")]
-    frame: Rect,
+    pub(crate) frame: Rect,
     #[serde(serialize_with = "serialize_point")]
-    center: Point,
+    pub(crate) center: Point,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    offscreen: bool,
+    pub(crate) offscreen: bool,
 }
 
 impl RefElement {

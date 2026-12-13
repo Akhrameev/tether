@@ -75,6 +75,9 @@ public enum Daemon {
                 ?? URL.libraryDirectory.appending(path: "Developer/CoreSimulator/Devices")
         )
         let browser = await DaemonBrowser(options: options, registry: registry, state: state, recency: recency)
+        let reviewHost = DaemonReviewHost(interactive: interactive, output: output) {
+            await browser.hasConnectedBrowser
+        }
         let server = TetherAgentServer(
             registry: registry, approvals: approvals, handoff: handoff, recording: recordings,
             rollingBuffer: rollingBuffer,
@@ -97,7 +100,9 @@ public enum Daemon {
                 cachesFolder: state.appending(path: "Caches"),
                 lookin: lookin, network: network, prompts: PromptRecognizer(), webInspector: WebInspectorClient(),
                 app: settings, browser: browser, headless: true, temporarySimulators: temporary,
-                buildHistoryStore: state.appending(path: "BuildHistory.json")
+                buildHistoryStore: state.appending(path: "BuildHistory.json"),
+                reviewsFolder: state.appending(path: "Reviews"),
+                reviews: reviewHost
             )
         )
 
@@ -180,11 +185,13 @@ public enum Daemon {
                     stop.finish()
                     break
                 }
+                if await reviewHost.answer(command) { continue }
                 if await handoff.answer(command) { continue }
                 await approvals.answer(command)
             }
             await approvals.close()
             await handoff.close()
+            await reviewHost.close()
         } : nil
 
         for await _ in stops {}
@@ -193,6 +200,7 @@ public enum Daemon {
         await boot?.value
         await approvals.close()
         await handoff.close()
+        await reviewHost.close()
         await server.stop()
         await browser.stop()
         for (device, error) in await network?.stopAllCaptures() ?? [:] {

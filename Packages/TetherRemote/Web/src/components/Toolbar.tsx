@@ -52,6 +52,10 @@ interface ToolbarProps {
   agents?: AgentStore | null;
   /** Opens the inspector's Agent tab. */
   onShowAgentActivity?: () => void;
+  /** Visual review button (shown when the host offers `save_review`). */
+  canReview?: boolean;
+  reviewing?: boolean;
+  onToggleReview?: () => void;
 }
 
 const MIRROR_STATES = {
@@ -162,6 +166,9 @@ export function Toolbar({
   onFoldAngle,
   agents = null,
   onShowAgentActivity = () => {},
+  canReview = false,
+  reviewing = false,
+  onToggleReview,
 }: ToolbarProps) {
   const isAndroid = device?.platform === 'android';
   const flipFoldable = isAndroidFlip(device);
@@ -274,6 +281,22 @@ export function Toolbar({
             >
               <Icon name={recording ? 'stop' : 'record'} className="icon w-4 h-4" />
               {recording && recordingStartedAt !== null && <RecordingTime startedAt={recordingStartedAt} />}
+            </button>
+          </MacTooltip>
+        )}
+
+        {canReview && onToggleReview && (
+          <MacTooltip label={reviewing ? 'Exit Review' : 'Review Screen'} side="top">
+            <button
+              id="button-review"
+              type="button"
+              className={`capsule-button ${reviewing ? 'bg-accent text-white' : ''}`}
+              aria-label={reviewing ? 'Exit Review' : 'Review Screen'}
+              aria-pressed={reviewing}
+              disabled={!(connected && device?.state === 'booted' && mirrorStatus === 'live')}
+              onClick={onToggleReview}
+            >
+              <Icon name="review" className="icon w-4 h-4" />
             </button>
           </MacTooltip>
         )}

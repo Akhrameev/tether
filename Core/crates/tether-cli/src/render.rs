@@ -233,6 +233,15 @@ fn named_option<'a>(tool: &str, after: &'a str) -> Option<(&'static str, &'a str
         })
 }
 
+/// Tools whose pictures are already files in the review's folder, which their text names.
+const IMAGES_IN_REVIEW_FOLDER: &[&str] = &["request_review", "get_review"];
+
+/// Whether `show` writes the result's images to files: always for a picture the tool made, and for
+/// a review's pictures only when `--output` asks for copies.
+fn writes_images(tool: &str, save_to: Option<&str>) -> bool {
+    save_to.is_some() || !IMAGES_IN_REVIEW_FOLDER.contains(&tool)
+}
+
 /// Prints the result and returns the exit status.
 pub fn show(result: &Value, output: &Output) -> i32 {
     let is_error = result.get("isError").and_then(Value::as_bool) == Some(true);
@@ -294,11 +303,15 @@ pub fn show(result: &Value, output: &Output) -> i32 {
         return code;
     }
 
-    let saved = match save_images(result, output.tool, output.save_to) {
-        Ok(saved) => saved,
-        Err(message) => {
-            eprintln!("tether: {message}");
-            return exit::FAILED;
+    let saved = if !writes_images(output.tool, output.save_to) {
+        Vec::new()
+    } else {
+        match save_images(result, output.tool, output.save_to) {
+            Ok(saved) => saved,
+            Err(message) => {
+                eprintln!("tether: {message}");
+                return exit::FAILED;
+            }
         }
     };
     let to_stderr = output.path_only && !saved.is_empty();
@@ -314,6 +327,14 @@ pub fn show(result: &Value, output: &Output) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_pictures_are_copied_only_when_asked() {
+        assert!(writes_images("screenshot", None));
+        assert!(!writes_images("request_review", None));
+        assert!(!writes_images("get_review", None));
+        assert!(writes_images("get_review", Some("review.png")));
+    }
 
     #[test]
     fn pasteboard_answers_are_read_as_text_none_or_not_at_all() {

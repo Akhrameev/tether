@@ -49,6 +49,7 @@ pub mod model;
 pub mod network;
 pub mod orientation;
 pub mod prompts;
+pub mod review;
 pub mod server;
 pub mod settings;
 pub mod snapshot;

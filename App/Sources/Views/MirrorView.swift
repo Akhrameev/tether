@@ -8,11 +8,15 @@ import TetherCore
 struct MirrorView: View {
     let mirror: MirrorModel
     let window: WindowState
+    @Environment(AppModel.self) private var model
     @AppStorage(Preferences.hideMirrorPanHint) private var hidesPanHint = false
 
     var body: some View {
         @Bindable var window = window
         let barHeight = CompactWindowSizing.actionBarHeight
+        let activeReview = model.reviews.session(for: mirror.device.id)
+        let pendingReview = activeReview?.request ?? model.reviews.pendingRequest(for: mirror.device.id)
+        let isCapturingReview = model.reviews.capturingDevices.contains(mirror.device.id)
         ZStack {
             MirrorSurface(mirror: mirror, window: window,
                           bottomFitInset: window.isCompact ? 0 : barHeight)
@@ -28,11 +32,55 @@ struct MirrorView: View {
                     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .top) {
                         VStack(spacing: 8) {
+                            if let pendingReview {
+                                ReviewAgentBanner(
+                                    request: pendingReview,
+                                    noteCount: activeReview?.notes.count ?? 0,
+                                    isSubmitting: activeReview?.isSubmitting ?? false,
+                                    onApprove: { model.reviews.approve(deviceID: mirror.device.id) },
+                                    onSend: {
+                                        Task {
+                                            _ = await model.reviews.submit(
+                                                deviceID: mirror.device.id,
+                                                mirror: mirror,
+                                                networkCapture: model.environment.networkCapture
+                                            )
+                                        }
+                                    },
+                                    onDecline: { model.reviews.decline(deviceID: mirror.device.id) },
+                                    onStartAnnotating: activeReview == nil ? {
+                                        Task {
+                                            await model.reviews.startReview(for: mirror, request: pendingReview)
+                                            if !window.isCompact {
+                                                window.inspectorTab = .review
+                                                window.showsInspector = true
+                                            }
+                                        }
+                                    } : nil
+                                )
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                            }
+                            if let activeReview, !activeReview.isNavigatingLive {
+                                ReviewFloatingToolbar(
+                                    session: activeReview,
+                                    onDone: { model.reviews.endReview(for: mirror.device.id) },
+                                    onSave: activeReview.editingReviewID != nil ? {
+                                        Task {
+                                            _ = await model.reviews.submit(
+                                                deviceID: mirror.device.id,
+                                                mirror: mirror,
+                                                networkCapture: model.environment.networkCapture
+                                            )
+                                        }
+                                    } : nil
+                                )
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                            }
                             // The main window also shows requests that name no device.
                             HandoffBannerSlot(
                                 deviceID: mirror.device.id,
                                 includesUnassigned: !window.isDeviceWindow,
-                                takesKeys: !window.capturesKeyboard
+                                takesKeys: !window.capturesKeyboard && activeReview == nil
                             )
                             AgentDrivingBanner(deviceID: mirror.device.id, window: window)
                             if case .installing(let name)? = mirror.currentApps?.installState {
@@ -58,8 +106,16 @@ struct MirrorView: View {
                         .padding(.top, 12)
                         .padding(.horizontal, 16)
                     }
+                    .overlay(alignment: .bottomTrailing) {
+                        if let activeReview, !activeReview.isNavigatingLive, let editingID = activeReview.editingNoteID {
+                            ReviewNoteEditorCard(session: activeReview, noteID: editingID)
+                                .padding(.trailing, 16)
+                                .padding(.bottom, 12)
+                                .transition(.scale(scale: 0.96).combined(with: .opacity))
+                        }
+                    }
                     .overlay(alignment: .bottom) {
-                        if !window.isCompact, window.zoom != .fit, window.isZoomedBeyondFit,
+                        if activeReview == nil, !window.isCompact, window.zoom != .fit, window.isZoomedBeyondFit,
                            mirror.phase == .live, mirror.display != nil, !hidesPanHint {
                             ViewThatFits(in: .horizontal) {
                                 MirrorPanHint { hidesPanHint = true }
@@ -71,18 +127,56 @@ struct MirrorView: View {
                     }
                     .animation(.smooth(duration: 0.25), value: mirror.notice)
                     .animation(.smooth(duration: 0.25), value: window.capturesKeyboard)
+                    .animation(.smooth(duration: 0.2), value: activeReview != nil)
+                    .animation(.smooth(duration: 0.2), value: activeReview?.editingNoteID)
 
-                MirrorBottomBar(mirror: mirror, window: window)
-                    .padding(.horizontal, 8)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: barHeight - 22)
-                    .padding(.top, 8)
-                    .padding(.bottom, 14)
+                Group {
+                    if let activeReview {
+                        ReviewScreenStrip(
+                            session: activeReview,
+                            isCapturing: isCapturingReview,
+                            onAddScreen: {
+                                if activeReview.isNavigatingLive {
+                                    Task { await model.reviews.addScreen(from: mirror) }
+                                } else {
+                                    activeReview.isNavigatingLive = true
+                                    activeReview.editingNoteID = nil
+                                    activeReview.bumpRevision()
+                                }
+                            },
+                            onResumeLive: {
+                                activeReview.isNavigatingLive = true
+                                activeReview.editingNoteID = nil
+                                activeReview.bumpRevision()
+                            },
+                            onReturnToReview: {
+                                activeReview.isNavigatingLive = false
+                                activeReview.bumpRevision()
+                            }
+                        )
+                    } else {
+                        MirrorBottomBar(mirror: mirror, window: window)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity)
+                .frame(height: barHeight - 22)
+                .padding(.top, 8)
+                .padding(.bottom, 14)
             }
         }
         .onAppear { mirror.addViewer() }
         .onDisappear { mirror.removeViewer() }
+        .reviewKeyShortcuts(session: activeReview) {
+            model.reviews.endReview(for: mirror.device.id)
+        }
         .onChange(of: window.designTools.comparison?.url) { warnIfDesignDoesNotFit() }
+        .onChange(of: activeReview != nil) { _, isReviewing in
+            if isReviewing && !window.isCompact {
+                window.inspectorTab = .review
+                window.showsInspector = true
+            }
+        }
         .sheet(isPresented: $window.isTypingText) {
             TypeTextSheet(mirror: mirror)
         }
@@ -227,18 +321,31 @@ struct MirrorSurface: NSViewRepresentable {
 
     func updateNSView(_ view: MirrorNSView, context: Context) {
         view.show(mirror.phase == .live ? mirror.display : nil)
+        let activeReview = appModel?.reviews.session(for: mirror.device.id)
+        // Touch observed review drawing state so SwiftUI re-invokes `updateNSView` on changes.
+        _ = activeReview?.drawRevision
+        _ = activeReview?.tool
+        let reviewDrawingActive = activeReview != nil && activeReview?.isNavigatingLive == false
+
         var configuration = preferences.configuration(for: mirror, designTools: window.designTools)
+        configuration.designOverlay.frozenScreen = activeReview?.frozenImage
         configuration.zoom = window.zoom
         configuration.isCompact = window.isCompact
         configuration.compactResizeRequest = window.compactResizeRequest
         configuration.sizesWindowToDevice = window.isDeviceWindow
         configuration.bottomFitInset = bottomFitInset
-        configuration.capturesKeyboard = window.capturesKeyboard && mirror.canType
+        configuration.capturesKeyboard = window.capturesKeyboard && mirror.canType && !reviewDrawingActive
         view.configure(configuration)
-        view.pointerTool = window.designTools.pointerTool
-        // The Web Inspector's element picker takes the mouse while its page is in inspect mode.
-        if window.designTools.pointerTool == nil, let picker = appModel?.environment.webInspector?.picker(for: mirror.device.id) {
-            view.pointerTool = picker
+
+        if reviewDrawingActive, let activeReview {
+            view.pointerTool = activeReview.canvasTool
+            view.refreshPointerTool()
+        } else {
+            view.pointerTool = window.designTools.pointerTool
+            // The Web Inspector's element picker takes the mouse while its page is in inspect mode.
+            if window.designTools.pointerTool == nil, let picker = appModel?.environment.webInspector?.picker(for: mirror.device.id) {
+                view.pointerTool = picker
+            }
         }
     }
 

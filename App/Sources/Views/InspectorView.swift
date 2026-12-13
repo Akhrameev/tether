@@ -14,6 +14,8 @@ struct InspectorView: View {
             switch window.inspectorTab {
             case .agent:
                 AgentPane(device: device)
+            case .review:
+                ReviewInspectorPane(device: device, window: window)
             case .info:
                 if let device { DeviceInfoPane(device: device) } else { noDevice }
             case .build:
@@ -809,7 +811,7 @@ struct DeviceSessionTab: View {
             } else {
                 ContentUnavailableView("Accessibility Unavailable", systemImage: tab.systemImage)
             }
-        case .info, .agent:
+        case .info, .agent, .review:
             EmptyView()
         }
     }

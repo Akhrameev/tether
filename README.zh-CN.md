@@ -97,6 +97,8 @@ tether serve
   （Face ID、密码、登录、购买）时，智能体会把设备交还给你并等待。两个智能体使用同一台设备时会轮流操作。
 - **一键完成配置**，支持 Claude Code、Codex、Cursor、VS Code 和 Antigravity，其他 MCP 客户端可以粘贴一段
   配置。还有一个智能体技能（skill），教 Claude Code 和 Codex 用好这些工具。
+- **审阅智能体做出的界面。** 冻结屏幕，在上面画带编号的批注（每条批注会吸附到其下方的元素），再以文本连同
+  标注后的截图和裁剪图发给智能体。智能体也可以请求审阅并等待你的答复，然后在修好每条批注后将其关闭。
 
 <p align="center">
   <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="一段录屏：Tether 的主窗口正在镜像一台运行示例订房应用的 iPhone 模拟器。智能体通过 tether 命令以文本形式读取登录界面，填写邮箱和密码，点按 Sign in，然后等待小屋的详情页出现。每一次调用都显示在镜像旁的 Agent 标签页中，镜像上方的横幅标明该智能体的名称。">

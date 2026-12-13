@@ -25,6 +25,9 @@ final class AppEnvironment {
     /// Where agents reach the server: its Unix socket. Shown in the UI.
     let serverAddress: URL?
     let approvals: ApprovalCenter
+    /// Visual reviews and live `request_review` calls shared with the agent server.
+    let reviews: any ReviewService
+    let reviewCenter: ReviewCenter
     /// What agents ask the person to do on a device (`request_user`), and what the prompt
     /// watcher sees that needs them.
     let handoffs: HandoffCenter
@@ -111,6 +114,8 @@ final class AppEnvironment {
         agentServer: any AgentServer,
         serverAddress: URL? = nil,
         approvals: ApprovalCenter,
+        reviews: (any ReviewService)? = nil,
+        reviewCenter: ReviewCenter? = nil,
         handoffs: HandoffCenter? = nil,
         automation: DeviceAutomation? = nil,
         secretStorage: SecretStorage = .memory,
@@ -144,6 +149,10 @@ final class AppEnvironment {
         self.agentServer = agentServer
         self.serverAddress = serverAddress
         self.approvals = approvals
+        let resolvedClipboard = clipboard ?? MemoryClipboard()
+        let reviewService = reviews ?? InMemoryReviewService()
+        self.reviews = reviewService
+        self.reviewCenter = reviewCenter ?? ReviewCenter(service: reviewService, clipboard: resolvedClipboard)
         self.handoffs = handoffs ?? HandoffCenter()
         self.automation = automation ?? DeviceAutomation(
             store: InMemoryPasscodeStore(), person: self.handoffs, unlockers: { _ in nil }
@@ -164,7 +173,7 @@ final class AppEnvironment {
         self.agentConnections = agentConnections ?? FakeAgentConnectionService()
         self.prepareToQuit = prepareToQuit
         self.allowsAutomaticClipboard = allowsAutomaticClipboard
-        self.clipboard = clipboard ?? MemoryClipboard()
+        self.clipboard = resolvedClipboard
         self.deviceControl = deviceControl
         self.loginItems = loginItems ?? FakeLoginItemService()
         self.buildCacheFolder = buildCacheFolder

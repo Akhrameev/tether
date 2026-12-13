@@ -411,6 +411,19 @@ is spared the encoding and the bytes, and one on the other end of SSH, which can
 gets the frames through its input as before. The files are in a folder of the command's own in the
 temporary directory, readable only by you, and it is removed when the view ends.
 
+## Visual reviews
+
+Ask the person at Tether to inspect the current screen and draw numbered annotations on it, or read
+and resolve saved reviews from a shell:
+
+```sh
+tether review request "Check the booking screen layout"
+tether review list --open-only
+tether review show latest
+tether review resolve r1 1 "Moved price onto the Reserve button"
+tether review resolve r1 2 "Sign in with Face ID to verify checkout" --needs-user
+```
+
 ## Approvals in a terminal
 
 Without the app, a `tether` command typed in a terminal asks its approvals there when nobody
