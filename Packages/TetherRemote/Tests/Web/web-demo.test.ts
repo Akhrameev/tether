@@ -290,8 +290,8 @@ test('declines what the demo cannot do with a sentence, as a real host declines'
   assert.equal(other.result.isError, true);
   assert.match(other.result.text, /runs only Lakeside/);
 
-  const textSize = client.request({ type: 'callTool', deviceId: IPHONE_ID, tool: 'set_device_setting', argumentsJson: JSON.stringify({ setting: 'text_size', value: 'large' }) });
-  assert.equal(textSize.result.isError, true);
+  const battery = client.request({ type: 'callTool', deviceId: IPHONE_ID, tool: 'set_device_setting', argumentsJson: JSON.stringify({ setting: 'battery_level', value: 50 }) });
+  assert.equal(battery.result.isError, true);
 });
 
 // MARK: The agent

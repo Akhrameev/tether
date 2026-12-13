@@ -307,6 +307,14 @@ export class LakesideApp {
     return this.state.screen === 'signin' && this.state.focus !== null;
   }
 
+  /** Puts the keyboard away: the focused field loses the focus. Returns whether it had it. */
+  blur(): boolean {
+    if (!this.editing) return false;
+    this.state = { ...this.state, focus: null };
+    this.#hooks.changed();
+    return true;
+  }
+
   /** Text typed or pasted into the focused field. Returns whether it went anywhere. */
   type(text: string): boolean {
     if (!this.editing || !text) return false;

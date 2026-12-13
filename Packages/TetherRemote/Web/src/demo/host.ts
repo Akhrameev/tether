@@ -9,10 +9,13 @@ import { AgentLoop, type Activity } from './agent.ts';
 import type { ClientMessage, DemoHostLike, HostSession } from './client.ts';
 import { HOST_ID, HOST_NAME, HOST_PUBLIC_KEY } from './identity.ts';
 import { LakesideApp } from './lakeside.ts';
+import { initialMemory, type DeviceMemory } from './memory.ts';
 import { NetworkCapture } from './network.ts';
 import { renderFrame, renderPicture, renderScreenshot, type View } from './renderer.ts';
 import { DEVICES, IPHONE_ID, PICTURE_SCALE, type Appearance, type DeviceSpec, type Layout, type ScreenName } from './screens.ts';
-import { TOOLS, callTool, initialSettings, offers, type LogLevel, type LogLine, type ToolDevice } from './tools.ts';
+import { initialSettings } from './settings.ts';
+import { initialTetherSettings } from './simulators.ts';
+import { TOOLS, callHostTool, callTool, offers, type LogLevel, type LogLine, type ToolDevice } from './tools.ts';
 
 /** The protocol version the page and the real host speak now. */
 export const PROTOCOL_VERSION = 7;
@@ -88,6 +91,9 @@ const nowUs = () => Math.round((performance.timeOrigin + performance.now()) * 10
 /** One made-up device and the copy of Lakeside it runs. */
 export class DemoDevice implements ToolDevice {
   readonly spec: DeviceSpec;
+  /** The name it is listed under: the spec's until a visitor renames it. */
+  name: string;
+  readonly memory: DeviceMemory;
   readonly app: LakesideApp;
   readonly network: NetworkCapture;
   readonly logs: LogLine[] = [];
@@ -116,6 +122,8 @@ export class DemoDevice implements ToolDevice {
   constructor(host: DemoHost, spec: DeviceSpec, appearance: Appearance, now: () => number) {
     this.#host = host;
     this.spec = spec;
+    this.name = spec.name;
+    this.memory = initialMemory(spec, now());
     this.appearance = appearance;
     this.settings = initialSettings(spec);
     this.#pid = spec.platform === 'ios' ? 4120 : 5123;
@@ -227,6 +235,11 @@ export class DemoDevice implements ToolDevice {
     }
   }
 
+  rename(name: string): void {
+    this.name = name;
+    this.#host.listChanged();
+  }
+
   log(level: LogLevel, message: string): void {
     this.logs.push({
       time: Date.now(), level, process: this.spec.process, pid: this.#pid,
@@ -241,6 +254,8 @@ export class DemoDevice implements ToolDevice {
    * once, only the picture takes `TRANSITION_MS` to follow.
    */
   #changed(screen?: ScreenName, fade = screen !== undefined): void {
+    // Lakeside keeps each booking that succeeds.
+    if (screen === 'booked') this.memory.bookings.push(`${new Date().toISOString().slice(0, 19)}Z`);
     const before = this.#look;
     const now = this.#settledView();
     this.#look = now;
@@ -278,7 +293,7 @@ export class DemoDevice implements ToolDevice {
   setAppearance(appearance: Appearance): string | null {
     if (appearance === this.appearance) return null;
     if (!this.layout().pictures[appearance].listing) {
-      return `Lakeside’s landscape screens on the ${this.spec.name} are in light appearance only; turn it upright first.`;
+      return `Lakeside’s landscape screens on the ${this.name} are in light appearance only; turn it upright first.`;
     }
     this.appearance = appearance;
     this.#changed(undefined, true);
@@ -292,9 +307,9 @@ export class DemoDevice implements ToolDevice {
     // instead of stopping at a refusal with the device stuck on its side.
     const orientation = requested === 'portraitUpsideDown' ? 'portrait' : requested;
     const landscape = orientation === 'landscapeLeft' || orientation === 'landscapeRight';
-    if (landscape && !this.spec.landscape) return `Lakeside runs upright only on the demo’s ${this.spec.name}.`;
+    if (landscape && !this.spec.landscape) return `Lakeside runs upright only on the demo’s ${this.name}.`;
     if (landscape && !this.spec.landscape?.pictures[this.appearance].listing) {
-      return `Lakeside’s landscape screens on the ${this.spec.name} are in light appearance only; switch it to light first.`;
+      return `Lakeside’s landscape screens on the ${this.name} are in light appearance only; switch it to light first.`;
     }
     if (orientation === this.#orientation) return null;
     this.#orientation = orientation;
@@ -331,7 +346,7 @@ export class DemoDevice implements ToolDevice {
 
   describe(): Record<string, unknown> {
     return {
-      id: this.spec.id, name: this.spec.name, kind: this.spec.kind, platform: this.spec.platform,
+      id: this.spec.id, name: this.name, kind: this.spec.kind, platform: this.spec.platform,
       osVersion: this.spec.osVersion, modelName: this.spec.modelName, state: 'booted', canBoot: false,
     };
   }
@@ -482,11 +497,11 @@ class Session implements HostSession {
         return;
       case 'shutdown':
         if (!device) return this.#fail(requestId, 'deviceNotFound', 'There is no such device.');
-        this.#fail(requestId, 'unsupported', `The demo’s ${device.spec.name} stays on: it is drawn in this page.`);
+        this.#fail(requestId, 'unsupported', `The demo’s ${device.name} stays on: it is drawn in this page.`);
         return;
       case 'setPosture': {
         if (!device) return this.#fail(requestId, 'deviceNotFound', 'There is no such device.');
-        if (!device.foldable) return this.#fail(requestId, 'unsupported', `The demo’s ${device.spec.name} does not fold.`);
+        if (!device.foldable) return this.#fail(requestId, 'unsupported', `The demo’s ${device.name} does not fold.`);
         const target = message.target as { type?: string; posture?: Posture; degrees?: number } | undefined;
         const degrees = target?.type === 'posture' ? POSTURE_ANGLES[target.posture as Posture]
           : target?.type === 'hingeAngle' ? Number(target.degrees) : Number.NaN;
@@ -583,7 +598,6 @@ class Session implements HostSession {
     if (!offers(tool)) {
       return this.#fail(requestId, 'failed', `"${tool}" is not one of the tools a browser may call.`);
     }
-    if (!device) return this.#fail(requestId, 'deviceNotFound', 'There is no such device.');
     let args: Record<string, unknown> = {};
     try {
       const parsed: unknown = JSON.parse(String(message.argumentsJson ?? '{}'));
@@ -591,7 +605,9 @@ class Session implements HostSession {
     } catch {
       args = {};
     }
-    const output = callTool(device, tool, args);
+    // A host tool names no device.
+    const output = callHostTool(this.#host.tether, tool, args) ?? (device && callTool(device, tool, args));
+    if (!output) return this.#fail(requestId, 'deviceNotFound', 'There is no such device.');
     this.#reply(requestId, {
       type: 'tool', text: output.text, images: output.images ?? [], isError: output.isError ?? false, truncated: false,
     });
@@ -612,6 +628,8 @@ export class DemoHost implements DemoHostLike {
   readonly version = PROTOCOL_VERSION;
   readonly hostPublicKey = HOST_PUBLIC_KEY;
   readonly devices: DemoDevice[];
+  /** Tether's settings, as a browser changes them. */
+  readonly tether = initialTetherSettings();
   readonly agent: AgentLoop;
   #sessions = new Set<Session>();
   #nextStream = 1;
@@ -653,6 +671,12 @@ export class DemoHost implements DemoHostLike {
     const session = new Session(this, deliver);
     this.#sessions.add(session);
     return session;
+  }
+
+  /** A device's entry in the list changed. */
+  listChanged(): void {
+    const event = { type: 'devices', devices: this.devices.map((entry) => entry.describe()) };
+    for (const session of this.#sessions) if (session.devices) session.send(event);
   }
 
   sessionClosed(session: Session): void {

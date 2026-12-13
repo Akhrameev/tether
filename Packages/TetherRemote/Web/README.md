@@ -147,15 +147,37 @@ What the devices do:
   spinner turns at 15 frames a second, and a still screen sends nothing. The status pill's
   frame rate counts those frames, and its latency is measured as the page measures a real
   device's, from when the demo began drawing a frame to when the page showed it.
-- Network, Apps, Logs, UI elements, device settings and location answer from the demo's data;
-  a booking appears in Network as `POST /bookings`.
-- What a drawing cannot do is declined with a sentence, as a real host declines: shutting a
-  device down, folding anything but the Duo, sending files, the hardware buttons, Text Size, the
-  emulator's own settings on the iPhone, launching other apps, and video-only streams.
+- What a drawing cannot do is declined with a sentence, as a real host declines: folding anything
+  but the Duo, sending files and video-only streams among them. The hardware buttons do nothing.
 - An agent books the cabin in a loop of about 20 seconds through the page's real tool names
   (`describe_ui`, `tap`, `wait_for`, `screenshot`, `type_text`), shown in the Agent tab. Any
   input from the visitor pauses it for 30 seconds. With `prefers-reduced-motion: reduce` there
   is no agent and the screen stays still.
+
+### What the tools answer
+
+The demo host offers every tool Tether's host offers a browser (`Core/crates/tether-core/src/tools/remote.rs`;
+a test holds the two lists equal), so the page shows each tab, row and control it would show paired
+with a Mac. Answers have the shape Tether's core gives them, and each kind of device supports what a
+real one does: an emulator's battery and network settings stay unsupported on the simulators, with
+the reason Tether gives. Everything is made up, and reloading the page forgets every change.
+
+- **From the demo's devices**: Info, logs, the screen's elements and reading order, the apps,
+  Lakeside's data container, its preferences and permissions, and the Network tab, where a booking
+  appears as `POST /bookings`. They follow Lakeside: whether it is signed in, the cabin saved, the
+  reminder set, and `trips.json` after the first booking.
+- **Kept, and read back**: device settings, location, language and region, the camera's source and
+  mirroring, app permissions, up to three emulator snapshots, a device's name and Tether's own
+  settings. Of these only the appearance changes what a device draws.
+- **Accepted, and nothing more happens**: a memory warning, a shake, a fingerprint, the Core
+  Animation overlays, the status bar, calls and text messages, a push notification (no banner
+  appears), booting a device that is on, and recording, whose Stop says there is no movie.
+- **Declined with a sentence**: shutting a device down; creating, deleting, duplicating or wiping
+  one; changing an emulator's hardware; Control Center, Notification Center and Spotlight; launching
+  another app or closing Lakeside; the Digital Crown.
+- **Empty or pretend**: Lakeside has no web view and there are no crash reports. The accessibility
+  audit counts the screen's elements, finds nothing and says it is pretend. The View Inspector shows
+  the screen's accessibility elements, since no app links LookinServer.
 
 ### In a frame
 
