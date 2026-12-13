@@ -53,8 +53,8 @@ Tether 是一款免费、开源的 Mac 一站式设备应用。它把设备的�
 ## 安装
 
 1. 从[最新发布](https://github.com/ldakhoa/tether/releases/latest)下载磁盘映像，把 Tether 拖进
-   “应用程序”文件夹。需要 macOS 26 和 Apple 芯片，之后会自动更新。也可以
-   [从源码构建](README.md#building-from-source)。
+   “应用程序”文件夹，或者运行 `brew install --cask ldakhoa/tether/tether`。需要 macOS 26 和
+   Apple 芯片，之后会自动更新。也可以[从源码构建](README.md#building-from-source)。
 2. 打开 Tether，在边栏中选择一台模拟器、Android 模拟器或已连接的设备。使用模拟器需要安装 Xcode，详见
    [系统要求](README.md#requirements)。
 3. 想把设备交给编程智能体，就打开 MCP 服务器，然后在 Settings ▸ Agents 中点击智能体旁边的 Connect，或者手动

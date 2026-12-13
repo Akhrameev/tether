@@ -55,8 +55,8 @@ branch and build it again (see
 
 1. Download the disk image from the
    [latest release](https://github.com/ldakhoa/tether/releases/latest) and drag Tether to
-   Applications. It needs macOS 26 on Apple silicon and updates itself from then on. Or
-   [build it from source](#building-from-source).
+   Applications, or run `brew install --cask ldakhoa/tether/tether`. It needs macOS 26 on Apple
+   silicon and updates itself from then on. Or [build it from source](#building-from-source).
 2. Open Tether and pick a simulator, an emulator or a connected device in the sidebar. Simulators
    need Xcode; see [Requirements](#requirements).
 3. To hand devices to a coding agent, turn the MCP server on and press Connect next to your agent

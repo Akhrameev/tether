@@ -56,7 +56,8 @@ Model Context Protocol（MCP）サーバを通じて Claude Code、Codex、Curso
 ## インストール
 
 1. [最新リリース](https://github.com/ldakhoa/tether/releases/latest)からディスクイメージをダウンロードし、
-   Tether を「アプリケーション」フォルダにドラッグします。Apple シリコン搭載 Mac の macOS 26 が必要で、
+   Tether を「アプリケーション」フォルダにドラッグします（`brew install --cask ldakhoa/tether/tether`
+   でも入れられます）。Apple シリコン搭載 Mac の macOS 26 が必要で、
    以降は自動でアップデートされます。[ソースからビルド](README.md#building-from-source)することもできます。
 2. Tether を開き、サイドバーでシミュレータ、エミュレータ、または接続済みのデバイスを選びます。シミュレータには
    Xcode が必要です（[動作環境](README.md#requirements)を参照）。
