@@ -175,7 +175,11 @@ public protocol DeviceSession: AnyObject, Sendable {
     /// Makes a call, a text message or a fingerprint touch reach an Android emulator.
     func send(_ event: EmulatorEvent) async throws
     func addMedia(_ fileURLs: [URL]) async throws
+    /// Puts UTF-8 text on the device's pasteboard (clipboard on Android) and, with `insert`,
+    /// pastes it into the focused field.
     func pasteText(_ text: String, insert: Bool) async throws
+    /// The text on the device's pasteboard (clipboard on Android), or nil when it holds none.
+    func pasteboardText() async throws -> String?
 
     func openURL(_ url: URL) async throws
     /// Copies the app's data container into `directory` as an `.xcappdata` package (the form
@@ -246,6 +250,10 @@ extension DeviceSession {
 
     public func pasteText(_ text: String, insert: Bool) async throws {
         throw DeviceError.unsupported("pasting text")
+    }
+
+    public func pasteboardText() async throws -> String? {
+        throw DeviceError.unsupported("reading the pasteboard")
     }
 
     public var display: (any DeviceDisplay)? { nil }

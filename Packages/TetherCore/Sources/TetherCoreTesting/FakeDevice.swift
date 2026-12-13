@@ -420,6 +420,8 @@ public final class FakeSession: DeviceSession {
         case snapshotSaved(String)
         case snapshotLoaded(String)
         case snapshotDeleted(String)
+        /// Text put on the pasteboard, and whether it was pasted too.
+        case pasteboard(String, inserted: Bool)
     }
 
     private struct State {
@@ -452,6 +454,8 @@ public final class FakeSession: DeviceSession {
         var unsupportedSettings: [DeviceSettingKey: String] = [:]
         /// An emulator's snapshots, newest first.
         var snapshots: [EmulatorSnapshot] = []
+        /// The device's pasteboard text, for `pasteText` and `pasteboardText`.
+        var pasteboard: String?
         var settings = DeviceSettingsState(
             appearance: .light, contentSize: .large, increaseContrast: false, reduceMotion: false,
             reduceTransparency: false, showBorders: false, voiceOver: false, slowAnimations: false, colorFilter: ColorFilter.none,
@@ -965,6 +969,22 @@ public final class FakeSession: DeviceSession {
 
     public func openURL(_ url: URL) async throws {
         record(.openURL(url))
+    }
+
+    public func pasteText(_ text: String, insert: Bool) async throws {
+        state.withLock { state in
+            state.pasteboard = text
+            state.events.append(.pasteboard(text, inserted: insert))
+        }
+    }
+
+    public func pasteboardText() async throws -> String? {
+        state.withLock { $0.pasteboard }
+    }
+
+    /// Puts text on the pasteboard as if something on the device had copied it.
+    public func setPasteboard(_ text: String?) {
+        state.withLock { $0.pasteboard = text }
     }
 
     public func downloadAppData(bundleID: String, to directory: URL) async throws -> URL {

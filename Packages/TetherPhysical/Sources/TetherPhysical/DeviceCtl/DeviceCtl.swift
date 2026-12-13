@@ -41,6 +41,12 @@ struct DeviceCtl: Sendable {
         _ = try await runEnvelope(arguments, as: IgnoredResult.self, operation: operation, deviceName: deviceName, timeout: timeout)
     }
 
+    /// Like `check`, for a command whose payload is what it prints on standard output (such as
+    /// `device pasteboard paste`); `--quiet` keeps devicectl's own messages out of it.
+    func standardOutput(_ arguments: [String], operation: String, deviceName: String? = nil, timeout: Duration = .seconds(60)) async throws -> Data {
+        try await runEnvelopeAndOutput(arguments, as: IgnoredResult.self, operation: operation, deviceName: deviceName, timeout: timeout).1.standardOutput
+    }
+
     private func runEnvelope<Result: Decodable>(
         _ arguments: [String],
         as type: Result.Type,
@@ -48,6 +54,16 @@ struct DeviceCtl: Sendable {
         deviceName: String?,
         timeout: Duration
     ) async throws -> Result? {
+        try await runEnvelopeAndOutput(arguments, as: type, operation: operation, deviceName: deviceName, timeout: timeout).0
+    }
+
+    private func runEnvelopeAndOutput<Result: Decodable>(
+        _ arguments: [String],
+        as type: Result.Type,
+        operation: String,
+        deviceName: String?,
+        timeout: Duration
+    ) async throws -> (Result?, ProcessOutput) {
         let directory = FileManager.default.temporaryDirectory.appending(path: "tether-physical", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let jsonURL = directory.appending(path: "devicectl-\(UUID().uuidString).json")
@@ -72,7 +88,7 @@ struct DeviceCtl: Sendable {
         if let outcome = envelope.info?.outcome, outcome != "success" {
             throw DeviceError.operationFailed("Could not \(operation): devicectl reported \"\(outcome)\".")
         }
-        return envelope.result
+        return (envelope.result, output)
     }
 
     static func failureWithoutJSON(_ output: ProcessOutput, operation: String) -> DeviceError {

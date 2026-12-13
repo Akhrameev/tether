@@ -356,6 +356,15 @@ struct EmulatorController: Sendable {
         _ = try await client.unary("setClipboard", Self.clipboardRequest(text))
     }
 
+    /// The guest clipboard's text; an empty clipboard reads as an empty string.
+    func clipboard() async throws -> String {
+        Self.clipboardText(reply: try await client.unary("getClipboard"))
+    }
+
+    static func clipboardText(reply: Data) -> String {
+        ProtoReader.string(reply, field: 1) ?? ""
+    }
+
     // MARK: Foldables (hinge & posture)
 
     /// `PhysicalModelValue.PhysicalType` values relevant to foldables.

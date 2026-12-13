@@ -52,8 +52,8 @@ enum AndroidDebugActions {
 extension AndroidSession {
     /// On an emulator the text goes on its clipboard through the emulator itself (the headless
     /// emulator Tether starts does not share its clipboard with the Mac), then Paste is pressed.
-    /// A real device has no such channel: the text is pasted through Tether's agent, which
-    /// leaves it on the device's clipboard.
+    /// A real device has no such channel: Tether's agent puts the text on the clipboard through
+    /// `IClipboard`, and presses Paste when asked to.
     public func pasteText(_ text: String, insert: Bool) async throws {
         if let controller {
             try await controller.setClipboard(text)
@@ -62,13 +62,27 @@ extension AndroidSession {
             }
             return
         }
-        guard insert else {
-            throw DeviceError.unsupported("putting text on a real Android device's clipboard without pasting it")
+        guard let dexURL = AndroidAgentLibrary.locate() else {
+            throw DeviceError.unsupported("the clipboard (Tether's Android agent is missing from this build)")
+        }
+        if insert {
+            try await AndroidAgentClient.pasteText(text, dexURL: dexURL, over: adb)
+        } else {
+            try await AndroidAgentClient.setClipboard(text, dexURL: dexURL, over: adb)
+        }
+    }
+
+    /// The clipboard's text: from the emulator itself, or on a real device through Tether's agent.
+    /// The emulator cannot tell an empty clipboard from an empty string, so both read as nil.
+    public func pasteboardText() async throws -> String? {
+        if let controller {
+            let text = try await controller.clipboard()
+            return text.isEmpty ? nil : text
         }
         guard let dexURL = AndroidAgentLibrary.locate() else {
-            throw DeviceError.unsupported("pasting text (Tether's Android agent is missing from this build)")
+            throw DeviceError.unsupported("the clipboard (Tether's Android agent is missing from this build)")
         }
-        try await AndroidAgentClient.pasteText(text, dexURL: dexURL, over: adb)
+        return try await AndroidAgentClient.clipboardText(dexURL: dexURL, over: adb)
     }
 
     public func simulateMemoryWarning() async throws {
