@@ -3,9 +3,10 @@
 //!
 //! A real iPhone or iPad mirrors without anything installed on it. Controlling it takes the
 //! person's consent: touches, keys and buttons then go to the device's own input service, which
-//! installs nothing, and where that cannot be reached, and for reading the screen, through a small
-//! test runner Tether builds, signs with the person's developer team and installs on that one
-//! device. These tools are how the standalone host (`tether-daemon`, behind `tether control on`
+//! installs nothing and needs no team. Reading the screen's elements, the foreground app and typing
+//! any text need a small test runner Tether builds, signs with the person's developer team and
+//! installs on that one device: in the background after set-up when a team is known, and for all
+//! input when the input service cannot be reached. These tools are how the standalone host (`tether-daemon`, behind `tether control on`
 //! and `tether control off`) does that; the app does it from its window (Set Up Control…), so it
 //! does not offer them.
 //!
@@ -67,7 +68,7 @@ pub fn title(tool: Tool) -> &'static str {
 pub fn description(tool: Tool) -> &'static str {
     match tool {
         Tool::SetUpDeviceControl => {
-            "Let Tether control a real iPhone or iPad (touches, typing, buttons and describe_ui), not only mirror it, after the user approves, every time. Touches, keys and buttons then go to the device live over its own input service, which installs nothing and needs no team. Where that service cannot be reached, and for describe_ui, Tether builds its small test runner, signs it with the person's Apple developer team and installs it on this one device (the first build takes a few minutes). The device must be connected, unlocked and in Developer Mode. team is the developer team ID (default: the one used last, else TETHER_DEVELOPMENT_TEAM). Use it only when the user asks; tools that need control say so when it is not set up."
+            "Let Tether control a real iPhone or iPad (touches, typing, buttons and, with a team, describe_ui), not only mirror it, after the user approves, every time. Touches, keys and buttons then go to the device live over its own input service, which installs nothing and needs no team. With a team, Tether also builds its small test runner, signs it with the person's Apple developer team and installs it on this one device in the background, for describe_ui, the foreground app and typing text outside the US keyboard layout; without one those stay unavailable and fail at once, saying to call this again with team. Where the input service cannot be reached, the runner carries all input and a team is required (the first build takes a few minutes). The device must be connected, unlocked and in Developer Mode. team is the developer team ID (default: the one used last, else TETHER_DEVELOPMENT_TEAM). Use it only when the user asks; tools that need control say so when it is not set up."
         }
         Tool::RemoveDeviceControl => {
             "Stop Tether controlling a real iPhone or iPad: forgets the choice and uninstalls Tether's test runner from the device if it is there, after the user approves. The mirror keeps working; set_up_device_control turns control on again."
@@ -85,7 +86,7 @@ pub fn input_schema(tool: Tool) -> Map<String, Value> {
     if tool == Tool::SetUpDeviceControl {
         properties.insert(
             "team".into(),
-            json!({"type": "string", "description": "The Apple developer team ID to sign the test runner with, such as the ten characters Xcode shows under Signing & Capabilities. Default: the team used last, else TETHER_DEVELOPMENT_TEAM."}),
+            json!({"type": "string", "description": "The Apple developer team ID to sign the test runner with, such as the ten characters Xcode shows under Signing & Capabilities. Optional on a device that takes live input, where the runner adds describe_ui, the foreground app and typing any text. Default: the team used last, else TETHER_DEVELOPMENT_TEAM."}),
         );
         properties.insert(
             "bundle_prefix".into(),
@@ -156,7 +157,7 @@ impl ControlCall {
                 (
                     format!("Let Tether control {device}?"),
                     format!(
-                        "{client} wants Tether to control {device}: touches, keys and buttons go to it live over its own input service, which installs nothing. Where that service cannot be reached, and to read the screen, Tether builds its test runner, {signed}, and installs it on {device}. Only this device is changed; remove_device_control or `tether control off` takes it off again."
+                        "{client} wants Tether to control {device}: touches, keys and buttons go to it live over its own input service, which installs nothing. When a team is known, and where that service cannot be reached, Tether also builds its test runner, {signed}, and installs it on {device} to read the screen and type any text. Only this device is changed; remove_device_control or `tether control off` takes it off again."
                     ),
                     format!("let Tether control {device}"),
                 )

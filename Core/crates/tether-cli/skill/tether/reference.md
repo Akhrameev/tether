@@ -59,9 +59,11 @@ Tether may offer more tools than this file lists.
   identifier prefix; `dev.tether.driver.<team>` by default). A paired real iPhone or iPad only, in
   the standalone host (Tether.app sets up control from its window). Lets Tether control that one
   device: touches, keys and buttons go to its own input service, live, with nothing installed and
-  no team needed. `describe_ui` needs Tether's test runner, built with Xcode, signed with the team
-  and installed on the device the first time it is used (minutes); on a device whose input service
-  cannot be reached, set-up builds, installs and starts the runner at once. Asks the person every
+  no team needed. `describe_ui`, `get_foreground_app` and typing outside the US keyboard layout
+  need Tether's test runner, built with Xcode and signed with the team: with a team, set-up builds
+  and installs it in the background (minutes; those tools wait for it); without one they fail at
+  once, saying to call this again with `team`. On a device whose input service cannot be reached,
+  set-up builds, installs and starts the runner before it returns, and needs a team. Asks the person every
   time; no answer for the session or `--allow all` covers it. Only when the person asks.
 - `remove_device_control`: `device`*. Stops controlling the device and removes the runner if it is
   there; the mirror stays. Asks the person first.
@@ -515,7 +517,7 @@ Tether.app.
 The standalone host lists, mirrors and controls real iPhones and iPads too. It only mirrors one
 until the person runs `tether control on <device>` (`set_up_device_control`), which lets Tether
 control that device alone: touches, keys and buttons go to it live, and with `--team <team ID>`
-`describe_ui` installs Tether's test runner there when first used. Until then touches and
+Tether's test runner, for `describe_ui`, is built and installed there in the background. Until then touches and
 `describe_ui` on it are refused with that advice. Over USB the live mirror needs camera access for the app the host
 runs in; without it the mirror is slower screenshots.
 

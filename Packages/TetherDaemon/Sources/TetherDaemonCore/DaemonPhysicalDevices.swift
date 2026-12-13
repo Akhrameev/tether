@@ -59,8 +59,10 @@ final class DaemonPhysicalDevices: Sendable {
     /// `set_up_device_control` (`tether control on`): remembers the team and prefix given, grants
     /// consent for this one device, then connects to its HID service, or, when the device has
     /// none that opens, builds, installs, starts and checks the runner, through the steps the
-    /// app's Set Up Control… takes (`DeviceControlSetup`). A team is needed only for the runner.
-    /// A failure takes the consent back. The person has already approved.
+    /// app's Set Up Control… takes (`DeviceControlSetup`). A team is needed only for the runner:
+    /// with one, a device controlled live gets the runner built and installed in the background;
+    /// without one, nothing is installed and the answer says what is not available. A failure
+    /// takes the consent back. The person has already approved.
     func setUpControl(
         of id: DeviceID, team: String?, bundlePrefix: String?, in registry: DeviceRegistry,
         environment: [String: String] = ProcessInfo.processInfo.environment
@@ -90,14 +92,21 @@ final class DaemonPhysicalDevices: Sendable {
                 : ""
             throw AgentAppRefusal("Could not set up control of \(device.name): \(error.localizedDescription)\(teamAdvice)")
         }
-        let off = "The choice is kept in the standalone state folder; `tether control off \"\(device.name)\"` removes it."
+        return Self.setUpMessage(route: route, deviceName: device.name)
+    }
+
+    /// What `tether control on` and `set_up_device_control` answer once control is set up: what
+    /// works now, and, for a device controlled live, where its test runner is.
+    static func setUpMessage(route: DeviceControlRoute, deviceName name: String) -> String {
+        let off = "The choice is kept in the standalone state folder; `tether control off \"\(name)\"` removes it."
+        let live = "Tether can now control \(name): touches, keys and buttons go to it live, for agents, the tether command and the browser page."
         switch route {
-        case .live where hasTeam || isSimulator:
-            return "Tether can now control \(device.name): touches, keys and buttons go to it live, for agents, the tether command and the browser page. describe_ui builds and installs Tether's test runner the first time it is used. \(off)"
-        case .live:
-            return "Tether can now control \(device.name): touches, keys and buttons go to it live, for agents, the tether command and the browser page. describe_ui needs Tether's test runner, signed with your team: run `tether control on \"\(device.name)\" --team <team ID>` to allow it. \(off)"
+        case .live(installsRunner: true):
+            return "\(live) Tether is now building its test runner, signed with your team, and installing it on the device in the background, for describe_ui, the foreground app and typing text outside the US keyboard layout; the first build takes a few minutes, and those tools wait for it or say why it failed. \(off)"
+        case .live(installsRunner: false):
+            return "\(live) Nothing was installed. Without your Apple developer team, describe_ui, reading the foreground app and typing text outside the US keyboard layout are not available: they need Tether's test runner, which `tether control on \"\(name)\" --team <team ID>` adds. \(off)"
         case .driver:
-            return "Tether can now control \(device.name): touches, typing, buttons and describe_ui work there for agents, the tether command and the browser page. \(off)"
+            return "Tether can now control \(name): touches, typing, buttons and describe_ui work there for agents, the tether command and the browser page. \(off)"
         }
     }
 

@@ -52,10 +52,13 @@ script can stop instead of retrying.
 
 `tether control on <device>` lets the [standalone host](standalone.md#real-iphones-and-ipads) touch,
 type on and read the screen of one real iPhone or iPad. Touches, keys and buttons go to the device's
-own input service, live, with nothing installed and no team. Reading the screen as text needs
-Tether's test runner, which the host builds with Xcode, signs with the team from `--team` (or
-`TETHER_DEVELOPMENT_TEAM` where `tether serve` runs) and installs on that device only, the first time
-it is needed, or at once on a device whose input service cannot be reached. `--bundle-prefix
+own input service, live, with nothing installed and no team. Reading the screen as text, the
+foreground app and typing outside the US keyboard layout need Tether's test runner, an optional
+step: with a team from `--team` (or `TETHER_DEVELOPMENT_TEAM` where `tether serve` runs), the host
+builds it with Xcode, signs it and installs it on that device only, in the background once control
+is set up, or before it answers on a device whose input service cannot be reached. Without a team
+nothing is installed, those requests fail at once, and `tether control on <device> --team <id>`
+adds the runner later. `--bundle-prefix
 <prefix>` changes the runner's bundle identifier prefix. The host asks in its terminal every time,
 even with `--allow all`, and the runner's first build takes a few minutes, so a slow one may need a
 longer `--timeout`. `tether control off <device>` stops controlling the device and removes the

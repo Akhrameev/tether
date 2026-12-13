@@ -7,7 +7,7 @@ sections below it say how simulators, emulators and foldables are managed.
 | | iOS simulator | Real iPhone or iPad | Android emulator | Real Android device |
 | --- | --- | --- | --- | --- |
 | Mirror, screenshots | Yes | Yes | Yes (gRPC or 60 fps H.264) | Yes (60 fps H.264 agent over ADB) |
-| Touch, keys, buttons, the screen as text | Yes | After Set Up Control…, or `tether control on` without the Mac app (below) | Yes (multi-touch, fingerprint sensor) | Yes (multi-touch) |
+| Touch, keys, buttons, the screen as text | Yes | After Set Up Control…, or `tether control on` without the Mac app (below); the screen as text also needs your developer team | Yes (multi-touch, fingerprint sensor) | Yes (multi-touch) |
 | CLI from another machine | Via `tether tunnel` | Via `tether tunnel` | Via `tether tunnel` | Via `tether tunnel` |
 | Apps and crash reports | Yes | Yes | Yes | Yes |
 | Logs | Yes | Not yet | Yes | Yes |
@@ -33,12 +33,19 @@ Controlling one (touch, typing, buttons, reading its screen as text) starts with
 Touches and hardware buttons (Home, lock, Siri, volume, the App Switcher) then go to the device's
 own input service, over the connection CoreDevice keeps to it on USB or Wi-Fi, and nothing is
 installed for them: each touch reaches the device while the finger is still down here, with up to
-two fingers. When the device offers that service, setting up only checks that it opens.
+two fingers. When the device offers that service, setting up asks only for your consent and
+checks that the service opens: no developer team, no Xcode and no Enable UI Automation.
 
-Reading the screen as text uses a small UI-test runner that Tether builds with Xcode, signs with
-your own developer team and installs the first time it is needed. The runner also types (any text,
-not only the US keyboard layout), and it takes over touches and buttons on a device whose input
-service cannot be reached; without a runner, keys go to the input service, on the US layout. The
+Reading the screen as text and the app in front use a small UI-test runner that Tether builds with
+Xcode, signs with your own developer team and installs on the device. On a device that takes live
+input it is an optional step of the same sheet (Test Runner): with a team, chosen then or before,
+Tether builds and installs it in the background once control is set up, and the Input row and the
+sheet show how far it got or why it failed; without one nothing is installed, and those requests
+fail at once, naming Control Settings…, where the runner can be added later. On a device without
+the input service the runner is required, and set-up builds and starts it before it finishes. The
+runner also types (any text, not only the US keyboard layout), and it takes over touches and
+buttons on a device whose input service cannot be reached; without a runner, keys go to the input
+service, on the US layout. The
 runner plays a touch once the last finger lifts, as the whole gesture with its path and timing, so
 a scroll keeps its speed and curve and flings when released fast, and a pinch moves both fingers;
 it lands a moment after it ends in the window, and a second gesture plays after the first. When an
@@ -51,7 +58,7 @@ without that access, the mirror is a series of screenshots and much slower.
 Without the Mac app, `tether serve` lists, mirrors and controls real iPhones and iPads the same way
 (see [Tether without the Mac app](standalone.md#real-iphones-and-ipads)). It only mirrors them until
 you name a device to `tether control on`, which lets Tether control that device alone (and
-installs the runner on it only where it is needed); `tether control off` takes control away again. Camera access for the live USB mirror belongs to the app the
+installs the runner on it only with `--team`, or where the input service cannot be reached); `tether control off` takes control away again. Camera access for the live USB mirror belongs to the app the
 host runs in, such as Terminal.
 
 When a device refuses input, the Mac app writes why to the system log (category `RemoteInput` for

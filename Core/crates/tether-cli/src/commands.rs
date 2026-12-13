@@ -3132,7 +3132,7 @@ pub static COMMANDS: &[Cmd] = &[
             Opt::value(
                 "team",
                 "id",
-                "The Apple developer team ID to sign the test runner with. Default: the one used last, else TETHER_DEVELOPMENT_TEAM.",
+                "The Apple developer team ID to sign the test runner with; optional when the device takes live input. Default: the one used last, else TETHER_DEVELOPMENT_TEAM.",
             ),
             Opt::value(
                 "bundle-prefix",
@@ -3141,7 +3141,7 @@ pub static COMMANDS: &[Cmd] = &[
             ),
         ],
         max_positionals: 2,
-        notes: "A real device mirrors with nothing installed; touches, typing, buttons and reading the screen need control set up. on lets Tether control the named device only: touches, keys and buttons go to it live over its own input service, which installs nothing and needs no team. Where that service cannot be reached, on builds Tether's test runner, signs it with your team, installs it on the device and starts it, and describe_ui builds it the first time it is used (the first build takes a few minutes; raise --timeout if it needs more than five). The device must be connected, unlocked and in Developer Mode. It asks the person every time, even with --allow all. off forgets the choice and uninstalls the runner if it is there; the mirror keeps working. For the standalone host (tether serve), which remembers the choice in its state folder; in Tether.app, choose Set Up Control… on the device instead.",
+        notes: "A real device mirrors with nothing installed; touches, typing, buttons and reading the screen need control set up. on lets Tether control the named device only: touches, keys and buttons go to it live over its own input service, which installs nothing and needs no team. With a team, on then builds Tether's test runner, signs it with the team and installs it on the device in the background, for describe_ui, the foreground app and typing text outside the US keyboard layout; without one those are not available, and on with --team later adds them. Where the input service cannot be reached, on builds the runner, installs it and starts it before it returns, and needs a team (the first build takes a few minutes; raise --timeout if it needs more than five). The device must be connected, unlocked and in Developer Mode. It asks the person every time, even with --allow all. off forgets the choice and uninstalls the runner if it is there; the mirror keeps working. For the standalone host (tether serve), which remembers the choice in its state folder; in Tether.app, choose Set Up Control… on the device instead.",
         example: "tether control on \"Test iPhone\" --team ABCDE12345\n  tether control off \"Test iPhone\"",
         build: control,
     },

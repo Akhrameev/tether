@@ -182,17 +182,22 @@ A device is only mirrored until you set up control of it, naming the device:
 
 ```sh
 tether control on "Test iPhone"                     # let Tether control this device
-tether control on "Test iPhone" --team ABCDE12345   # and allow the test runner, signed with your team
+tether control on "Test iPhone" --team ABCDE12345   # and install the test runner, signed with your team
 tether control off "Test iPhone"                    # stop controlling it, and remove the runner
 ```
 
 - Touches, keys and buttons go to the device's own input service, live, as on the Mac app: nothing
-  is installed and no team is needed. `tether control on` opens that service once to check it.
-- Reading the screen as text (`describe_ui`) needs Tether's test runner on the device, built with
-  Xcode and signed with your Apple developer team, as the Mac app's Set Up Control… does. With a
-  team, the host builds and installs it the first time it is needed; on a device whose input
-  service cannot be reached, `tether control on` builds, installs and starts it straight away, and
-  it carries the input too.
+  is installed and no team is needed. `tether control on` opens that service once to check it, and
+  its answer says what works without a team.
+- Reading the screen as text (`describe_ui`), the foreground app and typing outside the US keyboard
+  layout need Tether's test runner on the device, built with Xcode and signed with your Apple
+  developer team, as the Mac app's optional Test Runner step does. With a team, `tether control on`
+  answers as soon as live input works and the host builds and installs the runner in the
+  background; those requests wait for it, or say why it failed. Without a team nothing is
+  installed and they fail at once, naming `tether control on <device> --team <team ID>`, which adds
+  the runner later. On a device whose input service cannot be reached, `tether control on` needs a
+  team, builds, installs and starts the runner before it answers, and the runner carries the input
+  too.
 - The team comes from `--team`, or from `TETHER_DEVELOPMENT_TEAM` where `tether serve` runs.
   `--bundle-prefix` changes the runner's bundle identifier prefix (`dev.tether.driver.<team>` by
   default). Both are remembered, with the devices that have control, in `DeviceControl.json` in the
