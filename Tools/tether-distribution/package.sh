@@ -61,6 +61,8 @@ mkdir "$package"
 cp "$root/Tools/tether-distribution/"{package.json,tether.sh} "$root/LICENSE" \
     "$root/Packages/TetherSimulator/NOTICE" "$package/"
 node "$root/Tools/tether-distribution/rust-notices.mjs" "$root/Core/Cargo.toml" > "$package/RUST-NOTICES.txt"
+# The page npm shows for the package.
+cp "$root/Tools/tether-distribution/npm-README.md" "$package/README.md"
 chmod +x "$package/tether.sh"
 cp -R "$source/bin" "$source/driver" "$source/web" "$package/"
 (
