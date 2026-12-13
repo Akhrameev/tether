@@ -5,7 +5,8 @@
 <h1 align="center">Tether</h1>
 
 <p align="center">
-  在 Mac 上镜像并操控 iOS 和 Android 的设备与模拟器，<br>
+  面向移动开发者和编程智能体的一站式设备应用。<br>
+  在 Mac 或浏览器中镜像并操控 iOS 和 Android 的设备与模拟器，<br>
   还能把同一批设备交给你的编程智能体，你在一旁看着它干活。
 </p>
 
@@ -36,10 +37,14 @@
   <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="一段录屏：Tether 的主窗口正在镜像一台运行示例订房应用的 iPhone 模拟器。智能体通过 tether 命令以文本形式读取登录界面，填写邮箱和密码，点按 Sign in，然后等待小屋的详情页出现。每一次调用都显示在镜像旁的 Agent 标签页中，镜像上方的横幅标明该智能体的名称。">
 </p>
 
-Tether 是一款免费、开源的 macOS 应用。它把设备的屏幕显示在 Mac 的窗口里，让你直接点按和输入，并把开发应用时
-常用的工具（日志、崩溃报告、网络流量、Build & Run、无障碍检查、视图层级）放在旁边的检查器中。同一批设备还通过
-Model Context Protocol（MCP）服务器开放给 Claude Code、Codex、Cursor 等 AI 编程智能体，通过 `tether` 命令
-开放给脚本和 CI；凡是有风险的操作，都要先经你批准。
+Tether 是一款免费、开源的 Mac 一站式设备应用。它把设备的屏幕显示在 Mac 的窗口里，让你直接点按和输入，并把开发
+应用时常用的工具（日志、崩溃报告、网络流量、Build & Run、无障碍检查、视图层级）放在旁边的检查器中。同一批设备还
+通过 Model Context Protocol（MCP）服务器开放给 Claude Code、Codex、Cursor 等 AI 编程智能体，通过 `tether`
+命令开放给脚本和 CI；凡是有风险的操作，都要先经你批准。
+
+在自己的 Mac 上，Tether 可以作为 Xcode Device Hub 的替代品，你的智能体也能使用同一批设备。在智能体构建和测试应用的
+云端 Mac 上，`tether serve` 不需要 Mac 应用也能运行：通过 Tailscale 或 SSH 隧道，在笔记本电脑的浏览器里打开它的
+设备，不必把分支拉到本地再构建一次（见[独立 CLI 与浏览器](README.md#standalone-cli-and-browser-ui-without-the-mac-app)）。
 
 > Tether 还很年轻。模拟器的功能最完整；真机和 Android 模拟器支持的功能少一些
 > （见 [各类设备支持情况](README.md#what-works-where)）。

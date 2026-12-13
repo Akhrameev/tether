@@ -5,8 +5,9 @@
 <h1 align="center">Tether</h1>
 
 <p align="center">
-  Mirror and control iOS and Android devices, simulators and emulators from your Mac,<br>
-  and hand the same devices to your coding agent while you watch.
+  The all-in-one device app for mobile developers and their coding agents.<br>
+  Mirror and control iOS and Android devices, simulators and emulators from your Mac<br>
+  or a browser, and hand the same devices to your coding agent while you watch.
 </p>
 
 <p align="center">
@@ -36,12 +37,18 @@
   <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="A recording of Tether's main window mirroring an iPhone simulator that runs a sample cabin-booking app. An agent working through the tether command reads the sign-in screen as text, fills in the email and password, taps Sign in and waits for the cabin's listing. Each call appears in the Agent tab beside the mirror, and a banner over the mirror names the agent.">
 </p>
 
-Tether is a free, open-source macOS app. It shows a device's screen in a Mac window, lets you touch
-and type on it, and puts the tools you reach for while building an app (logs, crashes, network
-traffic, Build & Run, accessibility checks, the view hierarchy) in an inspector beside it. The same
-devices are available to AI coding agents such as Claude Code, Codex and Cursor through a Model
-Context Protocol (MCP) server, and to scripts and CI through the `tether` command, with you
-approving anything risky.
+Tether is a free, open-source, all-in-one device app for the Mac. It shows a device's screen in a
+Mac window, lets you touch and type on it, and puts the tools you reach for while building an app
+(logs, crashes, network traffic, Build & Run, accessibility checks, the view hierarchy) in an
+inspector beside it. The same devices are available to AI coding agents such as Claude Code, Codex
+and Cursor through a Model Context Protocol (MCP) server, and to scripts and CI through the `tether`
+command, with you approving anything risky.
+
+On your own Mac, Tether is an alternative to Xcode's Device Hub that your agent can use too. On a
+cloud Mac where agents build and test your app, `tether serve` runs without the Mac app: open its
+devices in a browser on your laptop over Tailscale or an SSH tunnel, with no need to pull the
+branch and build it again (see
+[Standalone CLI and browser UI](#standalone-cli-and-browser-ui-without-the-mac-app)).
 
 > Tether is young. Simulators are the most complete; real devices and Android emulators cover less
 > (see [What works where](#what-works-where)).
