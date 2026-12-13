@@ -28,8 +28,14 @@ IOS_WORKSPACE := iOS/TetherMobile.xcworkspace
 APP := $(DERIVED)/Build/Products/Debug/Tether.app
 CORE_FRAMEWORK := Packages/TetherAgent/Frameworks/TetherCoreRust.xcframework
 REMOTE_FRAMEWORK := Packages/TetherRemote/Frameworks/TetherRemoteRust.xcframework
+# The project signs ad hoc, so the app builds without an Apple developer account. macOS then
+# takes every rebuilt app for a new one and asks again for camera access (the live mirror of a
+# device on USB) and the other permissions. With TETHER_DEVELOPMENT_TEAM set, the app is signed
+# with that team's Apple Development certificate and keeps its permissions across builds.
+SIGNING := $(if $(TETHER_DEVELOPMENT_TEAM),CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM=$(TETHER_DEVELOPMENT_TEAM),)
+
 XCODEBUILD := $(HEAVY) xcodebuild -jobs $(JOBS) -workspace $(WORKSPACE) -scheme Tether \
-	-destination platform=macOS -derivedDataPath $(DERIVED)
+	-destination platform=macOS -derivedDataPath $(DERIVED) $(SIGNING)
 
 # DEBUG=1 builds the Rust code unoptimized, which compiles faster.
 BINDINGS_FLAG := $(if $(DEBUG),--debug,)

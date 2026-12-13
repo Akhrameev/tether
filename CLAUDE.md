@@ -88,6 +88,9 @@ means something was not rebuilt.
   Application Support and Caches folders, socket and Keychain items. Release builds are
   `dev.tether.Tether`. All names come from `TetherIdentity` (Swift) and `AppIdentity` (Rust,
   `tether-core/src/identity.rs`); never hard-code them.
+- The project signs ad hoc, so macOS takes each rebuilt app for a new one and asks again for
+  camera access (the live mirror of a device on USB). With `TETHER_DEVELOPMENT_TEAM` set, `make`
+  signs the app with that team's Apple Development certificate and the permissions stay.
 - The app's test host is the Debug app in demo mode. Snapshot tests write PNGs to the folder in
   `TEST_RUNNER_TETHER_SNAPSHOT_DIR` when it is set.
 - Do not run a Release build live on a machine where someone uses Tether: it shares their real
