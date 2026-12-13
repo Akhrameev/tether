@@ -15,9 +15,17 @@ struct ConnectionSwitchTests {
     final class FakeDeviceCtl: Sendable {
         private let transport: Mutex<String>
         private let listings = Mutex(0)
+        /// The features the phone is listed with.
+        let features: [String]
+        /// The phone's address on its CoreDevice tunnel, when it has one.
+        let tunnelAddress: String?
 
-        init(transport: String) {
+        init(
+            transport: String, features: [String] = ["com.apple.coredevice.feature.capturescreenshot"], tunnelAddress: String? = nil
+        ) {
             self.transport = Mutex(transport)
+            self.features = features
+            self.tunnelAddress = tunnelAddress
         }
 
         var listCount: Int { listings.withLock { $0 } }
@@ -32,7 +40,7 @@ struct ConnectionSwitchTests {
                 let body: Data
                 if command.starts(with: ["list", "devices"]) {
                     listings.withLock { $0 += 1 }
-                    body = try Self.listing(transport: transport.withLock { $0 })
+                    body = try Self.listing(transport: transport.withLock { $0 }, features: features, tunnelAddress: tunnelAddress)
                 } else if command.starts(with: ["device", "info", "lockState"]) {
                     body = try Fixture.data("lockState")
                 } else if command.starts(with: ["device", "info", "displays"]) {
@@ -46,8 +54,10 @@ struct ConnectionSwitchTests {
         }
 
         /// The fixture's phone alone, connected over `transport` ("wired" or "localNetwork"),
-        /// with the features of a connected phone that takes screenshots.
-        static func listing(transport: String) throws -> Data {
+        /// with `features` (by default those of a connected phone that takes screenshots).
+        static func listing(
+            transport: String, features: [String] = ["com.apple.coredevice.feature.capturescreenshot"], tunnelAddress: String? = nil
+        ) throws -> Data {
             let data = try Fixture.data("list-devices")
             var root = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
             var result = try #require(root["result"] as? [String: Any])
@@ -56,6 +66,7 @@ struct ConnectionSwitchTests {
             var connection = phone["connectionProperties"] as? [String: Any] ?? [:]
             connection["transportType"] = transport
             connection["tunnelState"] = "connected"
+            if let tunnelAddress { connection["tunnelIPAddress"] = tunnelAddress }
             phone["connectionProperties"] = connection
             if var properties = phone["properties"] as? [String: Any], var inner = properties["connection"] as? [String: Any] {
                 inner["transportType"] = transport
@@ -63,9 +74,7 @@ struct ConnectionSwitchTests {
                 properties["connection"] = inner
                 phone["properties"] = properties
             }
-            phone["capabilities"] = [
-                ["featureIdentifier": "com.apple.coredevice.feature.capturescreenshot", "name": "Capture Screenshot"]
-            ]
+            phone["capabilities"] = features.map { ["featureIdentifier": $0, "name": $0] }
             result["devices"] = [phone]
             root["result"] = result
             return try JSONSerialization.data(withJSONObject: root)

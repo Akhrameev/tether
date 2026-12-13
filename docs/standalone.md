@@ -178,22 +178,27 @@ a terminal, or one whose app was refused, mirrors with screenshots, which is muc
 so once when it starts; allow the app in System Settings ▸ Privacy & Security ▸ Camera and start the
 host again.
 
-A device is only mirrored until you set up control of it. Touching it, typing and reading its screen
-as text need Tether's test runner on the device, built with Xcode and signed with your Apple
-developer team, as the Mac app's Set Up Control… does. Name the device to install it on that device
-alone:
+A device is only mirrored until you set up control of it, naming the device:
 
 ```sh
-tether control on "Test iPhone" --team ABCDE12345   # build, install and start the runner
-tether control off "Test iPhone"                    # remove it, and stop controlling the device
+tether control on "Test iPhone"                     # let Tether control this device
+tether control on "Test iPhone" --team ABCDE12345   # and allow the test runner, signed with your team
+tether control off "Test iPhone"                    # stop controlling it, and remove the runner
 ```
 
+- Touches, keys and buttons go to the device's own input service, live, as on the Mac app: nothing
+  is installed and no team is needed. `tether control on` opens that service once to check it.
+- Reading the screen as text (`describe_ui`) needs Tether's test runner on the device, built with
+  Xcode and signed with your Apple developer team, as the Mac app's Set Up Control… does. With a
+  team, the host builds and installs it the first time it is needed; on a device whose input
+  service cannot be reached, `tether control on` builds, installs and starts it straight away, and
+  it carries the input too.
 - The team comes from `--team`, or from `TETHER_DEVELOPMENT_TEAM` where `tether serve` runs.
   `--bundle-prefix` changes the runner's bundle identifier prefix (`dev.tether.driver.<team>` by
   default). Both are remembered, with the devices that have control, in `DeviceControl.json` in the
   host's state folder.
-- The host asks in its terminal every time, even when started with `--allow all`. The first build
-  takes a few minutes, so raise the command's `--timeout` if it gives up first.
+- The host asks in its terminal every time, even when started with `--allow all`. The runner's
+  first build takes a few minutes, so raise the command's `--timeout` if it gives up first.
 - The runner's project comes with the tools, in `driver/` beside `bin/`; the host builds a copy of
   it in its state folder.
 - Until control is set up, a touch on the browser page shows why nothing happened, and `tether` and

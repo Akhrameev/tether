@@ -11,10 +11,12 @@ import TetherPhysical
 ///   is behind camera access, which macOS gives the app the daemon runs under (the terminal, or
 ///   whatever started `tether serve`), not the daemon itself; without it the mirror is a series of
 ///   screenshots, and the daemon says so once (`cameraNotice`).
-/// - Control installs Tether's test runner on the device, signed with the person's team, only on
-///   a device named to `tether control on` (`set_up_device_control`); the choice is kept in
-///   `DeviceControl.json` in the state folder, with the team, and `tether control off` takes it
-///   away again. Simulators listed through this backend for tests need no consent.
+/// - Control is allowed only on a device named to `tether control on` (`set_up_device_control`);
+///   the choice is kept in `DeviceControl.json` in the state folder, with the team, and
+///   `tether control off` takes it away again. Touches, keys and buttons then go to the device's
+///   own HID service, which installs nothing and needs no team. Where that cannot be reached, and
+///   for the UI tree, Tether's test runner is installed on the device, signed with the person's
+///   team. Simulators listed through this backend for tests need no consent.
 final class DaemonPhysicalDevices: Sendable {
     let backend: PhysicalDeviceBackend
     let consent: DeviceControlConsent
@@ -23,7 +25,7 @@ final class DaemonPhysicalDevices: Sendable {
 
     /// What a device without consent tells an agent or the browser page.
     static let setupHint =
-        "control is not set up: run `tether control on <device>` to install Tether's test runner on it, signed with your developer team"
+        "control is not set up: run `tether control on <device>` to allow Tether to control it"
 
     init(state: URL, options: DaemonOptions, interactive: Bool, project: DriverProjectCopy? = DaemonPhysicalDevices.carriedProject()) {
         let consent = DeviceControlConsent(
@@ -50,9 +52,10 @@ final class DaemonPhysicalDevices: Sendable {
     // MARK: Setting up and removing control
 
     /// `set_up_device_control` (`tether control on`): remembers the team and prefix given, grants
-    /// consent for this one device, then builds, installs, starts and checks the runner through
-    /// the steps the app's Set Up Control… takes (`DeviceControlSetup`). A failure takes the
-    /// consent back. The person has already approved.
+    /// consent for this one device, then connects to its HID service, or, when the device has
+    /// none that opens, builds, installs, starts and checks the runner, through the steps the
+    /// app's Set Up Control… takes (`DeviceControlSetup`). A team is needed only for the runner.
+    /// A failure takes the consent back. The person has already approved.
     func setUpControl(
         of id: DeviceID, team: String?, bundlePrefix: String?, in registry: DeviceRegistry,
         environment: [String: String] = ProcessInfo.processInfo.environment
@@ -61,7 +64,8 @@ final class DaemonPhysicalDevices: Sendable {
         if let team { consent.teamID = team }
         if let bundlePrefix { consent.customBundlePrefix = bundlePrefix }
         let isSimulator = await backend.isSimulator(id)
-        if !isSimulator, consent.configuration(projectURL: nil, environment: environment).developmentTeam == nil {
+        let hasTeam = consent.configuration(projectURL: nil, environment: environment).developmentTeam != nil
+        if !isSimulator, !hasTeam, await !backend.offersLiveInput(id) {
             throw AgentAppRefusal(
                 "Signing Tether's test runner needs your Apple developer team: run `tether control on \"\(device.name)\" --team <team ID>` (Xcode shows the ID under Signing & Capabilities), or set \(DriverConfiguration.teamVariable) where tether serve runs."
             )
@@ -70,14 +74,26 @@ final class DaemonPhysicalDevices: Sendable {
             throw AgentAppRefusal("Tether can't find \(device.name): connect it, unlock it and try again.")
         }
         consent.grant(udid: udid, deviceID: id)
+        let route: DeviceControlRoute
         do {
-            try await DeviceControlSetup.setUp(device, in: registry)
+            route = try await DeviceControlSetup.setUp(device, in: registry)
         } catch {
             consent.revoke(udid: udid, deviceID: id)
             await DeviceControlSetup.reset(device, in: registry)
-            throw AgentAppRefusal("Could not set up control of \(device.name): \(error.localizedDescription)")
+            let teamAdvice = !isSimulator && !hasTeam
+                ? " Without its input service, Tether needs to install its test runner, signed with your Apple developer team: run `tether control on \"\(device.name)\" --team <team ID>`."
+                : ""
+            throw AgentAppRefusal("Could not set up control of \(device.name): \(error.localizedDescription)\(teamAdvice)")
         }
-        return "Tether can now control \(device.name): touches, typing, buttons and describe_ui work there for agents, the tether command and the browser page. The choice is kept in the standalone state folder; `tether control off \"\(device.name)\"` removes it."
+        let off = "The choice is kept in the standalone state folder; `tether control off \"\(device.name)\"` removes it."
+        switch route {
+        case .live where hasTeam || isSimulator:
+            return "Tether can now control \(device.name): touches, keys and buttons go to it live, for agents, the tether command and the browser page. describe_ui builds and installs Tether's test runner the first time it is used. \(off)"
+        case .live:
+            return "Tether can now control \(device.name): touches, keys and buttons go to it live, for agents, the tether command and the browser page. describe_ui needs Tether's test runner, signed with your team: run `tether control on \"\(device.name)\" --team <team ID>` to allow it. \(off)"
+        case .driver:
+            return "Tether can now control \(device.name): touches, typing, buttons and describe_ui work there for agents, the tether command and the browser page. \(off)"
+        }
     }
 
     /// `remove_device_control` (`tether control off`): forgets the consent, stops the runner and
@@ -93,7 +109,7 @@ final class DaemonPhysicalDevices: Sendable {
         } catch {
             return "Tether won't control \(device.name) any more, but could not remove the test runner from it: \(error.localizedDescription) Delete the app named TetherDriverUITests-Runner on the device."
         }
-        return "Tether no longer controls \(device.name) and removed its test runner from it; the mirror keeps working."
+        return "Tether no longer controls \(device.name), and its test runner is off the device; the mirror keeps working."
     }
 
     /// The device as this backend lists it now.

@@ -219,14 +219,15 @@ final class DeviceControlSetupModel: Identifiable {
 
     // MARK: Setting up
 
-    /// Saves the team and prefix, records consent for the device, then builds, installs, starts
-    /// and checks the runner. A failure takes the consent back.
+    /// Saves the team and prefix, records consent for the device, then connects to the device's
+    /// input service, or, when that cannot be opened, builds, installs, starts and checks the
+    /// runner. A failure takes the consent back.
     func setUp() {
         guard canSetUp, work == nil else { return }
         consent.teamID = trimmedTeamID
         let typed = customBundlePrefix.trimmingCharacters(in: .whitespacesAndNewlines)
         consent.customBundlePrefix = typed.isEmpty || typed == DriverConfiguration.defaultBundlePrefix(forTeam: trimmedTeamID) ? nil : typed
-        phase = .working(.building)
+        phase = .working(.connecting)
         let device = device
         work = Task { [weak self] in
             await self?.run(device)

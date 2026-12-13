@@ -28,12 +28,17 @@ struct DriverConsentPolicyTests {
         // Not allowed until the person sets the device up, whatever the environment says.
         #expect(!allows(policy, "00000000-AAAA", team: true))
         consent.allow("00000000-AAAA")
-        #expect(allows(policy, "00000000-AAAA"))
+        #expect(allows(policy, "00000000-AAAA", team: true))
+        // The runner is signed with the team: without one, consent gives live input only.
+        #expect(!allows(policy, "00000000-AAAA"))
+        #expect(PhysicalDeviceBackend.allowsControl(policy: policy, udid: "00000000-AAAA", isSimulator: false))
         // Another device stays view only.
-        #expect(!allows(policy, "00000000-BBBB"))
+        #expect(!allows(policy, "00000000-BBBB", team: true))
+        #expect(!PhysicalDeviceBackend.allowsControl(policy: policy, udid: "00000000-BBBB", isSimulator: false))
         // Removed: back to view only.
         consent.remove("00000000-AAAA")
-        #expect(!allows(policy, "00000000-AAAA"))
+        #expect(!allows(policy, "00000000-AAAA", team: true))
+        #expect(!PhysicalDeviceBackend.allowsControl(policy: policy, udid: "00000000-AAAA", isSimulator: false))
         // Simulators need no consent: nothing is installed on a phone.
         #expect(allows(policy, "SIM", simulator: true))
     }
@@ -45,6 +50,16 @@ struct DriverConsentPolicyTests {
         #expect(allows(.simulatorsOnly, "SIM", simulator: true))
         #expect(!allows(.onDemand, "DEV"))
         #expect(allows(.onDemand, "DEV", team: true))
+
+        func controls(_ policy: PhysicalBackendOptions.DriverPolicy, simulator: Bool) -> Bool {
+            PhysicalDeviceBackend.allowsControl(policy: policy, udid: "DEV", isSimulator: simulator)
+        }
+        #expect(!controls(.never, simulator: false))
+        #expect(!controls(.never, simulator: true))
+        #expect(!controls(.simulatorsOnly, simulator: false))
+        #expect(controls(.simulatorsOnly, simulator: true))
+        // The command-line tools that start the driver on demand may also send live input.
+        #expect(controls(.onDemand, simulator: false))
     }
 
     @Test func agentsAreToldHowToSetControlUp() {

@@ -51,12 +51,15 @@ script can stop instead of retrying.
 ## Controlling a real iPhone or iPad without the app
 
 `tether control on <device>` lets the [standalone host](standalone.md#real-iphones-and-ipads) touch,
-type on and read the screen of one real iPhone or iPad: it builds Tether's test runner with Xcode,
-signs it with the team from `--team` (or `TETHER_DEVELOPMENT_TEAM` where `tether serve` runs) and
-installs it on that device only. `--bundle-prefix <prefix>` changes the runner's bundle identifier
-prefix. The host asks in its terminal every time, even with `--allow all`, and the first build takes
-a few minutes, so a slow one may need a longer `--timeout`. `tether control off <device>` removes
-the runner and stops controlling the device. In the Mac app both are in Device ▸ Set Up Control… on the selected
+type on and read the screen of one real iPhone or iPad. Touches, keys and buttons go to the device's
+own input service, live, with nothing installed and no team. Reading the screen as text needs
+Tether's test runner, which the host builds with Xcode, signs with the team from `--team` (or
+`TETHER_DEVELOPMENT_TEAM` where `tether serve` runs) and installs on that device only, the first time
+it is needed, or at once on a device whose input service cannot be reached. `--bundle-prefix
+<prefix>` changes the runner's bundle identifier prefix. The host asks in its terminal every time,
+even with `--allow all`, and the runner's first build takes a few minutes, so a slow one may need a
+longer `--timeout`. `tether control off <device>` stops controlling the device and removes the
+runner if it is there. In the Mac app both are in Device ▸ Set Up Control… on the selected
 device.
 
 ## The live screen in a terminal

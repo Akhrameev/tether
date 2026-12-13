@@ -8,7 +8,10 @@ import TetherCore
 ///
 /// - devicectl: apps, files, crash reports, orientation, appearance settings, simulated location,
 ///   screenshots.
-/// - The XCUITest driver: touches, typing, hardware buttons, the UI tree, the foreground app.
+/// - The device's own HID service (`RemoteHIDInput`), on a real device the person allowed to be
+///   controlled: touches as they happen, hardware buttons, and keys when there is no driver.
+/// - The XCUITest driver: the UI tree and the foreground app, typing any text, and touches,
+///   keys and buttons when the HID service cannot be reached (it plays a gesture once it ends).
 /// - AVFoundation (USB) or repeated screenshots: the mirror.
 ///
 /// The session follows its device between Wi-Fi and USB. When the backend lists the device on
@@ -23,6 +26,9 @@ public final class PhysicalDeviceSession: DeviceSession {
     let deviceCtl: DeviceCtl
     /// Nil when the options do not allow a driver on this device.
     public let driver: DriverManager?
+    /// Live input over the device's HID service; nil on simulators, on devices the person has
+    /// not allowed to be controlled, and on devices that do not offer the service.
+    let remoteHID: RemoteHIDInput?
     /// Why there is no driver and how to get one, for the errors input gives without it.
     private let driverSetupHint: String
     let displayInfo: DisplayInfo
@@ -38,8 +44,16 @@ public final class PhysicalDeviceSession: DeviceSession {
     /// access, or the device's screen is not offered).
     typealias CaptureOpener = @Sendable (_ record: PhysicalMapping.DeviceRecord, _ fallbackInfo: DisplayInfo) async -> (any DeviceDisplay)?
 
+    /// Which way the gesture in progress goes: a gesture stays on the route it started on.
+    enum TouchRoute: Sendable {
+        case hid
+        case driver
+    }
+
     private struct State {
         var touches: [Int: DriverInput.Track] = [:]
+        /// The route of the gesture in progress; nil between gestures.
+        var touchRoute: TouchRoute?
         /// Why the last gesture made with `sendLiveTouches` did not play, until the next live
         /// touch reports it.
         var livePlaybackFailure: (any Error)?
@@ -83,6 +97,7 @@ public final class PhysicalDeviceSession: DeviceSession {
         record: PhysicalMapping.DeviceRecord,
         deviceCtl: DeviceCtl,
         driver: DriverManager?,
+        remoteHID: RemoteHIDInput?,
         driverSetupHint: String,
         displayInfo: DisplayInfo,
         orientation: DeviceOrientation,
@@ -94,6 +109,7 @@ public final class PhysicalDeviceSession: DeviceSession {
         self.record = record
         self.deviceCtl = deviceCtl
         self.driver = driver
+        self.remoteHID = remoteHID
         self.driverSetupHint = driverSetupHint
         self.displayInfo = displayInfo
         self.orientations = Broadcaster(delivery: .latestOnly, replaysLatest: true, initial: orientation)
@@ -136,7 +152,17 @@ public final class PhysicalDeviceSession: DeviceSession {
             }
             : nil
 
+        // Live input needs only the person's consent: nothing is installed on the device.
+        let deviceID = record.descriptor.id
+        let remoteHID: RemoteHIDInput? =
+            !record.isSimulator && backend.allowsControl(on: record) && PhysicalMapping.offersLiveInput(features: record.features)
+            ? RemoteHIDInput(deviceName: name) { try await backend.openRemoteHID(for: deviceID, deviceName: name) }
+            : nil
+
         var capabilities = PhysicalMapping.capabilities(features: record.features)
+        if remoteHID != nil {
+            capabilities.formUnion(PhysicalMapping.liveInputCapabilities(features: record.features))
+        }
         if driver != nil {
             capabilities.formUnion([.touch, .keyboard, .hardwareButtons, .uiTree, .multiTouch, .systemActions])
         }
@@ -150,6 +176,7 @@ public final class PhysicalDeviceSession: DeviceSession {
             record: record,
             deviceCtl: deviceCtl,
             driver: driver,
+            remoteHID: remoteHID,
             driverSetupHint: backend.options.driverPolicy.setupHint,
             displayInfo: info,
             orientation: orientation,
@@ -385,21 +412,96 @@ public final class PhysicalDeviceSession: DeviceSession {
         return driver
     }
 
+    /// The HID input when it should carry an input now, connected; nil when the driver should.
+    /// HID comes first whenever it can be opened. When it cannot, the driver takes over if there
+    /// is one, and HID is tried again after `RemoteHIDInput.retryInterval`; without a driver the
+    /// reason HID failed is thrown.
+    private func liveInput(for operation: String) async throws -> RemoteHIDInput? {
+        guard let remoteHID else { return nil }
+        if remoteHID.mayTry {
+            do {
+                try await remoteHID.connect()
+                return remoteHID
+            } catch {
+                guard driver != nil else { throw error }
+                Self.logger.notice("Live input is unavailable, using the driver: \(error.localizedDescription, privacy: .public)")
+                return nil
+            }
+        }
+        guard driver != nil else {
+            throw DeviceError.operationFailed(
+                "\(operation.prefix(1).uppercased() + operation.dropFirst()) on \(device.name) is unavailable for now: \(remoteHID.failureMessage ?? "its input service did not answer"). Tether tries again in a few seconds."
+            )
+        }
+        return nil
+    }
+
+    /// The route for a batch of touches: the gesture in progress keeps its route, and a new
+    /// one goes over HID when that opens, else to the driver. Returns the HID input for the HID
+    /// route.
+    private func touchRoute(for touches: [TouchPoint]) async throws -> RemoteHIDInput? {
+        guard let remoteHID else { return nil }
+        if let route = state.withLock({ $0.touchRoute }) { return route == .hid ? remoteHID : nil }
+        let route: TouchRoute = try await liveInput(for: "touch input") != nil ? .hid : .driver
+        state.withLock { $0.touchRoute = route }
+        return route == .hid ? remoteHID : nil
+    }
+
+    /// Sends touches over HID; the route is free again once every finger is up (or the
+    /// connection dropped them).
+    private func deliverLive(_ touches: [TouchPoint], paced: Bool, on remoteHID: RemoteHIDInput) async throws {
+        defer {
+            if remoteHID.fingersDown == 0 { state.withLock { $0.touchRoute = nil } }
+        }
+        try await remoteHID.deliver(touches, paced: paced, geometry: hidGeometry)
+    }
+
+    /// Whether input may go over the device's HID service: the person allowed control and the
+    /// device offers the service.
+    public var hasLiveInput: Bool { remoteHID != nil }
+
+    /// Opens the device's HID service now rather than on the first input, and returns the Input
+    /// row's status. Sends nothing.
+    public func connectLiveInput() async throws -> String {
+        guard let remoteHID else { throw DeviceError.unsupported("live input on \(device.name)") }
+        try await remoteHID.connect()
+        return remoteHID.status
+    }
+
+    /// The route of the gesture in progress (for tests).
+    var currentTouchRoute: TouchRoute? { state.withLock { $0.touchRoute } }
+
+    /// Where HID touches land: the display in native-portrait points, as the driver's touches.
+    private var hidGeometry: RemoteHIDInput.Geometry {
+        RemoteHIDInput.Geometry(pointSize: displayInfo.pointSize, orientation: orientation, homeGesture: true)
+    }
+
     public func sendTouch(_ phase: TouchPhase, at point: CGPoint) async throws {
         try await sendTouches([TouchPoint(finger: 0, phase: phase, location: point)])
     }
 
-    /// Collects the touches and plays them as one gesture, with their path and timing, when
-    /// every finger has lifted. A gesture therefore plays out on the device after it ends here;
-    /// the call that lifts the last finger returns once it has played.
+    /// Over HID, sends each touch as it comes, paced like a simulator's scripted stroke. Through
+    /// the driver, collects the touches and plays them as one gesture, with their path and
+    /// timing, when every finger has lifted; the call that lifts the last finger returns once it
+    /// has played.
     public func sendTouches(_ touches: [TouchPoint]) async throws {
+        if let remoteHID = try await touchRoute(for: touches) {
+            try await deliverLive(touches, paced: true, on: remoteHID)
+            return
+        }
         try await record(touches)?.value
     }
 
-    /// Like `sendTouches`, but the last finger's lift returns as soon as the gesture is queued:
-    /// a person's next gesture must not wait for this one to play, or its own timing would be
-    /// lost. A gesture that fails to play is reported by the next live touch.
+    /// Over HID, sends each touch the moment it arrives, so the device follows the finger while
+    /// it is still down. Through the driver, like `sendTouches`, except that the last finger's
+    /// lift returns as soon as the gesture is queued: a person's next gesture must not wait for
+    /// this one to play, or its own timing would be lost. A gesture that fails to play is
+    /// reported by the next live touch.
     public func sendLiveTouches(_ touches: [TouchPoint]) async throws {
+        if let remoteHID = try await touchRoute(for: touches) {
+            try await deliverLive(touches, paced: false, on: remoteHID)
+            return
+        }
         let playback = try record(touches)
         let failure = state.withLock { state -> (any Error)? in
             defer { state.livePlaybackFailure = nil }
@@ -434,7 +536,10 @@ public final class PhysicalDeviceSession: DeviceSession {
                 state.touches[touch.finger] = track
             }
             guard !state.touches.isEmpty, state.touches.values.allSatisfy({ $0.ended || $0.cancelled }) else { return nil }
-            defer { state.touches.removeAll() }
+            defer {
+                state.touches.removeAll()
+                state.touchRoute = nil
+            }
             guard let touch = DriverInput.touch(for: state.touches) else { return nil }
             // How long after the last gesture's lift this one began, as the person made them.
             let began = state.touches.values.compactMap(\.times.first).min() ?? now
@@ -464,26 +569,72 @@ public final class PhysicalDeviceSession: DeviceSession {
     }
 
     public func tap(at point: CGPoint) async throws {
+        if try await liveInput(for: "touch input") != nil {
+            return try await liveStroke(from: point, to: point, duration: .milliseconds(60))
+        }
         try await play(DriverInput.tap(at: point))
     }
 
     public func longPress(at point: CGPoint, duration: Duration) async throws {
+        if try await liveInput(for: "touch input") != nil {
+            return try await liveStroke(from: point, to: point, duration: duration)
+        }
         try await play(DriverInput.press(at: point, seconds: DriverInput.seconds(of: duration)))
     }
 
     public func swipe(from start: CGPoint, to end: CGPoint, duration: Duration) async throws {
+        if try await liveInput(for: "touch input") != nil {
+            return try await liveStroke(from: start, to: end, duration: duration)
+        }
         try await play(DriverInput.swipe(from: start, to: end, seconds: DriverInput.seconds(of: duration)))
+    }
+
+    /// A scripted touch over HID, sent through `sendTouches` so it is paced like a simulator's:
+    /// down at `start`, moved to `end` in 16 ms steps over `duration` (held for `duration` when
+    /// they are the same point), then up. The finger is lifted when the wait is cancelled.
+    private func liveStroke(from start: CGPoint, to end: CGPoint, duration: Duration) async throws {
+        try await sendTouch(.began, at: start)
+        do {
+            if start == end {
+                try await Task.sleep(for: duration)
+            } else {
+                let interval = Duration.milliseconds(16)
+                let steps = max(2, Int(duration / interval))
+                for step in 1...steps {
+                    try await Task.sleep(for: interval)
+                    let progress = Double(step) / Double(steps)
+                    let point = CGPoint(x: start.x + (end.x - start.x) * progress, y: start.y + (end.y - start.y) * progress)
+                    try await sendTouch(.moved, at: point)
+                }
+            }
+        } catch {
+            try? await sendTouch(.cancelled, at: end)
+            throw error
+        }
+        try await sendTouch(.ended, at: end)
     }
 
     // MARK: Keyboard and buttons
 
+    /// Keys go over HID only on a device without the driver: the driver's keystrokes are proven
+    /// on devices, and it types any text, not only the US layout.
+    private var keysGoOverHID: Bool {
+        driver == nil && remoteHID != nil && capabilities.contains(.keyboard)
+    }
+
     public func sendKey(_ key: HIDKey, phase: KeyPhase) async throws {
+        if keysGoOverHID, let remoteHID = try await liveInput(for: "keyboard input") {
+            return try await remoteHID.sendKey(key, down: phase == .down)
+        }
         // XCUITest presses whole keystrokes; there is no separate key-down and key-up.
         guard phase == .down else { return }
         try await press(Keystroke(key: key))
     }
 
     public func press(_ keystroke: Keystroke) async throws {
+        if keysGoOverHID, let remoteHID = try await liveInput(for: "keyboard input") {
+            return try await Self.press(keystroke, on: remoteHID)
+        }
         let driver = try requireDriver("keyboard input")
         guard let name = DriverInput.keyName(keystroke.key) else {
             throw DeviceError.unsupported("the key with HID usage \(keystroke.key.rawValue)")
@@ -492,13 +643,59 @@ public final class PhysicalDeviceSession: DeviceSession {
         try await driver.withClient { try await $0.perform(.key, request) }
     }
 
-    /// XCUITest types any text the focused field accepts, not only the US layout.
+    /// Holds the modifiers, presses the key, and releases everything in reverse, also when a
+    /// send fails.
+    private static func press(_ keystroke: Keystroke, on remoteHID: RemoteHIDInput) async throws {
+        var held: [HIDKey] = []
+        do {
+            for key in keystroke.modifiers.keys + [keystroke.key] {
+                try await remoteHID.sendKey(key, down: true)
+                held.append(key)
+            }
+        } catch {
+            for key in held.reversed() { try? await remoteHID.sendKey(key, down: false) }
+            throw error
+        }
+        for key in held.reversed() { try await remoteHID.sendKey(key, down: false) }
+    }
+
+    /// XCUITest types any text the focused field accepts, not only the US layout. Without the
+    /// driver, text on the US layout is typed key by key over HID, waiting before a Tab or a
+    /// final Return as on a simulator (`USKeyboardLayout.submitPause`).
     public func typeText(_ text: String) async throws {
+        if keysGoOverHID, let remoteHID = try await liveInput(for: "typing") {
+            guard let strokes = USKeyboardLayout.keystrokes(for: text) else {
+                throw DeviceError.unsupported(
+                    "typing characters outside the US keyboard layout without the input driver (\(driverSetupHint))")
+            }
+            for index in strokes.indices {
+                if let pause = USKeyboardLayout.submitPause(before: index, in: strokes) { try await Task.sleep(for: pause) }
+                try await Self.press(strokes[index], on: remoteHID)
+            }
+            return
+        }
         let driver = try requireDriver("typing")
         try await driver.withClient { try await $0.perform(.typeText, DriverWire.TypeText(text: text, bundleID: nil)) }
     }
 
     public func pressButton(_ button: HardwareButton) async throws {
+        if Self.hidButtons.contains(button), capabilities.contains(.hardwareButtons),
+            let remoteHID = try await liveInput(for: "the \(button.rawValue) button")
+        {
+            switch button {
+            case .appSwitcher:
+                // A double press of Home, as Simulator.app's App Switcher command.
+                try await remoteHID.press(.home, hold: .milliseconds(60))
+                try await Task.sleep(for: .milliseconds(120))
+                try await remoteHID.press(.home, hold: .milliseconds(60))
+            case .siri:
+                // Siri starts while the button is held.
+                try await remoteHID.press(.siri, hold: .milliseconds(800))
+            default:
+                try await remoteHID.press(button, hold: .milliseconds(60))
+            }
+            return
+        }
         let driver = try requireDriver("the \(button.rawValue) button")
         switch button {
         case .home, .volumeUp, .volumeDown:
@@ -518,6 +715,20 @@ public final class PhysicalDeviceSession: DeviceSession {
         case .side, .action:
             throw DeviceError.unsupported("the \(button.rawValue) button (Apple Watch only)")
         }
+    }
+
+    /// The buttons of an iPhone or iPad that the HID service presses.
+    static let hidButtons: Set<HardwareButton> = [.home, .lock, .siri, .volumeUp, .volumeDown, .appSwitcher]
+
+    /// Only over HID: XCUITest presses buttons without holding them.
+    public func holdButton(_ button: HardwareButton, duration: Duration) async throws {
+        guard button != .appSwitcher, Self.hidButtons.contains(button), capabilities.contains(.hardwareButtons),
+            remoteHID != nil
+        else { throw DeviceError.unsupported("holding the \(button.rawValue) button") }
+        guard let remoteHID = try await liveInput(for: "holding the \(button.rawValue) button") else {
+            throw DeviceError.unsupported("holding the \(button.rawValue) button through the input driver")
+        }
+        try await remoteHID.press(button, hold: duration)
     }
 
     // MARK: UI tree
@@ -753,16 +964,18 @@ public final class PhysicalDeviceSession: DeviceSession {
     }
 
     public func diagnostics() async -> SessionDiagnostics {
-        var input = "Not available"
+        var parts: [String] = []
+        if let remoteHID { parts.append(remoteHID.status) }
         if let driver {
             switch await driver.status {
-            case .running: input = "Ready · XCUITest driver"
-            case .building: input = "Building the input driver"
-            case .starting: input = "Starting the input driver"
-            case .stopped: input = "The input driver starts on first use"
-            case .failed(let reason): input = "Input driver failed: \(reason)"
+            case .running: parts.append("Ready · XCUITest driver")
+            case .building: parts.append("Building the input driver")
+            case .starting: parts.append("Starting the input driver")
+            case .stopped: parts.append("The input driver starts on first use")
+            case .failed(let reason): parts.append("Input driver failed: \(reason)")
             }
         }
+        let input = parts.isEmpty ? "Not available" : parts.joined(separator: "; ")
         return SessionDiagnostics(
             engine: record.isSimulator ? "devicectl (simulator)" : "devicectl · \(device.connection == .usb ? "USB" : "Wi-Fi")",
             mirror: mirrorDescription,
@@ -842,6 +1055,7 @@ public final class PhysicalDeviceSession: DeviceSession {
         }
         following?.cancel()
         activeDisplays.finish()
+        remoteHID?.invalidate()
         await driver?.stop()
     }
 

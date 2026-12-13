@@ -285,10 +285,11 @@ the top of this page shows a simulator made for it, running the same sample app.
 can also be used from another machine, through `tether tunnel`.
 
 A real iPhone or iPad must be paired with the Mac, have Developer Mode on and be unlocked.
-Controlling one (touch, typing, reading its screen as text) uses a small UI-test runner that Tether
-builds with Xcode, signs with your own developer team and installs when you choose Set Up Control…
-(or run `tether control on <device>` without the Mac app). Its mirror runs at about 60 frames a
-second over USB and is much slower over Wi-Fi.
+Controlling one (touch, typing, reading its screen as text) starts when you choose Set Up Control…
+(or run `tether control on <device>` without the Mac app): touches and buttons then reach the device
+live, through its own input service, and reading its screen as text uses a small UI-test runner that
+Tether builds with Xcode, signs with your own developer team and installs on it. Its mirror runs at
+about 60 frames a second over USB and is much slower over Wi-Fi.
 
 A real Android device works over USB or Wireless Debugging once USB debugging is enabled and
 authorized.

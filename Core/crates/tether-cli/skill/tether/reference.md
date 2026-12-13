@@ -57,12 +57,14 @@ Tether may offer more tools than this file lists.
 - `set_up_device_control`: `device`*, `team` (an Apple developer team ID; else the one remembered
   or `TETHER_DEVELOPMENT_TEAM` where the host runs), `bundle_prefix` (the runner's bundle
   identifier prefix; `dev.tether.driver.<team>` by default). A paired real iPhone or iPad only, in
-  the standalone host (Tether.app sets up control from its window). Builds Tether's test runner with
-  Xcode, signs it with the team, installs it on that one device and starts it, so touches, typing,
-  buttons and `describe_ui` work there; the first build takes minutes. Asks the person every time;
-  no answer for the session or `--allow all` covers it. Only when the person asks.
-- `remove_device_control`: `device`*. Removes the runner from the device and stops controlling it;
-  the mirror stays. Asks the person first.
+  the standalone host (Tether.app sets up control from its window). Lets Tether control that one
+  device: touches, keys and buttons go to its own input service, live, with nothing installed and
+  no team needed. `describe_ui` needs Tether's test runner, built with Xcode, signed with the team
+  and installed on the device the first time it is used (minutes); on a device whose input service
+  cannot be reached, set-up builds, installs and starts the runner at once. Asks the person every
+  time; no answer for the session or `--allow all` covers it. Only when the person asks.
+- `remove_device_control`: `device`*. Stops controlling the device and removes the runner if it is
+  there; the mirror stays. Asks the person first.
 
 ## Tether's window (rarely needed; for the person watching)
 
@@ -511,9 +513,10 @@ set` changes one, asking in the daemon's terminal like any change. `tether diagn
 Tether.app.
 
 The standalone host lists, mirrors and controls real iPhones and iPads too. It only mirrors one
-until the person runs `tether control on <device> --team <team ID>` (`set_up_device_control`),
-which installs Tether's test runner on that device alone; until then touches and `describe_ui` on it
-are refused with that advice. Over USB the live mirror needs camera access for the app the host
+until the person runs `tether control on <device>` (`set_up_device_control`), which lets Tether
+control that device alone: touches, keys and buttons go to it live, and with `--team <team ID>`
+`describe_ui` installs Tether's test runner there when first used. Until then touches and
+`describe_ui` on it are refused with that advice. Over USB the live mirror needs camera access for the app the host
 runs in; without it the mirror is slower screenshots.
 
 For an Android host, use `tether serve --android-only --boot-avd <avd-id>`. You can repeat

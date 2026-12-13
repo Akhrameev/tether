@@ -842,8 +842,9 @@ fn optional_device(p: &Parsed, index: usize) -> Map<String, Value> {
     args
 }
 
-/// `control on <device>` and `control off <device>`: the test runner that lets Tether control a
-/// real iPhone or iPad. The device must be named, so nothing is installed on a phone by chance.
+/// `control on <device>` and `control off <device>`: the consent (and, where needed, the test
+/// runner) that lets Tether control a real iPhone or iPad. The device must be named, so no phone
+/// is controlled, and nothing installed on one, by chance.
 fn control(p: &Parsed) -> Built {
     let verb = positional(p, 0, "action: on or off")?;
     let mut args = optional_device(p, 1);
@@ -3140,7 +3141,7 @@ pub static COMMANDS: &[Cmd] = &[
             ),
         ],
         max_positionals: 2,
-        notes: "A real device mirrors with nothing installed; touches, typing, buttons and reading the screen need Tether's test runner on it. on builds the runner, signs it with your team, installs it on the named device only and starts it; the device must be connected, unlocked and in Developer Mode, and the first build takes a few minutes (raise --timeout if it needs more than five). It asks the person every time, even with --allow all. off uninstalls the runner and forgets the choice; the mirror keeps working. For the standalone host (tether serve), which remembers the choice in its state folder; in Tether.app, choose Set Up Control… on the device instead.",
+        notes: "A real device mirrors with nothing installed; touches, typing, buttons and reading the screen need control set up. on lets Tether control the named device only: touches, keys and buttons go to it live over its own input service, which installs nothing and needs no team. Where that service cannot be reached, on builds Tether's test runner, signs it with your team, installs it on the device and starts it, and describe_ui builds it the first time it is used (the first build takes a few minutes; raise --timeout if it needs more than five). The device must be connected, unlocked and in Developer Mode. It asks the person every time, even with --allow all. off forgets the choice and uninstalls the runner if it is there; the mirror keeps working. For the standalone host (tether serve), which remembers the choice in its state folder; in Tether.app, choose Set Up Control… on the device instead.",
         example: "tether control on \"Test iPhone\" --team ABCDE12345\n  tether control off \"Test iPhone\"",
         build: control,
     },

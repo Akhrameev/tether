@@ -1,14 +1,17 @@
 //! The tools that let Tether control a real iPhone or iPad: `set_up_device_control` and
 //! `remove_device_control`.
 //!
-//! A real iPhone or iPad mirrors without anything installed on it, but touches, typing, buttons
-//! and reading the screen go through a small test runner Tether builds, signs with the person's
-//! developer team and installs on that one device. These tools are how the standalone host
-//! (`tether-daemon`, behind `tether control on` and `tether control off`) does that; the app does
-//! it from its window (Set Up Control…), so it does not offer them.
+//! A real iPhone or iPad mirrors without anything installed on it. Controlling it takes the
+//! person's consent: touches, keys and buttons then go to the device's own input service, which
+//! installs nothing, and where that cannot be reached, and for reading the screen, through a small
+//! test runner Tether builds, signs with the person's developer team and installs on that one
+//! device. These tools are how the standalone host (`tether-daemon`, behind `tether control on`
+//! and `tether control off`) does that; the app does it from its window (Set Up Control…), so it
+//! does not offer them.
 //!
-//! Setting up installs signed code on the person's phone, so it is asked every time, naming the
-//! device and the team, and only the device the call names is touched. Removing it asks like any
+//! Setting up lets an agent drive the person's phone and may install signed code on it, so it is
+//! asked every time, naming the device and the team, and only the device the call names is
+//! touched. Removing it asks like any
 //! other uninstall. A device that is not a real, paired iPhone or iPad is refused before anyone
 //! is asked.
 
@@ -64,10 +67,10 @@ pub fn title(tool: Tool) -> &'static str {
 pub fn description(tool: Tool) -> &'static str {
     match tool {
         Tool::SetUpDeviceControl => {
-            "Let Tether control a real iPhone or iPad (touches, typing, buttons and describe_ui), not only mirror it: builds Tether's small test runner, signs it with the person's Apple developer team and installs it on this one device, after the user approves, every time. The first build takes a few minutes; the device must be connected, unlocked and in Developer Mode. team is the developer team ID (default: the one used last, else TETHER_DEVELOPMENT_TEAM). Use it only when the user asks; tools that need control say so when it is not set up."
+            "Let Tether control a real iPhone or iPad (touches, typing, buttons and describe_ui), not only mirror it, after the user approves, every time. Touches, keys and buttons then go to the device live over its own input service, which installs nothing and needs no team. Where that service cannot be reached, and for describe_ui, Tether builds its small test runner, signs it with the person's Apple developer team and installs it on this one device (the first build takes a few minutes). The device must be connected, unlocked and in Developer Mode. team is the developer team ID (default: the one used last, else TETHER_DEVELOPMENT_TEAM). Use it only when the user asks; tools that need control say so when it is not set up."
         }
         Tool::RemoveDeviceControl => {
-            "Stop Tether controlling a real iPhone or iPad: uninstalls its test runner from the device and forgets the choice, after the user approves. The mirror keeps working; set_up_device_control turns control on again."
+            "Stop Tether controlling a real iPhone or iPad: forgets the choice and uninstalls Tether's test runner from the device if it is there, after the user approves. The mirror keeps working; set_up_device_control turns control on again."
         }
         other => unreachable!("{other:?} is not a device control tool"),
     }
@@ -153,17 +156,17 @@ impl ControlCall {
                 (
                     format!("Let Tether control {device}?"),
                     format!(
-                        "{client} wants to build Tether's test runner, {signed}, and install it on {device}, so that Tether can touch, type and read the screen there. Only this device is changed; remove_device_control or `tether control off` takes it off again."
+                        "{client} wants Tether to control {device}: touches, keys and buttons go to it live over its own input service, which installs nothing. Where that service cannot be reached, and to read the screen, Tether builds its test runner, {signed}, and installs it on {device}. Only this device is changed; remove_device_control or `tether control off` takes it off again."
                     ),
-                    format!("install Tether's test runner on {device}"),
+                    format!("let Tether control {device}"),
                 )
             }
             Self::Remove => (
                 format!("Stop Tether controlling {device}?"),
                 format!(
-                    "{client} wants to uninstall Tether's test runner from {device}. Tether keeps mirroring it."
+                    "{client} wants Tether to stop controlling {device} and to uninstall Tether's test runner from it if it is there. Tether keeps mirroring it."
                 ),
-                format!("remove Tether's test runner from {device}"),
+                format!("stop Tether controlling {device}"),
             ),
         }
     }

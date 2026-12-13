@@ -179,6 +179,8 @@ struct DCLegacyConnectionProperties: Decodable, Hashable, Sendable {
     var pairingState: String?
     var transportType: String?
     var tunnelState: String?
+    /// The device's address on the CoreDevice tunnel, while the tunnel is up.
+    var tunnelIPAddress: String?
 }
 
 // MARK: - device info …

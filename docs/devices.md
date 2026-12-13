@@ -29,21 +29,29 @@ sections below it say how simulators, emulators and foldables are managed.
 ## Real iPhones and iPads
 
 A real iPhone or iPad must be paired with the Mac, have Developer Mode on and be unlocked.
-Controlling one (touch, typing, reading its screen as text) uses a small UI-test runner that Tether
-builds with Xcode, signs with your own developer team and installs when you choose Set Up Control….
-The runner plays a touch once the last finger lifts, as the whole gesture with its path and timing,
-so a scroll keeps its speed and curve and flings when released fast, and a pinch moves both
-fingers; it lands a moment after it ends in the window, and a second gesture plays after the
-first. When an update of Tether changes the runner, it is built and installed again the next time
-control starts.
+Controlling one (touch, typing, buttons, reading its screen as text) starts with Set Up Control….
+Touches and hardware buttons (Home, lock, Siri, volume, the App Switcher) then go to the device's
+own input service, over the connection CoreDevice keeps to it on USB or Wi-Fi, and nothing is
+installed for them: each touch reaches the device while the finger is still down here, with up to
+two fingers. When the device offers that service, setting up only checks that it opens.
+
+Reading the screen as text uses a small UI-test runner that Tether builds with Xcode, signs with
+your own developer team and installs the first time it is needed. The runner also types (any text,
+not only the US keyboard layout), and it takes over touches and buttons on a device whose input
+service cannot be reached; without a runner, keys go to the input service, on the US layout. The
+runner plays a touch once the last finger lifts, as the whole gesture with its path and timing, so
+a scroll keeps its speed and curve and flings when released fast, and a pinch moves both fingers;
+it lands a moment after it ends in the window, and a second gesture plays after the first. When an
+update of Tether changes the runner, it is built and installed again the next time it starts. The
+inspector's Input row says which way input goes ("Live · CoreDevice HID", the runner, or both).
 Over USB its mirror is the live screen stream macOS offers for connected iPhones and iPads, about
 60 frames a second, which macOS puts behind camera access and asks about once. Over Wi-Fi, or
 without that access, the mirror is a series of screenshots and much slower.
 
 Without the Mac app, `tether serve` lists, mirrors and controls real iPhones and iPads the same way
 (see [Tether without the Mac app](standalone.md#real-iphones-and-ipads)). It only mirrors them until
-you name a device to `tether control on`, which installs the runner on that device alone; `tether
-control off` takes it away again. Camera access for the live USB mirror belongs to the app the
+you name a device to `tether control on`, which lets Tether control that device alone (and
+installs the runner on it only where it is needed); `tether control off` takes control away again. Camera access for the live USB mirror belongs to the app the
 host runs in, such as Terminal.
 
 When a device refuses input, the Mac app writes why to the system log (category `RemoteInput` for

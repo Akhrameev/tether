@@ -127,7 +127,7 @@ struct DeviceControlSetupModelTests {
         model.teamID = teamA.id
         model.confirmsUIAutomation = true
         model.setUp()
-        #expect(model.phase == .working(.building))
+        #expect(model.phase == .working(.connecting))
         #expect(!model.canSetUp)
         await settle(model)
         #expect(model.phase == .ready)
