@@ -6,7 +6,7 @@
 // (`?theme=light|dark`) and the inspector tab it opens on (`?tab=<id>`, or `?tab=none` for the
 // inspector closed). `?appearance=light|dark`, the devices' own appearance, is read by start.ts.
 
-import { CLIENT_ID, CLIENT_NAME, HOST_ID, HOST_NAME, HOST_PUBLIC_KEY } from './identity.ts';
+import { CLIENT_ID, CLIENT_NAME, HOST_ID, HOST_NAME, HOST_PUBLIC_KEY, SELECTED_DEVICE_ID } from './identity.ts';
 
 /** `Storage`, in memory. */
 export class MemoryStorage implements Storage {
@@ -68,6 +68,8 @@ export function seededStorage({ theme = null, tab = null }: Seeds = {}): MemoryS
       [HOST_ID]: { name: HOST_NAME, publicKey: base64(HOST_PUBLIC_KEY), pairedAt: '2026-01-01T00:00:00.000Z' },
     },
   }));
+  // As if the visitor had chosen it on an earlier visit.
+  storage.setItem('tether.remote.selectedDevice', SELECTED_DEVICE_ID);
   if (theme) storage.setItem('tether.remote.themeMode', theme);
   // An id the selected device does not offer falls back to the page's usual first tab.
   if (tab === 'none') storage.setItem('tether.remote.toolsOpen', 'false');

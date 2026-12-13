@@ -1107,6 +1107,7 @@ test('the address seeds the page’s theme, the devices’ appearance and the in
   assert.equal(plain.getItem('tether.remote.toolsTab'), null);
   assert.equal(plain.getItem('tether.remote.toolsOpen'), null);
   assert.ok(plain.getItem('tether.remote.v1'), 'paired with the demo host');
+  assert.equal(plain.getItem('tether.remote.selectedDevice'), DUO_ID, 'opens on the iPhone Duo');
 
   const agent = seededStorage({ theme: 'dark', tab: 'agent' });
   assert.equal(agent.getItem('tether.remote.themeMode'), 'dark');

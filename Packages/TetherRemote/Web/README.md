@@ -116,7 +116,7 @@ size as sent with Brotli. The folder works from any path of any static host: it 
 URLs only, makes no request outside itself (no `config.json`, no socket, no WebAssembly; the
 geometry the module would compute is `src/demo/geometry.ts`, tested against the module), and
 keeps preferences in memory, so it works with storage blocked. It opens paired and connected,
-with the iPhone selected. The host, and the screenshots of screens not yet shown, load on demand.
+with the iPhone Duo selected. The host, and the screenshots of screens not yet shown, load on demand.
 
 What the devices do:
 
