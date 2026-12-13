@@ -1,7 +1,8 @@
 // Draws what a demo device's screen shows: the screenshot for Lakeside's current screen, with
-// what the screenshots cannot hold drawn over it (the heart once saved, a busy button, the text
-// typed into the sign-in form, its error line), turned the way the device is held, and encoded as
-// the JPEG frames of the page's MJPEG decoder or as a PNG screenshot.
+// what changes on it drawn over it (a pressed row or the agreed rules, copied from a cut of their
+// own capture; the heart once saved, a busy button, the text typed into the sign-in form, its error
+// line), turned the way the device is held, and encoded as the JPEG frames of the page's MJPEG
+// decoder or as a PNG screenshot.
 
 import type { Orientation } from '../types.ts';
 import { uprightToNative } from './geometry.ts';
@@ -82,15 +83,23 @@ function pictureFor(layout: Layout, appearance: Appearance, state: AppState): { 
   return { name, url };
 }
 
-/** The screens a tap on a control can lead to next, Lakeside's own steps included. */
-function nextScreens(state: AppState): ScreenName[] {
-  const next: ScreenName[] = [];
+/** The cuts a screen draws over its picture in a state. */
+function cutsFor(state: AppState, screen: ScreenName = state.screen): PictureName[] {
+  if (screen === 'trip' && (state.reminder || state.locationAllowed)) return ['tripSet'];
+  if (screen === 'rules' && state.rulesAgreed) return ['rulesAgreed'];
+  return [];
+}
+
+/** The pictures a tap on a control can lead to next, Lakeside's own steps included. */
+function nextPictures(state: AppState): PictureName[] {
+  const next: PictureName[] = [];
   for (const { action } of FLOW[state.screen].controls) {
-    if (!action) continue;
-    if ('go' in action) next.push(action.go);
-    else if (action.do === 'reserve') next.push('reserving', 'booked');
-    else if (action.do === 'signIn') next.push('signing-in', 'stays');
+    if ('go' in action) next.push(FLOW[action.go].picture, ...cutsFor(state, action.go));
+    else if (action.do === 'reserve') next.push('booked');
+    else if (action.do === 'signIn') next.push('listing');
     else if (action.do === 'signOut') next.push('signin');
+    else if (action.do === 'remind' || action.do === 'locate') next.push('tripSet');
+    else if (action.do === 'agree') next.push('rulesAgreed');
   }
   return next;
 }
@@ -103,8 +112,8 @@ function nextScreens(state: AppState): ScreenName[] {
 function preloadNext(view: View, shown: URL): void {
   const { layout, appearance, state } = view;
   const next = new Set<URL>();
-  for (const screen of nextScreens(state)) {
-    const url = pictureURL(layout, appearance, FLOW[screen].picture);
+  for (const name of nextPictures(state)) {
+    const url = pictureURL(layout, appearance, name);
     if (url) next.add(url);
   }
   if (FLOW[state.screen].heart) {
@@ -257,6 +266,19 @@ async function heartButton(ctx: Context, layout: Layout, appearance: Appearance,
   heart(ctx, cx, cy + 0.3, size, layout.styles.heartColor[appearance]);
 }
 
+/**
+ * Copies `box` of the screen from a picture of it, which may hold only a cut of the screen. The
+ * cuts are whole points, so at `DENSITY` pixels per point the copy lands on whole pixels.
+ */
+async function copyFrom(ctx: Context, layout: Layout, appearance: Appearance, name: PictureName, box: Box): Promise<void> {
+  const url = pictureURL(layout, appearance, name);
+  if (!url) return;
+  const from = await loadPicture(url);
+  const [cx, cy] = layout.cuts?.[name] ?? [0, 0];
+  const [x, y, w, h] = box;
+  ctx.drawImage(from, (x - cx) * DENSITY, (y - cy) * DENSITY, w * DENSITY, h * DENSITY, x, y, w, h);
+}
+
 /** The screen as the app draws it, upright, `PICTURE_SCALE` pixels per point. */
 export async function drawUpright(view: View): Promise<Canvas> {
   const { layout, appearance, state } = view;
@@ -270,6 +292,17 @@ export async function drawUpright(view: View): Promise<Canvas> {
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(base, 0, 0, width, height);
   const flow = FLOW[state.screen];
+
+  // Your trip's rows once pressed, each on its own, and House rules once agreed to.
+  if (state.screen === 'trip') {
+    const { remindMe, showDistance } = layout.places;
+    if (state.reminder && remindMe) await copyFrom(ctx, layout, appearance, 'tripSet', remindMe);
+    if (state.locationAllowed && showDistance) await copyFrom(ctx, layout, appearance, 'tripSet', showDistance);
+  }
+  if (state.screen === 'rules' && state.rulesAgreed) {
+    const agreed = layout.cuts?.rulesAgreed ?? [0, 0, width, height] as const;
+    await copyFrom(ctx, layout, appearance, 'rulesAgreed', agreed);
+  }
 
   const heartBox = layout.places.heart;
   if (flow.heart && heartBox && layout.savedHeartIn.includes(shown.name) !== state.favorite) {

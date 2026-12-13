@@ -3,8 +3,8 @@
 // not offered is one whose control the page does not show; a tool that cannot do what is asked
 // answers with an error a visitor can read, as a real device would.
 
-import { FLOW, TEXTS, type Appearance, type Box, type DeviceSpec, type Layout } from './screens.ts';
-import { placeOf, type LakesideApp } from './lakeside.ts';
+import { FLOW, PRESSED, TEXTS, type Appearance, type Box, type DeviceSpec, type Layout, type PlaceName } from './screens.ts';
+import { placeOf, type AppState, type LakesideApp } from './lakeside.ts';
 import { json, type NetworkCapture, type ToolOutput } from './network.ts';
 
 export const TOOLS: ReadonlyArray<{ name: string; title: string }> = [
@@ -204,6 +204,14 @@ interface Element {
 
 const frame = (box: Box) => ({ x: box[0], y: box[1], width: box[2], height: box[3] });
 
+/** Whether a control shows pressed: a row of Your trip, or House rules' button once agreed to. */
+function pressed(place: PlaceName, state: AppState): boolean {
+  if (place === 'remindMe') return state.reminder;
+  if (place === 'showDistance') return state.locationAllowed;
+  if (place === 'agree') return state.rulesAgreed;
+  return false;
+}
+
 /** The screen's elements, as a simulator's accessibility tree lists them. */
 export function uiTree(device: ToolDevice): { screen: { width: number; height: number }; root: Element } {
   const layout = device.layout();
@@ -211,22 +219,31 @@ export function uiTree(device: ToolDevice): { screen: { width: number; height: n
   const flow = FLOW[state.screen];
   const children: Element[] = [];
   const ios = device.spec.platform === 'ios';
-  for (const name of flow.texts) {
+  for (const listed of flow.texts) {
+    // House rules' status line thanks the visitor once agreed to.
+    const name = listed === 'rulesStatus' && state.rulesAgreed ? 'rulesThanks' : listed;
     // The sign-in form's title moves up for its error line.
     const box = (state.error ? layout.errorTexts?.[name] : undefined) ?? layout.texts[name];
     if (!box) continue;
     const text = TEXTS[name];
     children.push({
-      role: 'StaticText', label: text.label, identifier: text.identifier, frame: frame(box), enabled: true,
+      role: text.role ?? 'StaticText', label: (ios ? undefined : text.androidLabel) ?? text.label, identifier: text.identifier, frame: frame(box), enabled: true,
       traits: text.heading ? ['header'] : [], children: [],
     });
   }
   for (const control of flow.controls) {
     const box = placeOf(layout, state, control.place);
     if (!box) continue;
-    let label = control.label;
+    let label = (ios ? undefined : control.androidLabel) ?? control.label;
     let value: string | undefined;
+    let enabled = true;
     const traits: string[] = control.role === 'Button' ? ['button'] : [];
+    const after = PRESSED[control.place];
+    if (after && pressed(control.place, state)) {
+      label = after.label;
+      enabled = after.enabled;
+      if (!enabled) traits.push('notEnabled');
+    }
     if (control.place === 'heart') {
       // Lakeside says whether the listing is saved as the button's value on iOS; TalkBack has
       // only the selected state.
@@ -237,7 +254,7 @@ export function uiTree(device: ToolDevice): { screen: { width: number; height: n
     if (control.place === 'email') value = state.email || undefined;
     if (control.place === 'password') value = state.password ? '•'.repeat(state.password.length) : undefined;
     children.push({
-      role: control.role, label, value, identifier: control.identifier, frame: frame(box), enabled: true,
+      role: control.role, label, value, identifier: control.identifier, frame: frame(box), enabled,
       traits, children: [],
     });
   }

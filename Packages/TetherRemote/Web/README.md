@@ -124,7 +124,18 @@ What the devices do:
   and then the booked screen, View trip opens the trip, Back goes to the list of stays, the
   heart saves the listing, Sign out leads to a sign-in form that takes typing (Lakeside's test
   account is `sam@example.com`, password `lakeside42`), and a tap where nothing reacts does
-  nothing. Appearance switches to the dark screens. The Pixel turns to landscape in light
+  nothing. Appearance switches to the dark screens.
+- On the trip, Remind me reads "Reminder set" and Show distance "20 km away" at once, each on
+  its own, without the system's permission alerts or the reminder's banner. As in Lakeside, the
+  reminder lasts until the app is launched again (`launch_app`), through leaving the trip and
+  signing out, and location, once allowed, stays allowed across launches, so the trip shows the
+  distance whenever it opens. The distance is the one captured, wherever the device's location
+  is set.
+- On Stays, House rules opens the rules; I agree turns the status line to "Thanks. See you at
+  the lake." and the button to a disabled "Agreed", and each visit starts unagreed again, as in
+  Lakeside. On the iPhone and the Duo, Check in opens the camera screen as a simulator shows it,
+  saying the device has no camera. Back returns to Stays from both. Reloading the page starts
+  every device afresh. The Pixel turns to landscape in light
   appearance; a turn past landscape stands it upright again. The iPhones stay upright.
 - The iPhone Duo folds from the page's posture buttons and hinge slider, its hinge moving as a
   hand moves it (at once with reduced motion). It opens flat on its inner display and uses the
@@ -181,11 +192,14 @@ whenever a device's screen changes:
 { source: 'tether-demo', device: '00000000-0000-0000-0000-00000000A001', model: 'iPhone 17', screen: 'listing' }
 ```
 
-`screen` is one of `signin`, `signing-in`, `stays`, `listing`, `reserving`, `booked`, `trip` and
-`offline`. The iPhone is `00000000-0000-0000-0000-00000000A001`, the iPhone Duo
+`screen` is one of `signin`, `signing-in`, `stays`, `listing`, `reserving`, `booked`, `trip`,
+`offline`, `rules` (House rules) and `checkin` (Check in). A pressed row of the trip or agreed
+rules are no change of screen: the trip is `trip` whatever its rows read. The iPhone is `00000000-0000-0000-0000-00000000A001`, the iPhone Duo
 `00000000-0000-0000-0000-00000000A002` and the Pixel `00000000-0000-0000-0000-00000000A003`.
 On the iPhone (402 × 874 points), Reserve is at (201, 768), View trip, Done and Try again at
-(201, 802), Back at (34, 88) and the heart at (368, 88). On the Duo's inner display (951 × 669
+(201, 802), Back at (34, 88) and the heart at (368, 88); on Stays the stay row is at (201, 221),
+Check in at (201, 353) and House rules at (201, 407); on the trip Remind me is at (201, 681) and
+Show distance at (201, 734); on House rules I agree is at (201, 788). On the Duo's inner display (951 × 669
 points as it is held, open), Reserve is at (671, 407), View trip and Try again at (671, 442),
 Done at (671, 497), Back at (34, 34) and the heart at (442, 34); on its cover display
 (466 × 678), Reserve is at (191, 572), View trip, Done and Try again at (191, 606), Back at
@@ -221,7 +235,7 @@ and the current picture is sent again when it starts. A browser without `createI
 `src/demo/screens.ts` holds the devices and Lakeside's screens as data: for each device, way it
 is held and display, the screenshot of each screen in light and dark appearance, the rectangle of
 each control, which is where a tap reaches it and where the demo draws what changes on it (a busy
-button, typed text, the heart), and where the screen's texts are. The rectangles are the frames
+button, typed text, the heart, a pressed row), and where the screen's texts are. The rectangles are the frames
 Lakeside's own elements report on the screenshot, in points; for the round back and heart
 buttons, their touch targets. The flow itself is `src/demo/lakeside.ts`. Lakeside's photos come
 from Unsplash and are credited in `Tools/LakesideDemo/README.md`.
@@ -244,6 +258,14 @@ from the screen's or that is smaller than the screenshot. The demo loads only th
 the screens shown, and those a tap there leads to next, so their number weighs on the folder and
 not on the first load. A new capture replaces a screenshot with no other change; a control that
 moved needs only its rectangle changed.
+
+Two captures differ from another screen only in a few rows: `trip-set` is the trip with both rows
+pressed and `rules-agreed` is House rules agreed to. The demo keeps only a cut of each, the
+rectangle `cuts` in `screens.ts` gives (the two rows; the status line and button), and draws a
+pressed row or the agreed rules by copying that part over the plain screen's picture. The script
+writes a cut by scaling the whole capture first, losslessly, and taking the rectangle on whole
+pixels, so it lands exactly where it came from. A cut must cover everything that differs between
+the two captures, and nothing else on them may differ.
 
 ## Working on the page
 

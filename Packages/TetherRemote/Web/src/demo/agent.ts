@@ -4,9 +4,10 @@
 //
 // One round, about 18 seconds: read the screen, tap Reserve, wait for the booking, take a
 // screenshot, open the trip, look at it, tap Done, rest. From any other screen it first finds its
-// way back to the listing (the stay row on Stays, Try again on the offline screen, the test
-// account on the sign-in form). Input from the visitor pauses it (the host calls `pause`), and it
-// stops while the demo is not running (hidden, or stopped by the landing page).
+// way back to the listing (Back from House rules and Check in, the stay row on Stays, Try again on
+// the offline screen, the test account on the sign-in form). Input from the visitor pauses it (the
+// host calls `pause`), and it stops while the demo is not running (hidden, or stopped by the
+// landing page).
 
 import type { ActivityOutcome, AgentActivity } from '../lib/agents.ts';
 import type { DemoDevice, DemoHost } from './host.ts';
@@ -254,6 +255,11 @@ export class AgentLoop {
       case 'offline':
         await this.#sleep(generation, 1_500);
         await this.#tap(generation, 'tryAgain');
+        return;
+      case 'rules':
+      case 'checkin':
+        await this.#tap(generation, 'back');
+        await this.#sleep(generation, 1_500);
         return;
       case 'stays':
         await this.#tap(generation, 'stay');

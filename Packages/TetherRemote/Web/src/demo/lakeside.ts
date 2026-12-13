@@ -1,6 +1,7 @@
 // Lakeside, the sample app the demo's devices run, as a small state machine: which screen it
-// shows, what is typed in its sign-in form, whether the listing is saved, and what a tap at a
-// point does there. The screens and the places of their controls are data in `screens.ts`.
+// shows, what is typed in its sign-in form, whether the listing is saved, which rows of Your trip
+// were pressed, and what a tap at a point does there. The screens and the places of their controls
+// are data in `screens.ts`.
 //
 // Lakeside itself is in Tools/LakesideDemo. Like it, this one signs in with sam@example.com and
 // lakeside42, books with `POST /bookings`, and writes the same log lines.
@@ -33,10 +34,28 @@ export interface AppState {
   error: SignInError | null;
   /** Bookings tried since launch, which Lakeside sends as `X-Lakeside-Attempt`. */
   attempt: number;
+  /**
+   * Whether "Remind me" was pressed since launch: the row reads "Reminder set" until Lakeside is
+   * launched again, through leaving Your trip and signing out, as in the app.
+   */
+  reminder: boolean;
+  /**
+   * Whether Lakeside may use the location, which "Show distance" asks for. The device keeps the
+   * permission across launches, and with it Your trip shows the distance as soon as it opens.
+   */
+  locationAllowed: boolean;
+  /** Whether "I agree" was pressed on this visit to House rules: each visit starts unagreed. */
+  rulesAgreed: boolean;
 }
 
+/** How far the device is from the cabin, as Your trip says: the capture's, whatever the location. */
+export const DISTANCE_KM = 20;
+
 export function launchState(): AppState {
-  return { screen: 'listing', favorite: false, email: '', password: '', focus: null, error: null, attempt: 0 };
+  return {
+    screen: 'listing', favorite: false, email: '', password: '', focus: null, error: null, attempt: 0,
+    reminder: false, locationAllowed: false, rulesAgreed: false,
+  };
 }
 
 /** What became of a booking: Lakeside's fixture answers at once, unless the network is off. */
@@ -128,11 +147,14 @@ export class LakesideApp {
   /** When the current busy screen (reserving or signing in) began, for its spinner. */
   get busySince(): number { return this.#busySince; }
 
-  /** Starts Lakeside again from its first screen, signed in. */
+  /**
+   * Starts Lakeside again from its first screen, signed in. The saved listing and the location
+   * permission stay; the reminder row reads "Remind me" again.
+   */
   relaunch(): void {
     clearTimeout(this.#timer);
-    const favorite = this.state.favorite;
-    this.state = { ...launchState(), favorite, attempt: this.state.attempt };
+    const { favorite, attempt, locationAllowed } = this.state;
+    this.state = { ...launchState(), favorite, attempt, locationAllowed };
     this.#hooks.log('notice', 'launch screen=start signedIn=yes scenario=success server=http://127.0.0.1:8787 remember=no language=en');
     this.#hooks.changed('listing');
   }
@@ -144,8 +166,13 @@ export class LakesideApp {
 
   #go(screen: ScreenName): void {
     if (this.state.screen === screen) return;
-    this.state = { ...this.state, screen };
+    // Each visit to House rules starts unagreed.
+    this.state = { ...this.state, screen, rulesAgreed: screen === 'rules' ? false : this.state.rulesAgreed };
     this.#hooks.changed(screen);
+    if (screen === 'rules') this.#hooks.log('info', 'rules loaded');
+    if (screen === 'checkin') this.#hooks.log('info', 'camera granted');
+    // With the permission, Your trip finds the distance by itself.
+    if (screen === 'trip' && this.state.locationAllowed) this.#hooks.log('info', `distance km=${DISTANCE_KM}`);
   }
 
   /**
@@ -168,8 +195,6 @@ export class LakesideApp {
 
   perform(control: Control): void {
     const action = control.action;
-    // A row whose screen the demo does not have yet: the tap reaches it and nothing happens.
-    if (!action) return;
     if ('go' in action) {
       if (action.go === 'stays' && this.state.screen === 'reserving') return;
       this.#go(action.go);
@@ -190,6 +215,32 @@ export class LakesideApp {
       case 'signOut':
         this.state = { ...this.state, email: '', password: '', focus: null, error: null };
         this.#go('signin');
+        return;
+      case 'remind':
+        // Lakeside asks for permission to notify, which the system grants at once once given, and
+        // schedules the reminder again on every press. Its banner is not drawn.
+        this.#hooks.log('info', 'notifications granted');
+        this.#hooks.log('info', 'reminder scheduled');
+        if (!this.state.reminder) {
+          this.state = { ...this.state, reminder: true };
+          this.#hooks.changed();
+        }
+        return;
+      case 'locate':
+        // The permission is granted on the first press, without the system's alert, and the
+        // distance shows at once.
+        this.#hooks.log('info', 'location granted');
+        if (!this.state.locationAllowed) {
+          this.state = { ...this.state, locationAllowed: true };
+          this.#hooks.log('info', `distance km=${DISTANCE_KM}`);
+          this.#hooks.changed();
+        }
+        return;
+      case 'agree':
+        // "Agreed" is disabled: a second tap does nothing.
+        if (this.state.rulesAgreed) return;
+        this.state = { ...this.state, rulesAgreed: true };
+        this.#hooks.changed();
         return;
       case 'focusEmail':
       case 'focusPassword': {

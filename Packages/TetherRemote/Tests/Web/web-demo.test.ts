@@ -17,7 +17,7 @@ import { DemoClient, percentile } from '../../Web/src/demo/client.ts';
 import type { View } from '../../Web/src/demo/renderer.ts';
 import { FIRST_CALL_MS } from '../../Web/src/demo/agent.ts';
 import { RESERVE_MS, TEST_EMAIL, TEST_PASSWORD } from '../../Web/src/demo/lakeside.ts';
-import { DEVICES, DUO_ID, FLOW, IPHONE_ID, PICTURE_SCALE, PIXEL_ID, SCREEN_NAMES, type Box, type ScreenName } from '../../Web/src/demo/screens.ts';
+import { DEVICES, DUO_ID, FLOW, IPHONE_ID, PICTURE_SCALE, PIXEL_ID, SCREEN_NAMES, type Box, type Layout, type ScreenName } from '../../Web/src/demo/screens.ts';
 import { applyLandingMessage, frameMessage } from '../../Web/src/demo/start.ts';
 import { requestedAppearance, requestedTab, requestedTheme, seededStorage } from '../../Web/src/demo/storage.ts';
 import type { Orientation } from '../../Web/src/types.ts';
@@ -745,21 +745,49 @@ function webpSize(file: string): { width: number; height: number } {
 
 test('every screen’s picture is in the build, at the pictures’ pixels per point', () => {
   let count = 0;
+  let cuts = 0;
   for (const device of DEVICES) {
     for (const layout of [device.portrait, device.landscape, device.inner].filter(Boolean)) {
       for (const pictures of Object.values(layout!.pictures)) {
-        for (const url of Object.values(pictures)) {
+        for (const [name, url] of Object.entries(pictures)) {
           if (!url) continue;
           count += 1;
           assert.equal(url.protocol, 'file:', 'under Node the pictures are files beside the module');
-          assert.deepEqual(webpSize(fileURLToPath(url)), {
-            width: layout!.size.width * PICTURE_SCALE, height: layout!.size.height * PICTURE_SCALE,
-          }, url.pathname);
+          // A cut holds its rectangle of the screen only.
+          const cut = layout!.cuts?.[name as keyof typeof pictures];
+          if (cut) cuts += 1;
+          const [width, height] = cut ? [cut[2], cut[3]] : [layout!.size.width, layout!.size.height];
+          assert.deepEqual(webpSize(fileURLToPath(url)), { width: width * PICTURE_SCALE, height: height * PICTURE_SCALE }, url.pathname);
         }
       }
     }
   }
-  assert.equal(count, 56);
+  assert.equal(count, 89);
+  assert.equal(cuts, 18);
+});
+
+/** Whether `inner` lies inside `outer`. */
+const within = (inner: Box, outer: Box) => inner[0] >= outer[0] && inner[1] >= outer[1]
+  && inner[0] + inner[2] <= outer[0] + outer[2] && inner[1] + inner[3] <= outer[1] + outer[3];
+
+test('each cut covers what is copied from it, on whole points inside the screen', () => {
+  for (const device of DEVICES) {
+    for (const layout of [device.portrait, device.landscape, device.inner].filter(Boolean) as Layout[]) {
+      const { tripSet, rulesAgreed } = layout.cuts ?? {};
+      assert.ok(tripSet && rulesAgreed, device.name);
+      const screen: Box = [0, 0, layout.size.width, layout.size.height];
+      for (const cut of [tripSet, rulesAgreed]) {
+        assert.ok(cut.every(Number.isInteger), `${device.name}: ${cut}`);
+        assert.ok(within(cut, screen), `${device.name}: ${cut}`);
+      }
+      // The rows are copied one by one; the status line and button change together.
+      assert.ok(within(layout.places.remindMe!, tripSet), `${device.name} remindMe`);
+      assert.ok(within(layout.places.showDistance!, tripSet), `${device.name} showDistance`);
+      assert.ok(within(layout.places.agree!, rulesAgreed), `${device.name} agree`);
+      assert.ok(within(layout.texts.rulesThanks!, rulesAgreed), `${device.name} rulesThanks`);
+      assert.ok(within(layout.texts.rulesStatus!, rulesAgreed), `${device.name} rulesStatus`);
+    }
+  }
 });
 
 /** The elements `describe_ui` lists on a device's current screen, by identifier or label. */
@@ -776,43 +804,268 @@ function elements(client: ReturnType<typeof connect>, deviceId: string): Map<str
   return found;
 }
 
-test('the rows Lakeside shows on Stays and the trip are listed where they are, and a tap on them does nothing yet', async () => {
+/** Calls a tool on a device and returns its reply's text, failing on an error. */
+function callTool(client: ReturnType<typeof connect>, deviceId: string, tool: string, args: Record<string, unknown> = {}): string {
+  const reply = client.request({ type: 'callTool', deviceId, tool, argumentsJson: JSON.stringify(args) });
+  assert.equal(reply.result.isError, false, reply.result.text);
+  return reply.result.text;
+}
+
+/** Takes the iPhone from the listing to Your trip, booking on the way. */
+async function openTrip(client: ReturnType<typeof connect>) {
+  tap(client, IPHONE_ID, iphonePlace('reserve'));
+  await wait(RESERVE_MS + 150);
+  tap(client, IPHONE_ID, iphonePlace('viewTrip'));
+}
+
+test('Your trip’s rows act at once and each on its own: Reminder set, then 20 km away', async () => {
   const host = makeHost();
   const client = connect(host);
   const iphone = host.iphone;
   const layout = DEVICES[0].portrait;
+  const screens: ScreenName[] = [];
+  host.onScreen(({ device, screen }) => { if (device.id === IPHONE_ID) screens.push(screen); });
+  await openTrip(client);
+  assert.equal(iphone.app.state.screen, 'trip');
+  let found = elements(client, IPHONE_ID);
+  assert.equal(found.get('trip_reminder')?.label, 'Remind me');
+  assert.equal(found.get('trip_distance')?.label, 'Show distance');
+  screens.length = 0;
+
+  // Remind me: the row reads Reminder set, in the same place; the other row is unchanged.
+  const version = iphone.version;
+  tap(client, IPHONE_ID, centre(layout.places.remindMe!));
+  assert.equal(iphone.app.state.reminder, true);
+  assert.ok(iphone.version > version, 'the screen is drawn again');
+  found = elements(client, IPHONE_ID);
+  assert.deepEqual([found.get('trip_reminder')?.label, found.get('trip_reminder')?.frame, found.get('trip_reminder')?.enabled],
+    ['Reminder set', { x: 20, y: 655, width: 362, height: 52 }, true]);
+  assert.equal(found.get('trip_distance')?.label, 'Show distance');
+  assert.ok(iphone.logs.some((line) => line.message === 'reminder scheduled'));
+
+  // Show distance: 20 km away, at once, without the system's alert.
+  tap(client, IPHONE_ID, centre(layout.places.showDistance!));
+  assert.equal(iphone.app.state.locationAllowed, true);
+  found = elements(client, IPHONE_ID);
+  assert.equal(found.get('trip_distance')?.label, '20 km away');
+  assert.ok(iphone.logs.some((line) => line.message === 'distance km=20'));
+  // Pressed again, the rows stay as they are.
+  const settled = iphone.version;
+  tap(client, IPHONE_ID, centre(layout.places.remindMe!));
+  tap(client, IPHONE_ID, centre(layout.places.showDistance!));
+  assert.equal(iphone.version, settled);
+  // The screen is still `trip` to the embedding page, whatever its rows read.
+  assert.deepEqual(screens, []);
+  assert.equal(iphone.app.state.screen, 'trip');
+
+  // The reading order announces the rows as they read now.
+  const order = JSON.parse(callTool(client, IPHONE_ID, 'describe_ui', { reading_order: true }));
+  assert.ok(order.stops.some((stop: Event) => stop.announcement === 'Reminder set, Button'));
+  assert.ok(order.stops.some((stop: Event) => stop.announcement === '20 km away, Button'));
+  for (const device of host.devices) device.app.dispose();
+});
+
+test('a pressed row lasts as Lakeside’s does: the reminder until a relaunch, the distance across it', async () => {
+  const host = makeHost();
+  const client = connect(host);
+  const iphone = host.iphone;
+  const layout = DEVICES[0].portrait;
+  await openTrip(client);
+  tap(client, IPHONE_ID, centre(layout.places.remindMe!));
+  const rows = () => {
+    const found = elements(client, IPHONE_ID);
+    return [found.get('trip_reminder')?.label, found.get('trip_distance')?.label];
+  };
+
+  // Leaving Your trip and coming back keeps the reminder.
+  tap(client, IPHONE_ID, iphonePlace('done'));
+  assert.equal(iphone.app.state.screen, 'listing');
+  await openTrip(client);
+  assert.deepEqual(rows(), ['Reminder set', 'Show distance']);
+
+  // So does signing out and in again.
+  tap(client, IPHONE_ID, iphonePlace('back'));
+  tap(client, IPHONE_ID, iphonePlace('signOut'));
+  assert.equal(iphone.app.state.screen, 'signin');
+  iphone.app.state = { ...iphone.app.state, email: TEST_EMAIL, password: TEST_PASSWORD };
+  tap(client, IPHONE_ID, iphonePlace('signIn'));
+  await wait(900);
+  assert.equal(iphone.app.state.screen, 'listing');
+  await openTrip(client);
+  assert.deepEqual(rows(), ['Reminder set', 'Show distance']);
+
+  // Location, once allowed, stays allowed: Your trip shows the distance whenever it opens.
+  tap(client, IPHONE_ID, centre(layout.places.showDistance!));
+  callTool(client, IPHONE_ID, 'launch_app', { bundle_id: DEVICES[0].bundleId });
+  assert.equal(iphone.app.state.screen, 'listing');
+  const logged = iphone.logs.length;
+  await openTrip(client);
+  assert.deepEqual(rows(), ['Remind me', '20 km away']);
+  assert.ok(iphone.logs.slice(logged).some((line) => line.message === 'distance km=20'), 'Your trip finds the distance by itself');
+  for (const device of host.devices) device.app.dispose();
+});
+
+test('House rules opens from Stays, agrees at once, and starts unagreed on every visit', () => {
+  const host = makeHost();
+  const client = connect(host);
+  const iphone = host.iphone;
+  const layout = DEVICES[0].portrait;
+  const screens: ScreenName[] = [];
+  host.onScreen(({ device, screen }) => { if (device.id === IPHONE_ID) screens.push(screen); });
 
   tap(client, IPHONE_ID, iphonePlace('back'));
-  assert.equal(iphone.app.state.screen, 'stays');
   let found = elements(client, IPHONE_ID);
+  assert.deepEqual(found.get('house_rules')?.frame, { x: 16, y: 380, width: 370, height: 54 });
+  tap(client, IPHONE_ID, centre(layout.places.houseRules!));
+  assert.equal(iphone.app.state.screen, 'rules');
+  assert.deepEqual(screens, ['stays', 'rules']);
+  assert.ok(iphone.logs.some((line) => line.message === 'rules loaded'));
+
+  found = elements(client, IPHONE_ID);
+  assert.deepEqual([found.get('house_rules_title')?.label, found.get('house_rules_title')?.traits], ['House rules', ['header']]);
+  for (const rule of ['Check in after 3 pm', 'Quiet after 10 pm', 'Boats back by dusk', 'Leave the stove cold', 'Let the fire burn out before you go.']) {
+    assert.ok(found.has(rule), rule);
+  }
+  assert.deepEqual(found.get('Please read and agree before you arrive.')?.frame, { x: 20, y: 733, width: 261, height: 18 });
+  const agree = found.get('I agree');
+  assert.deepEqual([agree?.role, agree?.identifier, agree?.enabled, agree?.frame], ['Button', undefined, true, { x: 20, y: 764, width: 362, height: 48 }]);
+  assert.equal(found.has('save_favorite'), false, 'House rules has no heart');
+
+  // I agree: the status line thanks the visitor and the button reads Agreed, disabled.
+  tap(client, IPHONE_ID, centre(layout.places.agree!));
+  assert.equal(iphone.app.state.rulesAgreed, true);
+  found = elements(client, IPHONE_ID);
+  assert.deepEqual(found.get('Thanks. See you at the lake.')?.frame, { x: 20, y: 733, width: 189, height: 18 });
+  assert.equal(found.has('Please read and agree before you arrive.'), false);
+  const agreed = found.get('Agreed');
+  assert.deepEqual([agreed?.enabled, agreed?.traits], [false, ['button', 'notEnabled']]);
+  assert.equal(found.has('I agree'), false);
+  const version = iphone.version;
+  tap(client, IPHONE_ID, centre(layout.places.agree!));
+  assert.equal(iphone.version, version, 'a disabled button does nothing');
+  assert.equal(iphone.app.state.screen, 'rules');
+  assert.deepEqual(screens, ['stays', 'rules'], 'agreeing is no change of screen');
+
+  // Back returns to Stays, and the next visit starts unagreed.
+  tap(client, IPHONE_ID, iphonePlace('back'));
+  assert.equal(iphone.app.state.screen, 'stays');
+  tap(client, IPHONE_ID, centre(layout.places.houseRules!));
+  assert.equal(iphone.app.state.rulesAgreed, false);
+  assert.ok(elements(client, IPHONE_ID).has('I agree'));
+  for (const device of host.devices) device.app.dispose();
+});
+
+test('on the Pixel, House rules stays agreed when turned, and in landscape lists only the rules in sight', () => {
+  const host = makeHost();
+  const client = connect(host);
+  const pixel = host.device(PIXEL_ID)!;
+  const portrait = PIXEL_SPEC.portrait;
+  const landscape = PIXEL_SPEC.landscape!;
+  pixel.tapAt(...Object.values(centre(portrait.places.back!)) as [number, number]);
+  pixel.tapAt(...Object.values(centre(portrait.places.houseRules!)) as [number, number]);
+  assert.equal(pixel.app.state.screen, 'rules');
+  let found = elements(client, PIXEL_ID);
+  assert.ok(found.has('Let the fire burn out before you go.'));
+  assert.equal(found.get('house_rules_title')?.label, 'House rules');
+  pixel.tapAt(...Object.values(centre(portrait.places.agree!)) as [number, number]);
+  assert.equal(pixel.app.state.rulesAgreed, true);
+
+  client.request({ type: 'setOrientation', deviceId: PIXEL_ID, orientation: 'landscapeLeft' });
+  assert.equal(pixel.layout(), landscape);
+  assert.equal(pixel.app.state.rulesAgreed, true, 'turning the device keeps the page agreed');
+  found = elements(client, PIXEL_ID);
+  assert.equal(found.get('Agreed')?.enabled, false);
+  assert.deepEqual(found.get('Agreed')?.frame, { x: 458, y: 306, width: 362, height: 50 });
+  assert.ok(found.has('Boats back by dusk'));
+  for (const hidden of ['Life jackets hang in the boathouse.', 'Leave the stove cold', 'Let the fire burn out before you go.']) {
+    assert.equal(found.has(hidden), false, `${hidden} is scrolled out of sight`);
+  }
+  // Back, in landscape, returns to Stays.
+  pixel.tapAt(...Object.values(centre(landscape.places.back!)) as [number, number]);
+  assert.equal(pixel.app.state.screen, 'stays');
+  for (const device of host.devices) device.app.dispose();
+});
+
+test('Check in opens from Stays on Apple devices, as a simulator shows it, and only Back reacts', async () => {
+  const host = makeHost();
+  const client = connect(host);
+  const iphone = host.iphone;
+  const layout = DEVICES[0].portrait;
+  const screens: ScreenName[] = [];
+  host.onScreen(({ device, screen }) => { if (device.id === IPHONE_ID) screens.push(screen); });
+  tap(client, IPHONE_ID, iphonePlace('back'));
+  tap(client, IPHONE_ID, centre(layout.places.checkIn!));
+  assert.equal(iphone.app.state.screen, 'checkin');
+  assert.deepEqual(screens, ['stays', 'checkin']);
+  let found = elements(client, IPHONE_ID);
+  assert.deepEqual([found.get('check_in_camera')?.role, found.get('check_in_camera')?.label], ['Other', 'This device has no camera']);
+  assert.deepEqual([found.get('check_in_title')?.label, found.get('check_in_title')?.traits], ['Check in', ['header']]);
+  assert.equal(found.get('check_in_hint')?.label, 'Point the camera at the code on your confirmation.');
+  assert.deepEqual([...found.values()].filter((element) => element.role === 'Button').map((element) => element.label), ['Back']);
+  const version = iphone.version;
+  tap(client, IPHONE_ID, { x: 201, y: 369 });
+  assert.equal(iphone.version, version);
+  tap(client, IPHONE_ID, iphonePlace('back'));
+  assert.equal(iphone.app.state.screen, 'stays');
+
+  // The Duo, open and closed, has its own places for the same screens.
+  const duo = host.device(DUO_ID)!;
+  for (const layout of [DUO_SPEC.inner!, DUO_SPEC.portrait]) {
+    if (layout === DUO_SPEC.portrait) await duo.fold(0);
+    assert.equal(duo.layout(), layout);
+    if (duo.app.state.screen !== 'stays') duo.tapAt(...Object.values(centre(layout.places.back!)) as [number, number]);
+    duo.tapAt(...Object.values(centre(layout.places.checkIn!)) as [number, number]);
+    assert.equal(duo.app.state.screen, 'checkin');
+    found = elements(client, DUO_ID);
+    const title = layout.texts.checkInTitle!;
+    assert.deepEqual(found.get('check_in_title')?.frame, { x: title[0], y: title[1], width: title[2], height: title[3] });
+    duo.tapAt(...Object.values(centre(layout.places.back!)) as [number, number]);
+    assert.equal(duo.app.state.screen, 'stays');
+  }
+  for (const device of host.devices) device.app.dispose();
+});
+
+test('the Stays rows are listed where they are, and the Pixel has House rules and no Check in', () => {
+  const host = makeHost();
+  const client = connect(host);
+  tap(client, IPHONE_ID, iphonePlace('back'));
+  const found = elements(client, IPHONE_ID);
   assert.deepEqual(found.get('check_in')?.frame, { x: 16, y: 326, width: 370, height: 54 });
   assert.equal(found.get('check_in')?.label, 'Check in');
   assert.equal(found.get('house_rules')?.label, 'House rules');
-  const version = iphone.version;
-  tap(client, IPHONE_ID, centre(layout.places.checkIn!));
-  tap(client, IPHONE_ID, centre(layout.places.houseRules!));
-  assert.equal(iphone.app.state.screen, 'stays');
-  assert.equal(iphone.version, version);
 
-  tap(client, IPHONE_ID, iphonePlace('stay'));
-  tap(client, IPHONE_ID, iphonePlace('reserve'));
-  await wait(RESERVE_MS + 150);
-  tap(client, IPHONE_ID, iphonePlace('viewTrip'));
-  assert.equal(iphone.app.state.screen, 'trip');
-  found = elements(client, IPHONE_ID);
-  assert.equal(found.get('trip_reminder')?.label, 'Remind me');
-  assert.equal(found.get('trip_distance')?.label, 'Show distance');
-  tap(client, IPHONE_ID, centre(layout.places.remindMe!));
-  tap(client, IPHONE_ID, centre(layout.places.showDistance!));
-  assert.equal(iphone.app.state.screen, 'trip');
-
-  // The Pixel has House rules and no Check in.
-  tap(client, PIXEL_ID, centre(PIXEL_SPEC.portrait.places.back!));
-  assert.equal(host.device(PIXEL_ID)!.app.state.screen, 'stays');
-  found = elements(client, PIXEL_ID);
-  assert.ok(found.has('house_rules'));
-  assert.equal(found.has('check_in'), false);
+  const pixel = host.device(PIXEL_ID)!;
+  pixel.tapAt(...Object.values(centre(PIXEL_SPEC.portrait.places.back!)) as [number, number]);
+  const android = elements(client, PIXEL_ID);
+  assert.ok(android.has('house_rules'));
+  assert.equal(android.has('check_in'), false);
+  // TalkBack reads the stay row and the rating as Lakeside's Android views say them.
+  assert.equal(android.get('stay_lakeside_cabin')?.label, 'Lakeside Cabin, Dolomites, Italy, rated 4.9, $128 a night');
+  pixel.tapAt(...Object.values(centre(PIXEL_SPEC.portrait.places.stay!)) as [number, number]);
+  assert.equal(elements(client, PIXEL_ID).get('rating')?.label, '4.9');
+  assert.equal(elements(client, IPHONE_ID).get('stay_lakeside_cabin')?.label, 'Lakeside Cabin, Dolomites, Italy · ★ 4.9, $128 night · $384 total');
   for (const device of host.devices) device.app.dispose();
+});
+
+test('the agent finds its way back to the listing from House rules and Check in', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_765_000_000_000 });
+  for (const screen of ['rules', 'checkin'] as const) {
+    const host = makeHost({ agent: true });
+    const client = connect(host);
+    client.send({ type: 'subscribeAgents' });
+    host.iphone.app.state = { ...host.iphone.app.state, screen };
+    await advance(t, FIRST_CALL_MS + 7_000);
+    const finished = new Map<string, Event>();
+    for (const event of client.events.filter((entry) => entry.type === 'agents')) {
+      for (const call of event.activity) if (call.outcome === 'succeeded') finished.set(call.id, call);
+    }
+    const summaries = [...finished.values()].map((call) => `${call.tool}: ${call.summary}`);
+    assert.deepEqual(summaries.slice(0, 4), [
+      'describe_ui: Read UI tree', 'tap: Tap "Back"', 'describe_ui: Read UI tree', 'tap: Tap "Lakeside Cabin, Dolomites, Italy · ★ 4.9…"',
+    ], screen);
+    host.agent.dispose();
+    for (const device of host.devices) device.app.dispose();
+  }
 });
 
 test('the heart says whether the listing is saved, and the sign-in title moves up for its error', () => {
@@ -834,7 +1087,7 @@ test('the heart says whether the listing is saved, and the sign-in title moves u
   assert.deepEqual(title()?.frame, { x: 20, y: 590, width: 180, height: 38 });
   tap(client, IPHONE_ID, iphonePlace('signIn'));
   assert.equal(host.iphone.app.state.error, 'empty');
-  assert.deepEqual(title()?.frame, { x: 20, y: 559, width: 180, height: 37 });
+  assert.deepEqual(title()?.frame, { x: 20, y: 559, width: 180, height: 38 });
   for (const device of host.devices) device.app.dispose();
 });
 
