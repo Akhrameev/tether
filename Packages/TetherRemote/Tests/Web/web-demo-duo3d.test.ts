@@ -2,7 +2,8 @@
 // (Web/src/demo/shells/duo.bin) and its reader, the PNG the demo hands the page, the host's hinge
 // spring and framing as the demo repeats them, and the demo host answering the page's model
 // messages: nothing until the shells are loaded (the page keeps its 2D frame), then shells as a
-// host sends them, moving with each fold, with reduced motion, after a pause, and refusals.
+// host sends them, moving with each fold, going on when the page replaces its stream, with reduced
+// motion, after a pause, and refusals.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -44,22 +45,44 @@ async function openDuo(host: DemoHost) {
   const session = host.connect((event) => events.push(event));
   let nextRequest = 1;
   const send = (message: Record<string, unknown>) => session.handle(message as { type: string });
-  const requestId = nextRequest++;
-  send({ type: 'startStream', requestId, deviceId: DUO_ID, maxFps: 60, maxLongSide: 1200, codecs: ['mjpeg'] });
-  const streamId: number = events.find((event) => event.type === 'reply' && event.requestId === requestId).result.info.streamId;
+  const start = (maxLongSide: number): number => {
+    const requestId = nextRequest++;
+    send({ type: 'startStream', requestId, deviceId: DUO_ID, maxFps: 60, maxLongSide, codecs: ['mjpeg'] });
+    return events.find((event) => event.type === 'reply' && event.requestId === requestId).result.info.streamId;
+  };
+  let streamId = start(1200);
   await until(() => events.some((event) => event.type === 'postureChanged'));
   const models = () => events.filter((event) => event.type === 'foldableModelFrame');
+  const configure = (view = { width: 888, height: 790 }, enabled = true) => {
+    send({ type: 'configureFoldableModel', streamId, enabled, viewWidth: view.width, viewHeight: view.height, pixelsPerPoint: 2, appearance: 'dark' });
+  };
   return {
-    events, streamId, models, send,
-    configure(view = { width: 888, height: 790 }, enabled = true) {
-      send({ type: 'configureFoldableModel', streamId, enabled, viewWidth: view.width, viewHeight: view.height, pixelsPerPoint: 2, appearance: 'dark' });
-    },
+    events, models, send, configure,
+    get streamId() { return streamId; },
     fold(posture: 'closed' | 'halfOpen' | 'open') {
       send({ type: 'setPosture', requestId: nextRequest++, deviceId: DUO_ID, target: { type: 'posture', posture } });
     },
-    /** Acknowledges every shell, as the page does once it has decoded one. */
+    /** Acknowledges every shell of the page's stream, as the page does once it has decoded one. */
     ackAll() {
-      for (const model of models()) send({ type: 'foldableModelAck', streamId, sequence: model.sequence });
+      for (const model of models()) if (model.streamId === streamId) send({ type: 'foldableModelAck', streamId, sequence: model.sequence });
+    },
+    /**
+     * Replaces the stream as the page does when its stage needs a sharper picture: it starts a
+     * new one, takes it when the reply comes, asks for its model as it lays the stage out again
+     * and stops the old one, all in the one task.
+     */
+    replace(maxLongSide = 1500) {
+      const old = streamId;
+      streamId = start(maxLongSide);
+      configure();
+      send({ type: 'stopStream', streamId: old });
+    },
+    /** The page shows another device, then the Duo again: a new stream, its model asked for once its posture is in. */
+    async reopen() {
+      send({ type: 'stopStream', streamId });
+      const postures = events.filter((event) => event.type === 'postureChanged').length;
+      streamId = start(1200);
+      await until(() => events.filter((event) => event.type === 'postureChanged').length > postures);
     },
     close() { session.close(); },
   };
@@ -328,6 +351,105 @@ test('opening the Duo from closed turns the body to its inner display at once', 
     assert.equal(motion[0].activeDisplay, 'inner');
     assert.equal(motion[0].previewingOpening, true, 'the inner display is shown before the simulator lights it');
     assert.equal(motion.at(-1).hingeAngle, 130);
+  } finally {
+    clearInterval(timer);
+  }
+  page.close();
+});
+
+/** The first switch of display after `revision`: the posture that came with it. */
+function switchAfter(events: Event[], revision: number): Event | undefined {
+  return events.find((event) => event.type === 'postureChanged' && event.displayRevision > revision);
+}
+
+function lastRevision(events: Event[]): number {
+  return events.filter((event) => event.type === 'postureChanged').at(-1).displayRevision;
+}
+
+test('when the page replaces its stream as the Duo turns, the turn goes on in the new stream', async () => {
+  const host = makeHost();
+  const page = await openDuo(host);
+  page.configure();
+  await until(() => page.models().length > 0);
+  const timer = setInterval(() => page.ackAll(), 10);
+  try {
+    const before = page.models().length;
+    page.fold('closed');
+    // The page's stage, now showing the cover display, asks for a sharper picture mid-turn.
+    await wait(250);
+    const old = page.streamId;
+    page.replace();
+    const replacedAt = Date.now();
+    await until(() => page.models().some((event) => event.streamId === page.streamId), 2000);
+    assert.ok(Date.now() - replacedAt < 150, `the new stream's first shell came ${Date.now() - replacedAt} ms after`);
+    await until(() => page.models().at(-1)?.streamId === page.streamId && page.models().at(-1)?.settled, 4000);
+    const motion = page.models().slice(before);
+    const oldShells = motion.filter((event) => event.streamId === old);
+    const newShells = motion.filter((event) => event.streamId === page.streamId);
+    assert.equal(newShells[0].settled, false, 'the new stream picks up the turn, not its end');
+    const turnFrames = pack.turns.find((each) => each.name === 'open-closed')!.frames.map((frame) => frame.frame);
+    const played = [...oldShells, ...newShells].map(frameOf).filter((frame) => turnFrames.includes(frame));
+    for (let index = 1; index < played.length; index += 1) {
+      assert.ok(turnFrames.indexOf(played[index]) >= turnFrames.indexOf(played[index - 1]), 'the turn goes on where it was');
+    }
+    assert.ok(newShells.filter((event) => turnFrames.includes(frameOf(event))).length > 5, 'the rest of the turn plays in the new stream');
+    const sequences = newShells.map((event) => event.sequence);
+    assert.deepEqual(sequences, sequences.map((_, index) => sequences[0] + index), 'with no gap the page would wait on');
+    assert.equal(newShells.at(-1).hingeAngle, 0);
+  } finally {
+    clearInterval(timer);
+  }
+  page.close();
+});
+
+test('the first fold after the page replaced its stream plays in 3D, as every other', async () => {
+  const host = makeHost();
+  const page = await openDuo(host);
+  page.configure();
+  await until(() => page.models().length > 0);
+  const timer = setInterval(() => page.ackAll(), 10);
+  try {
+    page.fold('closed');
+    await until(() => page.models().at(-1)?.settled && page.models().at(-1).activeDisplay === 'cover', 4000);
+    // The page takes a sharper stream for the cover display just as the visitor opens the Duo.
+    const revision = lastRevision(page.events);
+    const before = page.models().length;
+    page.replace();
+    page.fold('open');
+    await until(() => switchAfter(page.events, revision) !== undefined);
+    const switched = switchAfter(page.events, revision);
+    assert.ok(switched.hingeAngle < 20, `the display switched as the fold began (${switched.hingeAngle}°), not where the 2D Duo switches`);
+    await until(() => page.models().at(-1)?.settled && page.models().at(-1).hingeAngle === 180, 4000);
+    const motion = page.models().slice(before).filter((event) => event.streamId === page.streamId);
+    const opening = motion.findIndex((event) => !event.settled);
+    assert.ok(opening >= 0 && opening <= 1, 'the new stream turns the body from the start');
+    assert.equal(motion[opening].activeDisplay, 'inner');
+    assert.equal(motion[opening].previewingOpening, true);
+    const turnFrames = pack.turns.find((each) => each.name === 'closed-open')!.frames.map((frame) => frame.frame);
+    assert.ok(motion.filter((event) => turnFrames.includes(frameOf(event))).length > 20, 'the recorded turn plays');
+  } finally {
+    clearInterval(timer);
+  }
+  page.close();
+});
+
+test('after showing another device and the Duo again, its first fold plays in 3D', async () => {
+  const host = makeHost();
+  const page = await openDuo(host);
+  page.configure();
+  await until(() => page.models().length > 0);
+  const timer = setInterval(() => page.ackAll(), 10);
+  try {
+    await page.reopen();
+    // The page asks for the model as the posture comes in, and the visitor closes the Duo.
+    const revision = lastRevision(page.events);
+    page.configure();
+    page.fold('closed');
+    await until(() => switchAfter(page.events, revision) !== undefined);
+    assert.ok(switchAfter(page.events, revision).hingeAngle > 120, 'the display switched as the fold began');
+    await until(() => page.models().at(-1)?.settled && page.models().at(-1).hingeAngle === 0, 4000);
+    const motion = page.models().filter((event) => event.streamId === page.streamId);
+    assert.ok(motion.filter((event) => !event.settled).length > 20, 'the turn plays');
   } finally {
     clearInterval(timer);
   }

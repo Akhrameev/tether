@@ -175,7 +175,7 @@ interface Turning {
 }
 
 export class DuoShellAnimator {
-  readonly streamId: number;
+  #streamId: number;
   #library: ShellLibrary;
   #options: ShellAnimatorOptions;
   #view: { width: number; height: number };
@@ -195,7 +195,7 @@ export class DuoShellAnimator {
   #stopped = false;
 
   constructor(options: ShellAnimatorOptions) {
-    this.streamId = options.streamId;
+    this.#streamId = options.streamId;
     this.#library = options.library;
     this.#options = options;
     this.#view = options.view;
@@ -209,6 +209,25 @@ export class DuoShellAnimator {
     if (view.width === this.#view.width && view.height === this.#view.height) return;
     this.#view = view;
     if (!this.#moving) this.#sendRest();
+  }
+
+  get streamId(): number {
+    return this.#streamId;
+  }
+
+  /**
+   * The page took a new stream in place of this one's: the shells go on in the new stream, for its
+   * stage, from where they are, a turn under way included. Those sent for the old stream will
+   * not be acknowledged (the page drops them), so none is waited for.
+   */
+  moveTo(streamId: number, view: { width: number; height: number }): void {
+    if (this.#stopped) return;
+    this.#streamId = streamId;
+    this.#view = view;
+    this.#acked = this.#sequence;
+    this.#ackWaitSince = null;
+    if (this.#moving) this.#schedule(0);
+    else this.#sendRest(true);
   }
 
   /** A fold began toward `degrees`: the hinge heads there now, as the host's does. */
@@ -401,7 +420,7 @@ export class DuoShellAnimator {
     this.#last = { frame: pick.frame, key: this.#viewKey() };
     this.#options.send({
       type: 'foldableModelFrame',
-      streamId: this.streamId,
+      streamId: this.#streamId,
       sequence: this.#sequence,
       activeDisplay: frame.display,
       previewingOpening: frame.previewingOpening,

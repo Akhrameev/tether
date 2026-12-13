@@ -236,6 +236,7 @@ export class DemoDevice implements ToolDevice {
    */
   fold(degrees: number): Promise<void> {
     const to = Math.min(180, Math.max(0, degrees));
+    const fromRest = this.#fold === null;
     this.#fold?.done();
     return new Promise((resolve) => {
       const from = this.hingeAngle;
@@ -250,7 +251,7 @@ export class DemoDevice implements ToolDevice {
         },
       };
       this.#fold = fold;
-      this.#host.foldStarted(this, to);
+      this.#host.foldStarted(this, to, fromRest);
       if (duration > 0 && this.#host.modelPlays(this)) {
         // The display the fold ends on, as the model decides it, is the one shown throughout: the
         // fold's own display at once, the other one a moment after the fold begins.
@@ -637,8 +638,30 @@ class Session implements HostSession {
     const stream = this.#streams.get(streamId);
     if (!stream) return;
     clearTimeout(stream.timer);
-    stream.model?.animator?.stop();
     this.#streams.delete(streamId);
+    if (!this.#handOverModel(stream)) stream.model?.animator?.stop();
+  }
+
+  /**
+   * A stream stops while the page has just asked for the model of a newer one of the same device:
+   * the page replaced it (for a sharper picture, say). The model that plays goes on in the new
+   * stream, a turn under way included, rather than stopping and starting again at rest: the page
+   * would hold its last shell for the rest of the turn, and a fold begun before the new model
+   * started would play in 2D.
+   */
+  #handOverModel(stream: Stream): boolean {
+    const animator = stream.model?.animator;
+    if (!animator) return false;
+    let heir: Stream | null = null;
+    for (const other of this.#streams.values()) {
+      if (other.device !== stream.device || other.id < stream.id || !other.model || other.model.animator) continue;
+      if (!heir || other.id > heir.id) heir = other;
+    }
+    if (!heir?.model) return false;
+    // The model the page asked for, not started yet, gives way to the one that plays.
+    heir.model = { view: heir.model.view, animator };
+    animator.moveTo(heir.id, heir.model.view);
+    return true;
   }
 
   /** Touches as the page sends them: a touch that ends near where it began is a tap. */
@@ -723,6 +746,8 @@ export class DemoHost implements DemoHostLike {
   #activity: Activity[] = [];
   #loadShells: HostOptions['shells'];
   #shells: Promise<DuoShells> | null = null;
+  /** The recorded shells once they are loaded. */
+  #loadedShells: DuoShells | null = null;
 
   constructor(options: HostOptions = {}) {
     const now = options.now ?? Date.now;
@@ -819,9 +844,20 @@ export class DemoHost implements DemoHostLike {
     return false;
   }
 
-  /** A foldable began to fold toward `degrees`: its 3D models move from now, as a host's do. */
-  foldStarted(device: DemoDevice, degrees: number): void {
-    for (const stream of this.#streamsOf(device)) stream.model?.animator?.fold(degrees);
+  /**
+   * A foldable began to fold toward `degrees`: its 3D models move from now, as a host's do. A model
+   * the page asked for that has not started yet starts now, if the foldable was at rest, so that
+   * the fold plays in 3D from its first step and not in 2D.
+   */
+  foldStarted(device: DemoDevice, degrees: number, fromRest: boolean): void {
+    for (const stream of this.#streamsOf(device)) {
+      const model = stream.model;
+      if (!model) continue;
+      if (!model.animator && fromRest && this.#loadedShells && this.#running) {
+        this.#startAnimator(stream, model, this.#loadedShells);
+      }
+      model.animator?.fold(degrees);
+    }
   }
 
   /**
@@ -878,19 +914,29 @@ export class DemoHost implements DemoHostLike {
         }, SHELLS_AFTER_PICTURE_MS);
       };
       afterPicture();
-    }).then(load);
+    }).then(load).then((shells) => {
+      this.#loadedShells = shells;
+      return shells;
+    });
     return this.#shells;
   }
 
   /** Starts a stream's model from where its Duo is, once the Duo is not folding. */
   #startModel(stream: Stream, model: NonNullable<Stream['model']>, shells: DuoShells): void {
-    if (stream.model !== model || stream.session.closed || !stream.session.hasStream(stream)) return;
+    // Gone, or started already as a fold began.
+    if (stream.model !== model || model.animator || stream.session.closed || !stream.session.hasStream(stream)) return;
     const device = stream.device;
     if (device.folding || !this.#running) {
       // Switching to the model mid-fold would jump: it waits for the Duo to come to rest.
       setTimeout(() => this.#startModel(stream, model, shells), 100);
       return;
     }
+    this.#startAnimator(stream, model, shells);
+  }
+
+  /** Starts a stream's model now, from where its Duo is. */
+  #startAnimator(stream: Stream, model: NonNullable<Stream['model']>, shells: DuoShells): void {
+    const device = stream.device;
     model.animator = shells.animate({
       streamId: stream.id,
       view: model.view,

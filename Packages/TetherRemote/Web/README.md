@@ -306,7 +306,10 @@ display, every 4° on the inner one, and at 22°, 130° and 180°); while the bo
 display to the other it plays the recorded turn nearest the fold, by time, and the hinge goes on
 from where the turn left it. For a stage of another size the shells are moved and scaled as the
 host's framing would place them. The host draws the same shells in both appearances, so one
-recording serves both.
+recording serves both. The page replaces its stream when the stage needs a sharper picture (once
+it has shown the other display, say), and the model that plays goes on in the new stream, a turn
+under way included; a model the page has asked for and that has not started yet starts as a fold
+begins. Either way a fold begun at that moment turns in 3D, as every other does.
 
 The file holds about 210 shells, their pictures as lossless WebP (a fifth of the PNG the host
 sends) and their meshes as compressed whole numbers. It loads in the background after the first
