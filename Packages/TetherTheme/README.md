@@ -116,9 +116,9 @@ exactly as before until the user picks another theme.
   after being forced. The bridge sets `NSWindow.appearance` (nil to follow the system) instead.
 - **List selection** in a `.sidebar` list is drawn by AppKit in the system accent, which ignores the
   theme. Give each selectable row `.themedSelection(isSelected)`: with any theme but System it turns
-  AppKit's highlight off for that table and draws the selection itself, `accent` with `onAccent`
-  content while the list has the focus, `selection` otherwise, and sets `\.backgroundProminence`
-  as AppKit would.
+  AppKit's highlight off for that table and draws the browser page's selection, a rounded
+  `pressedFill` with the row drawn as any other. Secondary text on it uses
+  `theme.secondaryTextOnSelection` (read `\.isThemedSelection`).
 - **Toolbar toggles** (`.toggleStyle(.button)`) draw their "on" state in the system accent unless
   they carry `.tint(ThemeStyle(.accent))`.
 - **Single-appearance themes** (Ayu, Dracula, Lobster, Material, Matrix, Monokai, Night Owl, Nord,

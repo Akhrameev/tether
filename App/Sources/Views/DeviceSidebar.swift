@@ -588,10 +588,14 @@ struct DeviceRow: View {
     let device: DeviceDescriptor
     @Environment(AppModel.self) private var model
     @Environment(\.backgroundProminence) private var prominence
+    @Environment(\.isThemedSelection) private var isThemedSelection
+    @Environment(\.theme) private var theme
 
-    /// The theme's secondary text, or the system's on a selected row so it stays legible there.
+    /// The theme's secondary text, moved toward the primary text on a themed selection and the
+    /// system's on AppKit's, so it stays legible on either.
     private var secondary: AnyShapeStyle {
-        prominence == .increased ? AnyShapeStyle(.secondary) : AnyShapeStyle(.theme.secondaryText)
+        if isThemedSelection { return AnyShapeStyle(theme.secondaryTextOnSelection) }
+        return prominence == .increased ? AnyShapeStyle(.secondary) : AnyShapeStyle(.theme.secondaryText)
     }
 
     var body: some View {
