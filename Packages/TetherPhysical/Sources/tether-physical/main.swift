@@ -5,7 +5,8 @@ import TetherCore
 import TetherPhysical
 
 // tether-physical: a command-line way into the physical-device backend, for trying each piece
-// on its own. Everything it does to a device goes through devicectl, xcodebuild or the driver.
+// on its own. Everything it does to a device goes through devicectl, xcodebuild, the driver or
+// the device's own HID service.
 
 let usage = """
     usage: tether-physical <command> [options]
@@ -42,6 +43,15 @@ let usage = """
       driver button <device> home|volumeUp|volumeDown|action|camera
       driver orientation <device> [portrait|landscapeLeft|landscapeRight|portraitUpsideDown]
       driver screenshot <device> -o file.png
+
+    Live input (the device's own HID service; installs nothing, needs no team):
+      live check <device>                       Finds and opens the input service, then closes
+                                                it. Sends nothing.
+      live tap <device> X Y                     One tap.
+      live drag <device> X1 Y1 X2 Y2 [SECONDS]  A slow drag, sent as it moves (2 s by default).
+      live button <device> home|lock|siri|volumeUp|volumeDown|appSwitcher
+                                                X and Y are points on the display held upright
+                                                (info prints pixels and scale).
 
     <device> is a devicectl identifier, a UDID or an exact device name. Simulators that
     devicectl sees are accepted too, for testing. Environment: TETHER_DEVELOPMENT_TEAM and
@@ -462,6 +472,72 @@ func driverCommand(_ sub: String, arguments: Arguments, client: DriverClient, ca
     }
 }
 
+// MARK: Live input
+
+/// Consent to control whichever device is named: the person running the command chose it.
+struct CommandLineConsent: DriverConsent {
+    func allowsDriver(onDeviceWithUDID udid: String) -> Bool { true }
+    var setupHint: String { "" }
+}
+
+/// `live …`: input over the device's HID service only. The driver is kept off (no team), so a
+/// device whose service cannot be opened gets an error, never a runner built and installed.
+func live(_ raw: ArraySlice<String>) async throws {
+    guard let sub = raw.first else { throw UsageError(description: "live needs a subcommand.") }
+    let arguments = try Arguments(raw.dropFirst())
+    let backend = PhysicalDeviceBackend(options: PhysicalBackendOptions(
+        driverPolicy: .consented(CommandLineConsent()),
+        driverConfiguration: { DriverConfiguration.resolved(team: nil, bundlePrefix: nil, projectURL: nil, environment: [:]) },
+        mirror: .screenshots
+    ))
+    let device = try await resolve(try arguments.positional(0, "device"), in: backend)
+    guard device.kind == .physical, !(await backend.isSimulator(device.id)) else {
+        throw UsageError(description: "live input is for real iPhones and iPads; \(device.name) is a simulator.")
+    }
+    if sub == "check" {
+        // Without a session: opening one asks devicectl to describe the display first.
+        let start = ContinuousClock.now
+        try await backend.checkLiveInput(on: device.id)
+        let elapsed = String(format: "%.2f", seconds(ContinuousClock.now - start))
+        print("\(device.name): its input service opened in \(elapsed) s and was closed again. Nothing was sent.")
+        return
+    }
+    let session = try await backend.openSession(for: device.id)
+    guard let physical = session as? PhysicalDeviceSession, physical.hasLiveInput else {
+        await session.invalidate()
+        throw DeviceError.unsupported("live input on \(device.name): it does not list the digitizer feature (is its Developer Disk Image mounted?)")
+    }
+    func point(_ first: Int) throws -> CGPoint {
+        CGPoint(x: try arguments.number(first, "X"), y: try arguments.number(first + 1, "Y"))
+    }
+    do {
+        try await liveCommand(sub, arguments: arguments, device: device, session: physical, point: point)
+    } catch {
+        // Closing lifts any finger still down.
+        await session.invalidate()
+        throw error
+    }
+    await session.invalidate()
+}
+
+func liveCommand(
+    _ sub: String, arguments: Arguments, device: DeviceDescriptor, session physical: PhysicalDeviceSession, point: (Int) throws -> CGPoint
+) async throws {
+    switch sub {
+    case "tap":
+        try await physical.tap(at: try point(1))
+    case "drag":
+        let seconds = arguments.positional.count > 5 ? try arguments.number(5, "SECONDS") : 2
+        try await physical.swipe(from: try point(1), to: try point(3), duration: .milliseconds(Int(seconds * 1000)))
+    case "button":
+        let name = try arguments.positional(1, "button")
+        guard let button = HardwareButton(rawValue: name) else { throw UsageError(description: "Unknown button \(name).") }
+        try await physical.pressButton(button)
+    default:
+        throw UsageError(description: "Unknown live command \(sub).")
+    }
+}
+
 func printTree(_ element: UIElement, depth: Int) {
     let indent = String(repeating: "  ", count: depth)
     var parts = [element.role]
@@ -521,6 +597,7 @@ do {
     case "settings": try await settings(try Arguments(rest))
     case "orientation": try await orientation(try Arguments(rest))
     case "driver": try await driver(rest)
+    case "live": try await live(rest)
     case "help", "-h", "--help": print(usage)
     default: throw UsageError(description: "Unknown command \(command).")
     }
