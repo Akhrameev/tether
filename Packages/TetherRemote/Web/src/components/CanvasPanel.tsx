@@ -14,7 +14,7 @@ import type {
   ReactNode, Ref,
 } from 'react';
 import {
-  DEVICE_DRAG_TYPE, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP, addCandidates, addRefusal, canvasFrameRate, fitViewport, memberBox, moveMember,
+  DEVICE_DRAG_TYPE, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP, addCandidates, addRefusal, bodyPoints, canvasFrameRate, fitViewport, memberBox, moveMember,
   panBy, resizeFromCorner, revealBox, sameViewport, stageMargin, toCanvas, wheelZoomFactor, zoomAbout, zoomTo,
 } from '../lib/canvas.ts';
 import type { Body, CanvasMember, DeviceShapeHint, Viewport } from '../lib/canvas.ts';
@@ -690,6 +690,8 @@ const CanvasDevice = memo(function CanvasDevice({
   const engineRef = useRef<CanvasEngine | null>(null);
   const [touches] = useState(() => new TouchStore(showTouches));
   const [view, setView] = useState<{ status: MirrorStatus; reason: string }>({ status: 'idle', reason: '' });
+  /** The closed foldable's shape while its box keeps the open body's place, for the selection. */
+  const [outlineShape, setOutlineShape] = useState<DeviceShapeHint | null>(null);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const deviceRef = useRef(device);
@@ -712,6 +714,7 @@ const CanvasDevice = memo(function CanvasDevice({
     // model folds inside it, and a box that changed size as the display switched, partway through
     // the fold, drew the turning model at another size and threw it about.
     let openShape: DeviceShapeHint | null = null;
+    let coverShape: DeviceShapeHint | null = null;
     const mirror: Mirror = new Mirror({
       protocol,
       connection,
@@ -741,8 +744,16 @@ const CanvasDevice = memo(function CanvasDevice({
             foldable: Boolean(mirror.posture),
           }
           : null;
-        if (shape?.foldable && foldableDisplayKind(shape.pointWidth, shape.pointHeight) === 'inner') openShape = shape;
-        callbacks.current.onShape(id, shape?.foldable && openShape && mirror.isModel3D ? openShape : shape);
+        if (shape?.foldable) {
+          if (foldableDisplayKind(shape.pointWidth, shape.pointHeight) === 'inner') openShape = shape;
+          else coverShape = shape;
+        }
+        const heldOpen = Boolean(shape?.foldable && openShape && mirror.isModel3D);
+        callbacks.current.onShape(id, heldOpen ? openShape : shape);
+        // The selection outlines the body as it is now: the closed one inside the open body's box.
+        // The cover display takes over as a fold begins, so the outline closes in with the fold.
+        const closed = heldOpen && shape && coverShape === shape ? coverShape : null;
+        setOutlineShape((old) => (sameShape(old ?? undefined, closed) ? old : closed));
         if (selectedRef.current) callbacks.current.onSelectedMirrorChange();
       },
     });
@@ -864,13 +875,18 @@ const CanvasDevice = memo(function CanvasDevice({
   };
 
   const label = `${name}${selected ? ', selected' : ''}`;
+  const outlined = outlineShape ? bodyPoints(device, outlineShape, showsFrame) : body;
+  const outlineX = Math.max(0, (box.width - outlined.width * member.scale) / 2);
+  const outlineY = Math.max(0, (box.height - outlined.height * member.scale) / 2);
   const style = {
     left: `${box.x - margin}px`,
     top: `${box.y - margin}px`,
     width: `${box.width + 2 * margin}px`,
     height: `${box.height + 2 * margin}px`,
     '--box-width': `${box.width}px`,
-    '--outline-radius': showsFrame ? body.corners.map((radius) => `${radius * member.scale}px`).join(' ') : '4px',
+    '--outline-radius': showsFrame ? outlined.corners.map((radius) => `${radius * member.scale}px`).join(' ') : '4px',
+    '--outline-x': `${outlineX}px`,
+    '--outline-y': `${outlineY}px`,
     '--margin': `${margin}px`,
   } as CSSProperties;
 
