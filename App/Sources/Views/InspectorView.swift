@@ -521,9 +521,7 @@ struct AgentPane: View {
                 MCPServerRow(server: server)
             }
             .padding(.top, 10)
-            // The pointer to setup is for someone with no agent yet; once one is connected it
-            // only takes room from the activity list.
-            if server.connectedAgentCount == 0 {
+            if Self.showsSetupPointer(connectedAgents: server.connectedAgentCount, hasActivity: !model.activity.entries.isEmpty) {
                 InspectorCard {
                     ConnectAgentRow()
                 }
@@ -556,6 +554,14 @@ struct AgentPane: View {
             }
         }
         .padding(.horizontal, 12)
+    }
+
+    /// Whether the pointer to setup shows. It is for someone with no agent yet: once an agent is
+    /// connected it only takes room from the activity list. It stays away while the list holds
+    /// calls too, because a script's agent connects for one `tether` command at a time, and the
+    /// pointer would come and go with each, moving the list under the reader.
+    static func showsSetupPointer(connectedAgents: Int, hasActivity: Bool) -> Bool {
+        connectedAgents == 0 && !hasActivity
     }
 }
 

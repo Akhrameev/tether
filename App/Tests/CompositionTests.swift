@@ -47,6 +47,17 @@ struct ServerAddressTests {
 }
 
 @MainActor
+struct AgentTabTests {
+    @Test func thePointerToSetupShowsOnlyBeforeAnyAgentHasBeenAtWork() {
+        #expect(AgentPane.showsSetupPointer(connectedAgents: 0, hasActivity: false))
+        #expect(!AgentPane.showsSetupPointer(connectedAgents: 1, hasActivity: false))
+        // Between two commands of a script no agent is connected, but its calls are listed.
+        #expect(!AgentPane.showsSetupPointer(connectedAgents: 0, hasActivity: true))
+        #expect(!AgentPane.showsSetupPointer(connectedAgents: 2, hasActivity: true))
+    }
+}
+
+@MainActor
 struct ScreenshotClipboardTests {
     @Test func onByDefaultWhereAllowed() {
         let defaults = scratchDefaults()
