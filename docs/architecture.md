@@ -2,7 +2,7 @@
 
 This document describes Tether's architecture. It covers the host processes, the device backends, the local and remote video pipelines, the MCP server, and the build flow.
 
-For a visual overview, open [`architecture.html`](./architecture.html) in a browser. It shows the process topology, the streaming pipeline, and the tool call steps.
+For a visual overview, open the [architecture page](https://claude.ai/artifact/MTouY21Sua8LkRVvsiSoC6). It shows the process topology, the streaming pipeline, and the tool call steps.
 
 ## Contents
 
