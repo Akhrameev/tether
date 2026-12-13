@@ -69,8 +69,8 @@ let project = Project(
             deploymentTargets: deploymentTarget,
             infoPlist: .extendingDefault(with: [
                 "CFBundleDisplayName": "$(TETHER_DISPLAY_NAME)",
-                "CFBundleShortVersionString": "0.3.1",
-                "CFBundleVersion": "8",
+                "CFBundleShortVersionString": "0.4.0",
+                "CFBundleVersion": "9",
                 "LSApplicationCategoryType": "public.app-category.developer-tools",
                 // A connected device's screen arrives as an external capture device, which macOS
                 // files under camera access; without this text macOS ends the app when it asks.
