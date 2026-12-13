@@ -8,13 +8,13 @@
     "source": "github"
   },
   "websiteUrl": "https://khoale.space/apps/tether/",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@tether-cli/tether",
-      "version": "0.4.2",
+      "version": "0.5.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
