@@ -714,6 +714,16 @@ public final class PhysicalDeviceSession: DeviceSession {
         for key in held.reversed() { try await remoteHID.sendKey(key, down: false) }
     }
 
+    /// Presses one keystroke over the HID service, whatever the device's listed features and
+    /// whether or not there is a driver: for `tether-physical live key`, which finds out whether
+    /// a device takes keys on this service. Input from agents and the window goes through
+    /// `press(_:)`.
+    public func pressOverLiveInput(_ keystroke: Keystroke) async throws {
+        guard let remoteHID else { throw DeviceError.unsupported("live input on \(device.name)") }
+        try await remoteHID.connect()
+        try await Self.press(keystroke, on: remoteHID)
+    }
+
     /// XCUITest types any text the focused field accepts, not only the US layout. Without the
     /// driver, text on the US layout is typed key by key over HID, waiting before a Tab or a
     /// final Return as on a simulator (`USKeyboardLayout.submitPause`).

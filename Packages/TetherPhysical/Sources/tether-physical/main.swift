@@ -52,6 +52,12 @@ let usage = """
       live button <device> home|lock|siri|volumeUp|volumeDown|appSwitcher
                                                 X and Y are points on the display held upright
                                                 (info prints pixels and scale).
+      live key <device> NAME [--modifiers shift,command,…]
+                                                One key down, then up: a letter, a digit, or
+                                                return, escape, tab, space, delete, up, down…
+                                                Sent even when the device does not list its
+                                                keyboard feature, to find out whether it takes
+                                                keys.
 
     <device> is a devicectl identifier, a UDID or an exact device name. Simulators that
     devicectl sees are accepted too, for testing. Environment: TETHER_DEVELOPMENT_TEAM and
@@ -442,18 +448,7 @@ func driverCommand(_ sub: String, arguments: Arguments, client: DriverClient, ca
         try await client.typeText(try arguments.positional(1, "TEXT"))
         print("Typed.")
     case "key":
-        var modifiers: KeyModifiers = []
-        if arguments.positional.count > 2 {
-            for name in arguments.positional[2].split(separator: ",") {
-                switch name {
-                case "shift": modifiers.insert(.shift)
-                case "control": modifiers.insert(.control)
-                case "option": modifiers.insert(.option)
-                case "command": modifiers.insert(.command)
-                default: throw UsageError(description: "Unknown modifier \(name).")
-                }
-            }
-        }
+        let modifiers = arguments.positional.count > 2 ? try keyModifiers(arguments.positional[2]) : []
         try await client.key(try arguments.positional(1, "NAME"), modifiers: modifiers)
         print("Pressed the key.")
     case "button":
@@ -485,12 +480,14 @@ struct CommandLineConsent: DriverConsent {
 /// device whose service cannot be opened gets an error, never a runner built and installed.
 func live(_ raw: ArraySlice<String>) async throws {
     guard let sub = raw.first else { throw UsageError(description: "live needs a subcommand.") }
-    let arguments = try Arguments(raw.dropFirst())
+    let arguments = try Arguments(raw.dropFirst(), valued: ["--modifiers"])
     let backend = PhysicalDeviceBackend(options: PhysicalBackendOptions(
         driverPolicy: .consented(CommandLineConsent()),
         driverConfiguration: { DriverConfiguration.resolved(team: nil, bundlePrefix: nil, projectURL: nil, environment: [:]) },
         mirror: .screenshots
     ))
+    // A mistyped key fails before anything is opened.
+    if sub == "key" { _ = try liveKeystroke(arguments) }
     let device = try await resolve(try arguments.positional(0, "device"), in: backend)
     guard device.kind == .physical, !(await backend.isSimulator(device.id)) else {
         throw UsageError(description: "live input is for real iPhones and iPads; \(device.name) is a simulator.")
@@ -534,9 +531,38 @@ func liveCommand(
         let name = try arguments.positional(1, "button")
         guard let button = HardwareButton(rawValue: name) else { throw UsageError(description: "Unknown button \(name).") }
         try await physical.pressButton(button)
+    case "key":
+        // Straight to the HID service, whether or not the device lists its keyboard feature:
+        // this is how to find out whether it takes keys at all.
+        try await physical.pressOverLiveInput(try liveKeystroke(arguments))
+        print("Sent \(try arguments.positional(1, "NAME")) down and up to \(device.name).")
     default:
         throw UsageError(description: "Unknown live command \(sub).")
     }
+}
+
+/// The keystroke `live key` sends: a key name and `--modifiers`.
+func liveKeystroke(_ arguments: Arguments) throws -> Keystroke {
+    let name = try arguments.positional(1, "NAME")
+    guard let key = HIDKey(name: name) else {
+        throw UsageError(description: "Unknown key \(name): use a letter, a digit or one of \(HIDKey.namedKeys.keys.sorted().joined(separator: ", ")).")
+    }
+    return Keystroke(key: key, modifiers: try arguments.value("--modifiers").map(keyModifiers) ?? [])
+}
+
+/// Modifiers named with commas, such as "shift,command".
+func keyModifiers(_ names: String) throws -> KeyModifiers {
+    var modifiers: KeyModifiers = []
+    for name in names.split(separator: ",") {
+        switch name {
+        case "shift": modifiers.insert(.shift)
+        case "control": modifiers.insert(.control)
+        case "option": modifiers.insert(.option)
+        case "command": modifiers.insert(.command)
+        default: throw UsageError(description: "Unknown modifier \(name).")
+        }
+    }
+    return modifiers
 }
 
 func printTree(_ element: UIElement, depth: Int) {

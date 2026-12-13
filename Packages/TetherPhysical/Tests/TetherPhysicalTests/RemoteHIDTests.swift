@@ -502,6 +502,19 @@ struct LiveInputSessionTests {
         await session.invalidate()
     }
 
+    @Test func aKeystrokeCanBeSentStraightToTheService() async throws {
+        let setup = try await setup(team: "ABCDE12345")
+        let session = try await session(setup)
+        // With a driver, keys from agents go to it; the live key command goes to the service.
+        try await session.pressOverLiveInput(Keystroke(key: .escape, modifiers: .command))
+        let channel = try #require(setup.opener.latest)
+        let command = UInt64(HIDKey.leftCommand.rawValue)
+        #expect(channel.sent == [
+            .key(usage: command, down: true), .key(usage: 0x29, down: true), .key(usage: 0x29, down: false), .key(usage: command, down: false),
+        ])
+        await session.invalidate()
+    }
+
     @Test func withoutTheDriverAFailedConnectionIsReported() async throws {
         let setup = try await setup(opener: FakeHIDOpener(fails: true))
         let session = try await session(setup)
