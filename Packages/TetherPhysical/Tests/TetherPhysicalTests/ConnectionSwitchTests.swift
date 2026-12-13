@@ -88,6 +88,8 @@ struct ConnectionSwitchTests {
 
         var openCount: Int { attempts.withLock { $0 } }
 
+        func setAvailable(_ value: Bool) { available.withLock { $0 = value } }
+
         var opener: PhysicalDeviceSession.CaptureOpener {
             { [self] record, _ in
                 attempts.withLock { $0 += 1 }
@@ -101,11 +103,16 @@ struct ConnectionSwitchTests {
         firstListingDelay: .milliseconds(10), settleInterval: .milliseconds(30), settleWindow: .milliseconds(600), tick: .milliseconds(10)
     )
 
-    private func backend(_ deviceCtl: FakeDeviceCtl, capture: FakeCaptureSource, pollInterval: Duration = .seconds(3600)) -> PhysicalDeviceBackend {
-        PhysicalDeviceBackend(
+    private func backend(
+        _ deviceCtl: FakeDeviceCtl, capture: FakeCaptureSource, pollInterval: Duration = .seconds(3600),
+        captureRetry: Duration = .seconds(3600)
+    ) -> PhysicalDeviceBackend {
+        var timing = Self.fastTiming
+        timing.captureRetry = captureRetry
+        return PhysicalDeviceBackend(
             options: PhysicalBackendOptions(pollInterval: pollInterval),
             deviceCtl: DeviceCtl(runner: deviceCtl.runner),
-            timing: Self.fastTiming,
+            timing: timing,
             captureOpener: capture.opener
         )
     }
@@ -234,10 +241,37 @@ struct ConnectionSwitchTests {
         #expect(capture.openCount == 1)
         #expect(session.display === polling)
         #expect(session.device.connection == .usb)
-        // Listing again on the same transport does not try again.
+        // Listing again on the same transport does not try again straight away.
         _ = try await backend.devices()
         await session.followingFinished()
         #expect(capture.openCount == 1)
+    }
+
+    @Test func aSessionOpenedOnUSBWithoutTheLiveStreamTakesItOnceItCanBeOpened() async throws {
+        // Camera access granted after the session opened, or a screen macOS listed late.
+        let deviceCtl = FakeDeviceCtl(transport: "wired")
+        let capture = FakeCaptureSource(available: false)
+        let backend = backend(deviceCtl, capture: capture, captureRetry: .zero)
+        _ = try await backend.devices()
+        let session = try #require(try await backend.openSession(for: Self.phone) as? PhysicalDeviceSession)
+        #expect(session.display is PollingDisplay)
+        #expect(capture.openCount == 1)
+
+        _ = try await backend.devices()
+        await session.followingFinished()
+        #expect(capture.openCount == 2)
+        #expect(session.display is PollingDisplay)
+
+        capture.setAvailable(true)
+        _ = try await backend.devices()
+        await session.followingFinished()
+        #expect(session.display is FakeCapture)
+        #expect(session.mirrorDescription == "Screen capture · USB")
+
+        // With the live stream open, a listing has nothing left to try.
+        _ = try await backend.devices()
+        await session.followingFinished()
+        #expect(capture.openCount == 3)
     }
 
     @Test func theWatchLoopMovesAnOpenSessionAfterAUSBNotification() async throws {

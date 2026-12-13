@@ -29,6 +29,8 @@ public final class PhysicalDeviceSession: DeviceSession {
     private let orientations: Broadcaster<DeviceOrientation>
     /// Opens the live USB stream, or returns nil when the mirror has to use screenshots.
     private let openCapture: CaptureOpener
+    /// How long a mirror left on screenshots over USB waits before trying the live stream again.
+    private let captureRetry: Duration
     /// The display shown now, announced again whenever the mirror changes source.
     private let activeDisplays = Broadcaster<ActiveDisplay>(delivery: .latestOnly, replaysLatest: true)
 
@@ -61,6 +63,8 @@ public final class PhysicalDeviceSession: DeviceSession {
         /// The connection `follow(_:)` was last given, and the task moving the mirror to it.
         var wanted: DeviceConnection?
         var following: Task<Void, Never>?
+        /// When the live stream was last tried on USB and could not be opened.
+        var captureMissedAt: ContinuousClock.Instant?
         var invalidated = false
     }
 
@@ -84,6 +88,7 @@ public final class PhysicalDeviceSession: DeviceSession {
         orientation: DeviceOrientation,
         captureDisplay: (any DeviceDisplay)?,
         openCapture: @escaping CaptureOpener,
+        captureRetry: Duration,
         capabilities: DeviceCapabilities
     ) {
         self.record = record
@@ -93,8 +98,15 @@ public final class PhysicalDeviceSession: DeviceSession {
         self.displayInfo = displayInfo
         self.orientations = Broadcaster(delivery: .latestOnly, replaysLatest: true, initial: orientation)
         self.openCapture = openCapture
+        self.captureRetry = captureRetry
         self.capabilities = capabilities
-        self.mirror = Mutex(Mirror(device: record.descriptor, capture: captureDisplay, wanted: record.descriptor.connection))
+        let missed = captureDisplay == nil && record.descriptor.connection == .usb
+        self.mirror = Mutex(
+            Mirror(
+                device: record.descriptor, capture: captureDisplay, wanted: record.descriptor.connection,
+                captureMissedAt: missed ? .now : nil
+            )
+        )
     }
 
     static func open(record: PhysicalMapping.DeviceRecord, backend: PhysicalDeviceBackend) async throws -> PhysicalDeviceSession {
@@ -143,6 +155,7 @@ public final class PhysicalDeviceSession: DeviceSession {
             orientation: orientation,
             captureDisplay: capture,
             openCapture: openCapture,
+            captureRetry: backend.timing.captureRetry,
             capabilities: capabilities
         )
         if capture == nil, capabilities.contains(.display) {
@@ -197,7 +210,15 @@ public final class PhysicalDeviceSession: DeviceSession {
     func follow(_ listed: DeviceDescriptor) {
         guard listed.id == record.descriptor.id, let connection = listed.connection else { return }
         mirror.withLock { mirror in
-            guard !mirror.invalidated, mirror.wanted != connection else { return }
+            guard !mirror.invalidated else { return }
+            if mirror.wanted == connection {
+                // Still on USB with screenshots: camera access may have been granted since, or
+                // macOS may list the device's screen now.
+                guard connection == .usb, mirror.capture == nil, let missed = mirror.captureMissedAt,
+                    ContinuousClock.now - missed >= captureRetry
+                else { return }
+                mirror.captureMissedAt = nil
+            }
             mirror.device.connection = connection
             mirror.wanted = connection
             guard mirror.following == nil else { return }
@@ -223,6 +244,8 @@ public final class PhysicalDeviceSession: DeviceSession {
                         return true
                     }
                     if swapped { announceDisplay() }
+                } else {
+                    mirror.withLock { $0.captureMissedAt = .now }
                 }
             } else if wanted != .usb, hasCapture {
                 mirror.withLock { mirror in

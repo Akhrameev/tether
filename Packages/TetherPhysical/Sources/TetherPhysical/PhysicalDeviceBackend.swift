@@ -125,6 +125,9 @@ public final class PhysicalDeviceBackend: DeviceBackend {
         var settleWindow: Duration = .seconds(15)
         /// How often the loop checks for a USB notification.
         var tick: Duration = .milliseconds(500)
+        /// How long a session left on screenshots over USB waits before a listing makes it try
+        /// the live stream again.
+        var captureRetry: Duration = .seconds(20)
     }
 
     let timing: WatchTiming
