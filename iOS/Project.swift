@@ -95,7 +95,14 @@ let project = Project(
                 ],
             ]),
             sources: ["Sources/**"],
-            resources: ["Resources/**"],
+            resources: [
+                "Resources/**",
+                // The demo's pictures of the Lakeside sample app (DemoMac.swift), shared with the
+                // Mac app's demo: its iPhone, iPad and watch screens.
+                "../App/DemoScreens/lakeside-iphone*",
+                "../App/DemoScreens/lakeside-ipad*",
+                "../App/DemoScreens/lakeside-watch*",
+            ],
             scripts: [
                 // Builds the Rust protocol when it changed; a no-op otherwise. A clean checkout runs
                 // it once before `tuist generate`, because the package's XCFramework must exist.

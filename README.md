@@ -226,7 +226,7 @@ approvals are asked in a terminal.
   what agents are doing. It pairs with a code, and opens from another machine over the local
   network, an SSH forward or a tunnel.
 - **A companion iPhone and iPad app** (in [`iOS/`](iOS)) mirrors and controls the Mac's devices
-  over the network. Pair with a code, a QR code or a link.
+  over the network. Pair with a code, a QR code or a link, or try its demo without a Mac.
 
 [Remote control](docs/remote.md) has everything the page does and the ways to reach it.
 
