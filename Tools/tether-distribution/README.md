@@ -16,11 +16,12 @@ tether serve
 If Homebrew asks for tap trust, run `brew trust --formula ldakhoa/tether/tether` after tapping.
 
 With Node.js, `npx @tether-cli/tether` starts the same server. Pass a command to use the CLI or
-customize the server.
+customize the server, or `tether-mcp` to run the stdio MCP server an agent starts.
 
 ```sh
 npx @tether-cli/tether
 npx @tether-cli/tether serve --demo
+npx @tether-cli/tether tether-mcp
 ```
 
 Open the pairing link printed by the server. To connect from another computer or phone on the
@@ -57,6 +58,24 @@ newest local archive by hand with a token of the npm account that owns the scope
 accepts a token that skips two-factor authentication only for a while longer, so prefer the
 workflow.
 The archive's `README.md`, the package's page on npm, is `npm-README.md` here.
+
+The package is also listed in the MCP Registry as `io.github.ldakhoa/tether`, described by
+`server.json` at the repository root. Its `version` and its package's `version` are the release's
+version: change them in the commit that numbers the release. The registry accepts a version only
+once npm has it, because it checks that the npm package's `package.json` names the server in
+`mcpName`. After an owner has approved the version on npmjs.com, publish the entry from the
+release's checkout with the registry's publisher CLI (`brew install mcp-publisher`), signing in as
+the GitHub account `ldakhoa` that the `io.github.ldakhoa/` namespace belongs to:
+
+```sh
+mcp-publisher validate
+mcp-publisher login github
+mcp-publisher publish
+```
+
+Clients that install servers from the registry run `npx @tether-cli/tether@<version> tether-mcp`,
+which `tether.sh` hands to the stdio helper `bin/tether-mcp`. The Claude Code plugin
+(`.claude-plugin/plugin.json`) runs the same command at `@latest` and needs no change per release.
 
 The Mac app and the `tether` command share one version number, so one GitHub release carries both:
 attach the archive to the Mac app's release, tagged `v<version>`, alongside the disk image and the

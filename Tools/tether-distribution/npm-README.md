@@ -23,10 +23,13 @@ browser page.
 npx @tether-cli/tether serve             # the browser page, the CLI and the MCP socket
 npx @tether-cli/tether serve --network   # also over HTTPS for other computers and phones
 npx @tether-cli/tether devices           # any other tether command
+npx @tether-cli/tether tether-mcp        # the stdio MCP server a coding agent starts
 ```
 
-Open the pairing link the host prints. To give the devices to a coding agent, point it at the
-host's MCP server; the guide below says how for each agent.
+Open the pairing link the host prints. To give the devices to a coding agent, add the MCP server
+to it, for example `claude mcp add tether -- npx -y @tether-cli/tether@latest tether-mcp`; the
+guide below says how for each agent. Tether is also in the MCP Registry as
+`io.github.ldakhoa/tether`.
 
 The same package installs with Homebrew as a `tether` command:
 
