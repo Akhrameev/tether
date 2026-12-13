@@ -36,6 +36,11 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'tether-cli-tether-*.tgz'
           ls -l tether-cli-tether-*.tgz
 
+      # Node in the runner's tool cache, which npm can update without root.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
       # Trusted publishing needs npm 11.5.1 or later.
       - name: Install npm
         run: |
