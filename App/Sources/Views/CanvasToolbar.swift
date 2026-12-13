@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TetherCore
+import TetherTheme
 
 /// The canvas's controls in the title bar, right of the title: Capture Keyboard, the zoom
 /// control, then the design tools, the device frame, the compact-window button and More Actions. When the canvas
@@ -84,6 +85,7 @@ struct CaptureKeyboardToggle: View {
             Label("Capture Keyboard", systemImage: "keyboard")
         }
         .toggleStyle(.button)
+        .tint(ThemeStyle(.accent))
         .disabled(mirror?.canType != true)
         .help(window.capturesKeyboard ? "Release Keyboard" : "Capture Keyboard")
     }
@@ -98,6 +100,7 @@ struct DeviceCanvasToggle: View {
             Label("Canvas", systemImage: "rectangle.3.group")
         }
         .toggleStyle(.button)
+        .tint(ThemeStyle(.accent))
         .help(canvas.isShown ? "Show the Selected Device Alone" : "Show Devices Side by Side")
     }
 }
@@ -112,6 +115,7 @@ struct DeviceFrameToggle: View {
             Label("Show Device Frame", systemImage: platform == .android ? "smartphone" : "iphone.gen3")
         }
         .toggleStyle(.button)
+        .tint(ThemeStyle(.accent))
         .help(showsFrame ? "Hide Device Frame" : "Show Device Frame")
     }
 }

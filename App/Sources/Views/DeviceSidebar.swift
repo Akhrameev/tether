@@ -36,9 +36,11 @@ struct DeviceSidebar: View {
                     if let physical = sections.first(where: { $0.group == .devices }) {
                         ForEach(physical.devices) { device in
                             DeviceRow(device: device).tag(device.id).draggableToDeviceCanvas(device)
+                            .themedSelection(devices.selection == device.id)
                         }
                     } else {
                         NoDevicesRow().tag(DeviceID.noDevicesRow)
+                            .themedSelection(devices.selection == DeviceID.noDevicesRow)
                     }
                 }
             }
@@ -49,6 +51,7 @@ struct DeviceSidebar: View {
                     let shown = limited ? Array(section.devices.prefix(Self.simulatorLimit)) : section.devices
                     ForEach(shown) { device in
                         DeviceRow(device: device).tag(device.id).draggableToDeviceCanvas(device)
+                            .themedSelection(devices.selection == device.id)
                     }
                     if limited {
                         Button("Show \(section.devices.count - Self.simulatorLimit) More") { showsAllSimulators = true }
@@ -63,6 +66,7 @@ struct DeviceSidebar: View {
                 Section("Unavailable", isExpanded: expansion(SidebarArrangement.unavailableKey)) {
                     ForEach(arrangement.unavailable) { device in
                         DeviceRow(device: device).tag(device.id).draggableToDeviceCanvas(device)
+                            .themedSelection(devices.selection == device.id)
                     }
                 }
             }
