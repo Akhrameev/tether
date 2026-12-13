@@ -378,6 +378,8 @@ machine.
 
 ## Guides
 
+- [How Tether works](docs/architecture.md): architecture overview, core abstractions, device backends,
+  local and remote streaming pipelines, MCP server and supporting subsystems.
 - [The `tether` command](docs/cli.md): more commands, exit statuses, approvals in a terminal and
   use from another machine.
 - [Devices: what works where](docs/devices.md): the full table, real devices, managing simulators
@@ -435,7 +437,9 @@ prepares.
 
 Simulators are driven through the frameworks Xcode installs (CoreSimulator and SimulatorKit); real
 devices through `devicectl`, screen capture and XCUITest; Android emulators over adb's protocol,
-the emulator console and gRPC, with no adb or Java install needed.
+the emulator console and gRPC, with no adb or Java install needed. See
+[How Tether works](docs/architecture.md) for the full architecture, streaming pipelines and MCP
+internals.
 
 ## Acknowledgements
 
