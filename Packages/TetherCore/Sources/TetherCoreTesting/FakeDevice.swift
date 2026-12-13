@@ -1123,13 +1123,17 @@ public final class FakeDisplay: DeviceDisplay {
     let animator = Mutex<FakeDisplayAnimator?>(nil)
     /// The pictures shown in place of the test pattern, and how they are drawn (see `show(_:)`).
     let scene = Mutex(Scene())
+    private let standIn = Mutex<IOSurface?>(nil)
 
-    public init(pixelSize: CGSize, scale: Double, picture: Picture = .standard, pictureOrientation: DeviceOrientation = .portrait) {
+    /// A display that `startsDark` has no picture until `render(touch:)` draws one, like a
+    /// foldable's screen the guest has not drawn on since it turned on.
+    public init(pixelSize: CGSize, scale: Double, picture: Picture = .standard, pictureOrientation: DeviceOrientation = .portrait,
+                startsDark: Bool = false) {
         self.pictureOrientation = pictureOrientation
         self.info = DisplayInfo(pixelSize: pixelSize, scale: scale)
         self.picture = picture
         self.surface = Self.makeSurface(width: Int(pixelSize.width), height: Int(pixelSize.height))
-        render(touch: nil)
+        if !startsDark { render(touch: nil) }
     }
 
     deinit { animator.withLock { $0?.stop() } }
@@ -1156,6 +1160,14 @@ public final class FakeDisplay: DeviceDisplay {
     public func frames() -> AsyncStream<DisplayFrame> {
         broadcaster.stream()
     }
+
+    public var standInFrame: DisplayFrame? {
+        guard latestFrame == nil, let surface = standIn.withLock({ $0 }) else { return nil }
+        return DisplayFrame(surface: surface, sequence: 0)
+    }
+
+    /// Offers `surface` as the stand-in picture until the display has one of its own.
+    public func setStandIn(_ surface: IOSurface?) { standIn.withLock { $0 = surface } }
 
     /// Redraws the test pattern or the shown picture, with a touch indicator at `touch` (display
     /// points) when set. Each call publishes a frame, so a swipe's moves are frames of their own.

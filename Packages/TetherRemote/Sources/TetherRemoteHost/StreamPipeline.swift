@@ -183,6 +183,13 @@ actor StreamPipeline {
         frameTask?.cancel()
         let frames = display.frames()
         let revision = displayRevision
+        if display.latestFrame == nil, let standIn = display.standInFrame {
+            // A screen just turned on that has not drawn yet: show what it showed last until it does.
+            if reportsFoldableModel {
+                statisticsLog?("fold \(streamID) \(RemoteClock.nowMicros()) stand-in")
+            }
+            submit(standIn, arrivedMicros: RemoteClock.nowMicros())
+        }
         frameTask = Task { [weak self] in
             for await frame in frames {
                 guard let self, !Task.isCancelled else { return }
@@ -418,7 +425,7 @@ actor StreamPipeline {
         if let pending {
             pacer.reset()
             submit(pending.frame, arrivedMicros: pending.arrivedMicros, heldSeed: pending.seed)
-        } else if let latest = display.latestFrame {
+        } else if let latest = display.latestFrame ?? display.standInFrame {
             pacer.reset()
             submit(latest, arrivedMicros: RemoteClock.nowMicros())
         }

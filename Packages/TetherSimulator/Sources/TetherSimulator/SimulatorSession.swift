@@ -18,6 +18,9 @@ public final class SimulatorSession: DeviceSession {
     let bridgeDevice: TSBDevice
     /// The display in use. A foldable swaps it when the guest lights its other screen.
     private let currentDisplay: Mutex<SimulatorDisplay?>
+    /// The last picture each screen of a foldable showed before it was switched away from, by
+    /// screen name, offered as the stand-in when that screen is shown again.
+    private let lastPictures = Mutex<[String: IOSurface]>([:])
     private var simulatorDisplay: SimulatorDisplay? { currentDisplay.withLock { $0 } }
     private let displayScale: Double
     private let activeDisplays = Broadcaster<ActiveDisplay>(delivery: .latestOnly, replaysLatest: true)
@@ -478,7 +481,8 @@ public final class SimulatorSession: DeviceSession {
             guard bridge.screenID != current.screenID, bridge.isLit, wanted == nil || bridge.deviceName == wanted,
                   let surface = bridge.framebufferSurface
             else { return nil }
-            return try SimulatorDisplay(bridge: bridge, surface: surface, reportedScale: scale, onPropertiesChanged: onChange)
+            return try SimulatorDisplay(bridge: bridge, surface: surface, reportedScale: scale,
+                                        standIn: self.lastPicture(of: bridge.deviceName), onPropertiesChanged: onChange)
         }
         guard let next = opened else { return }
         replaceDisplay(current, with: next)
@@ -497,7 +501,7 @@ public final class SimulatorSession: DeviceSession {
                   let surface = bridge.framebufferSurface
             else { return nil }
             return try SimulatorDisplay(bridge: bridge, surface: surface, reportedScale: scale, waitsForLitPicture: true,
-                                        onPropertiesChanged: onChange)
+                                        standIn: self.lastPicture(of: name), onPropertiesChanged: onChange)
         }
         guard let next = opened else { return }
         replaceDisplay(current, with: next)
@@ -516,6 +520,17 @@ public final class SimulatorSession: DeviceSession {
         strokePacer.withLock { $0 = StrokePacer() }
         hid?.touchScreenID = Self.touchScreenID(screenName: next.screenName, screenID: next.screenID)
         activeDisplays.send(Self.activeDisplay(next))
+        // Keep what the screen being left showed, for a viewer that connects while it is off and
+        // then sees it turn on: the guest takes a moment to draw on a screen it lights (up to two
+        // seconds after a long time off).
+        if let name = current.screenName, let picture = current.copyOfPicture() {
+            lastPictures.withLock { $0[name] = picture }
+        }
+    }
+
+    private func lastPicture(of screenName: String?) -> IOSurface? {
+        guard let screenName else { return nil }
+        return lastPictures.withLock { $0[screenName] }
     }
 
     // MARK: Input

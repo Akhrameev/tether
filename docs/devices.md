@@ -139,6 +139,10 @@ compact window have no canvas.
   the simulators run from, and folds, unfolds and turns between its screens as in Device Hub, at
   one scale open or closed. Without that model, an open Duo is drawn bent at its hinge. The
   mirror shows whichever screen is lit, the cover or the inner one, the right way up.
+- The simulator takes from a tenth of a second to about two seconds to draw on a screen it has
+  just turned on, more the longer that screen was off. Until it does, the Mac window shows that
+  screen dark, as Device Hub does. The browser page shows what the screen showed when it was last
+  on instead, once Tether has seen that screen on since it began showing the simulator.
 - Clicks, touches and the screen as text follow the screen that is lit, so a tap lands on the
   point drawn under the pointer on either half.
 - Agents and scripts fold it too (`tether fold half-open`, or a hinge angle in degrees) and are
