@@ -115,6 +115,12 @@
 //! them: `load_emulator_snapshot` discards the emulator's state and `delete_emulator_snapshot`
 //! loses a snapshot, both erase data and ask the person, so they are done in Tether on the Mac.
 //!
+//! The device's pasteboard is listed both ways, for the page's Send Clipboard and Get Clipboard:
+//! `paste_text` puts the browser's text on it (and pastes it with `insert`) and `get_pasteboard`
+//! reads it. Neither asks the person at the Mac: the person at the browser pressed the button,
+//! and a paired browser could type the same text or paste the pasteboard into a field it can
+//! see anyway. Both calls are in the activity list under the browser's name.
+//!
 //! Calls run through [`ToolSession`] like an agent's, so they appear in the activity list under
 //! the client's name and wait for the device's turn like any other call.
 
@@ -202,7 +208,7 @@ pub const REMOTE_SYSTEM_ACTIONS: [&str; 5] = [
 
 /// Every tool a remote client may call. Adding one is a security decision: see the module
 /// documentation for what may never be here.
-pub const REMOTE_TOOLS: [RemoteTool; 59] = [
+pub const REMOTE_TOOLS: [RemoteTool; 61] = [
     RemoteTool {
         tool: Tool::DescribeUi,
         arguments: &["interactive_only", "reading_order", "format"],
@@ -498,6 +504,15 @@ pub const REMOTE_TOOLS: [RemoteTool; 59] = [
         tool: Tool::SaveEmulatorSnapshot,
         arguments: &["name"],
     },
+    // Send Clipboard and Get Clipboard: see the module documentation.
+    RemoteTool {
+        tool: Tool::PasteText,
+        arguments: &["text", "insert"],
+    },
+    RemoteTool {
+        tool: Tool::GetPasteboard,
+        arguments: &[],
+    },
 ];
 
 // Camera approval depends on the source. Remote camera calls are checked below before
@@ -514,6 +529,8 @@ fn may_offer(tool: Tool) -> bool {
                 | Tool::SetTetherSetting
                 | Tool::DeleteSimulator
                 | Tool::WipeEmulatorData
+                | Tool::PasteText
+                | Tool::GetPasteboard
         )
 }
 
@@ -785,6 +802,15 @@ impl RemoteTools {
                 )));
             }
             session.allow_without_asking(Tool::NetworkStart);
+        }
+        // The person at the browser pressed Send Clipboard or Get Clipboard (see the module
+        // documentation). `paste_text` is asked about every time, which an answer for the session
+        // never covers, so it is confirmed by the caller like the page's own confirmations.
+        if spec.tool == Tool::PasteText {
+            session.confirmed_by_caller(Tool::PasteText);
+        }
+        if spec.tool == Tool::GetPasteboard {
+            session.allow_without_asking(Tool::GetPasteboard);
         }
         if spec.tool == Tool::SetTetherSetting {
             // Pairing is the browser's consent. Only the session made for this one call is
@@ -1179,6 +1205,8 @@ mod tests {
                 "network_set_conditions",
                 "list_emulator_snapshots",
                 "save_emulator_snapshot",
+                "paste_text",
+                "get_pasteboard",
             ]
         );
     }
@@ -1240,7 +1268,6 @@ mod tests {
             "batch",
             "erase_device",
             "evaluate_webview_js",
-            "paste_text",
             "add_media",
             "install_app",
             "start_browser_pairing",

@@ -1,12 +1,14 @@
 // The title bar above the mirror canvas, matching the Mac app's CanvasToolbar: sidebar toggle,
 // device name/system, Capture Keyboard, Zoom (Out / Fit / 1:1 / In), Design Tools, Device Frame,
-// More Actions (Type Text, Hide Keyboard, Copy Screen, Inspect Views, Show Touches, the System items,
+// More Actions (Type Text, Hide Keyboard, Copy Screen, Send and Get Clipboard, Inspect Views, Show Touches, the System items,
 // Lock, Volume, Mute, Siri or Assistant, Import Media, Reconnect, Start/Shut Down, Settings), and
 // the Right Inspector toggle.
 
 import {
   Bell,
   ChevronLeft,
+  ClipboardCopy,
+  ClipboardPaste,
   Check,
   Copy,
   Fingerprint,
@@ -197,6 +199,10 @@ interface TitlebarProps {
   muting: boolean;
   onToggleMute: () => void;
   onCopyScreen: () => void;
+  /** Left out while the host does not let the browser write the device's pasteboard. */
+  onSendClipboard?: () => void;
+  /** Left out while the host does not let the browser read the device's pasteboard. */
+  onGetClipboard?: () => void;
   canInspectViews: boolean;
   onInspectViews: () => void;
   onPressButton: (button: HardwareButton) => void;
@@ -256,6 +262,8 @@ export function Titlebar({
   muting,
   onToggleMute,
   onCopyScreen,
+  onSendClipboard,
+  onGetClipboard,
   canInspectViews,
   onInspectViews,
   onPressButton,
@@ -532,6 +540,22 @@ export function Titlebar({
                   disabled={device.state !== 'booted'}
                   onClick={onCopyScreen}
                 />
+                {onSendClipboard && (
+                  <MacMenuItem
+                    icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden />}
+                    label="Send Clipboard"
+                    disabled={device.state !== 'booted'}
+                    onClick={onSendClipboard}
+                  />
+                )}
+                {onGetClipboard && (
+                  <MacMenuItem
+                    icon={<ClipboardCopy className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden />}
+                    label="Get Clipboard"
+                    disabled={device.state !== 'booted'}
+                    onClick={onGetClipboard}
+                  />
+                )}
                 {canInspectViews && (
                   <MacMenuItem
                     icon={<Layers3 className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden />}

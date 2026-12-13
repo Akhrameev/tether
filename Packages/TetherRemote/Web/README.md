@@ -444,6 +444,14 @@ the characters of a US keyboard, as in the Mac app, because anything else would 
 its pasteboard, which Xcode syncs to the Mac's clipboard; the page names the characters and types
 nothing. Android devices and real iPhones and iPads take any text.
 
+**More Actions ▸ Send Clipboard** puts the text on the browser's clipboard on the device's
+pasteboard (`paste_text` with `insert` false), and **Get Clipboard** puts the text on the device's
+pasteboard on the browser's clipboard (`get_pasteboard`). The browser's clipboard is that of the
+computer the browser runs on, never the Mac's. Clicking either counts as the person's approval, so
+the Mac asks nothing. When the browser does not let the page read or write its clipboard (no
+permission, or a page served over plain HTTP), a sheet takes the text to send, or shows the text
+it got, selected, to copy by hand.
+
 The Info tab's **Screen** row gives the display's size in points and in its own pixels, as the Mac's
 does. The video may be scaled, so the pixels come from one screenshot of the display.
 

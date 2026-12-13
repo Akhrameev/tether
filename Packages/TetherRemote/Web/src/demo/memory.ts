@@ -33,6 +33,8 @@ export interface DeviceMemory {
   snapshots: DemoSnapshot[];
   /** When each booking that succeeded was made, as Lakeside writes the time. */
   bookings: string[];
+  /** The text Send Clipboard or an agent put on the pasteboard, which Get Clipboard reads. */
+  pasteboard: string | null;
 }
 
 export function initialMemory(spec: DeviceSpec, now: number): DeviceMemory {
@@ -45,5 +47,6 @@ export function initialMemory(spec: DeviceSpec, now: number): DeviceMemory {
       ? [{ id: 'Signed_in', name: 'Signed_in', created_at: Math.floor(now / 1000) - 86_400, size_bytes: 1_240_000_000, status: 'compatible' }]
       : [],
     bookings: [],
+    pasteboard: null,
   };
 }

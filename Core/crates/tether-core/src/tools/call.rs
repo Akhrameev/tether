@@ -905,6 +905,7 @@ impl ToolCall {
             | Tool::SimulateMemoryWarning
             | Tool::AddMedia
             | Tool::PasteText
+            | Tool::GetPasteboard
             | Tool::GetCameraFeed
             | Tool::ListCameras => {
                 Self::SimulatorControls(super::simulator_controls::Call::parse(tool, args, home)?)

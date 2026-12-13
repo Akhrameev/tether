@@ -12,6 +12,7 @@ import { DEVICES, DUO_ID, IPHONE_ID, PIXEL_ID } from '../../Web/src/demo/screens
 import { TOOLS } from '../../Web/src/demo/tools.ts';
 import { parseAppFile, parseFolder, childPath, type AppFile } from '../../Web/src/lib/appFiles.ts';
 import { parseForegroundAppName } from '../../Web/src/lib/apps.ts';
+import { pasteboardTextFrom, sendClipboardArguments } from '../../Web/src/lib/clipboard.ts';
 import { volumeFrom } from '../../Web/src/lib/deviceActions.ts';
 import { parseEmulatorSettings } from '../../Web/src/lib/emulatorEdit.ts';
 import { parseSnapshots } from '../../Web/src/lib/emulatorSnapshots.ts';
@@ -65,6 +66,14 @@ test('offers every tool a Mac offers a browser, and no other', () => {
   const browser = [...lists.join('\n').matchAll(/tool: Tool::(\w+)/g)]
     .map(([, name]) => name.replace(/(?<=.)(?=[A-Z])/g, '_').toLowerCase());
   assert.deepEqual(TOOLS.map((tool) => tool.name).sort(), browser.sort());
+});
+
+test('text sent to a pasteboard reads back, on that device only', () => {
+  const client = demo();
+  assert.equal(pasteboardTextFrom(client.ok(IPHONE_ID, 'get_pasteboard')), null);
+  client.ok(IPHONE_ID, 'paste_text', sendClipboardArguments('Lakeside Cabin'));
+  assert.equal(pasteboardTextFrom(client.ok(IPHONE_ID, 'get_pasteboard')), 'Lakeside Cabin');
+  assert.equal(pasteboardTextFrom(client.ok(PIXEL_ID, 'get_pasteboard')), null);
 });
 
 test('its tools fill every inspector tab', () => {

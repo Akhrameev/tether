@@ -350,8 +350,11 @@ folder; its browser page is offered capture only with `tether serve --browser-ne
 - `paste_text`: `text`*, `insert` (defaults to true). Requests approval every time before writing
   UTF-8 to the device's pasteboard or clipboard. Xcode pasteboard sync may copy a simulator's to
   the Mac clipboard; the headless Android emulators Tether starts keep theirs to themselves. With
-  insertion enabled, the device also receives Cmd+V (a simulator) or the Paste key (Android). A
-  real Android device can only paste, so `insert` false is refused there.
+  insertion enabled, the device also receives Cmd+V (a simulator or a real iPhone or iPad) or the
+  Paste key (Android).
+- `get_pasteboard`: no arguments. Returns `{"text": ...}`, the text on the device's pasteboard or
+  clipboard, with null when it holds none. Asks the first time, since a real device's pasteboard
+  may hold something the person copied, such as a password.
 
 ## App preferences (simulators)
 
@@ -415,7 +418,7 @@ folder; its browser page is offered capture only with `tether serve --browser-ne
 | `tether schemes <project>`, `tether build-run <project>` | `list_schemes`, `build_and_run` |
 | `tether permissions grant\|revoke\|reset <service> [<bundle-id>]`, `tether permissions list [<bundle-id>]` | `set_app_permission`, `list_app_permissions` |
 | `tether camera placeholder`, `tether camera mirror auto\|on\|off`, `tether camera list`, `tether camera status` | `set_camera_feed`, `list_cameras`, `get_camera_feed` |
-| `tether ca-debug <option> on\|off`, `tether memory-warning`, `tether add-media <path>...`, `tether paste [<text>] [--stdin \| --file <path>] [--no-insert]` | `set_ca_debug`, `simulate_memory_warning`, `add_media`, `paste_text` |
+| `tether ca-debug <option> on\|off`, `tether memory-warning`, `tether add-media <path>...`, `tether paste [<text>] [--stdin \| --file <path>] [--no-insert]`, `tether clipboard [get] \| set [<text>] [--stdin \| --file <path>] \| send` | `set_ca_debug`, `simulate_memory_warning`, `add_media`, `paste_text`, `get_pasteboard` |
 | `tether tools [<tool>]` | none: the list, or one tool's full description and arguments |
 | `tether call <tool> key=value …` | any tool, by name |
 | `tether app open [--hidden \| --headless]`, `tether app quit`, `tether headless`, `tether serve`, `tether mcp [status]`, `tether mcp on\|off`, `tether mcp setup claude\|codex [--print] [--headless]`, `tether mcp config` | no tool: they act on Tether itself, without its MCP server |

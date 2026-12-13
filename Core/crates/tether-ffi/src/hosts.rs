@@ -355,6 +355,8 @@ pub trait FfiSessionHost: Send + Sync {
     async fn send_emulator_event(&self, event: FfiEmulatorEvent) -> Result<(), FfiDeviceError>;
     async fn add_media(&self, paths: Vec<String>) -> Result<(), FfiDeviceError>;
     async fn paste_text(&self, text: String, insert: bool) -> Result<(), FfiDeviceError>;
+    /// The device pasteboard's text, `None` when it holds none.
+    async fn pasteboard_text(&self) -> Result<Option<String>, FfiDeviceError>;
     /// A running emulator's snapshots, newest first, without its Quick Boot state.
     async fn list_emulator_snapshots(
         &self,
@@ -830,6 +832,10 @@ impl DeviceSession for SessionAdapter {
 
     async fn paste_text(&self, text: &str, insert: bool) -> DeviceResult<()> {
         Ok(self.0.paste_text(text.into(), insert).await?)
+    }
+
+    async fn pasteboard_text(&self) -> DeviceResult<Option<String>> {
+        Ok(self.0.pasteboard_text().await?)
     }
 
     async fn list_emulator_snapshots(

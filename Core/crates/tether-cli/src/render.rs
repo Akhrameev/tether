@@ -127,6 +127,16 @@ pub fn save_images(
     Ok(saved)
 }
 
+/// `get_pasteboard`'s answer, `{"text": ...}`: the text, or `Some(None)` when there is none.
+fn pasteboard_text(texts: &[&str]) -> Option<Option<String>> {
+    let value: Value = serde_json::from_str(texts.first()?).ok()?;
+    match value.get("text")? {
+        Value::String(text) => Some(Some(text.clone())),
+        Value::Null => Some(None),
+        _ => None,
+    }
+}
+
 fn write_text(to_stderr: bool, text: &str) {
     let text = if text.ends_with('\n') {
         text.to_owned()
@@ -271,6 +281,19 @@ pub fn show(result: &Value, output: &Output) -> i32 {
         return code;
     }
 
+    if output.tool == "get_pasteboard"
+        && let Some(text) = pasteboard_text(&texts)
+    {
+        // The text exactly as it is on the device, for a pipe: no newline added, no rewriting.
+        match text {
+            Some(text) => {
+                let _ = std::io::stdout().write_all(text.as_bytes());
+            }
+            None => eprintln!("The pasteboard holds no text."),
+        }
+        return code;
+    }
+
     let saved = match save_images(result, output.tool, output.save_to) {
         Ok(saved) => saved,
         Err(message) => {
@@ -291,6 +314,17 @@ pub fn show(result: &Value, output: &Output) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pasteboard_answers_are_read_as_text_none_or_not_at_all() {
+        assert_eq!(
+            pasteboard_text(&[r#"{"text":"a\nb"}"#]),
+            Some(Some("a\nb".into()))
+        );
+        assert_eq!(pasteboard_text(&[r#"{"text":null}"#]), Some(None));
+        assert_eq!(pasteboard_text(&["Approval was declined."]), None);
+        assert_eq!(pasteboard_text(&[]), None);
+    }
     use serde_json::json;
 
     #[test]

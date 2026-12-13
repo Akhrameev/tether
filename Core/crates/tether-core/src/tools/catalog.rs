@@ -93,6 +93,7 @@ pub enum Tool {
     SimulateMemoryWarning,
     AddMedia,
     PasteText,
+    GetPasteboard,
     GetCameraFeed,
     ListCameras,
     IncomingCall,
@@ -144,7 +145,7 @@ pub struct Annotations {
 }
 
 impl Tool {
-    pub const ALL: [Self; 123] = [
+    pub const ALL: [Self; 124] = [
         Self::ListDevices,
         Self::BootDevice,
         Self::ShutdownDevice,
@@ -231,6 +232,7 @@ impl Tool {
         Self::SimulateMemoryWarning,
         Self::AddMedia,
         Self::PasteText,
+        Self::GetPasteboard,
         Self::GetCameraFeed,
         Self::ListCameras,
         Self::IncomingCall,
@@ -402,6 +404,7 @@ impl Tool {
             | Self::SimulateMemoryWarning
             | Self::AddMedia
             | Self::PasteText
+            | Self::GetPasteboard
             | Self::GetCameraFeed
             | Self::ListCameras => super::simulator_controls::name(self),
             Self::IncomingCall | Self::IncomingSms => super::emulator_events::name(self),
@@ -540,6 +543,7 @@ impl Tool {
                 | Self::RemoveDeviceControl
                 | Self::StartBrowserPairing
                 | Self::PasteText
+                | Self::GetPasteboard
         )
     }
 
@@ -689,6 +693,7 @@ impl Tool {
             | Self::SimulateMemoryWarning
             | Self::AddMedia
             | Self::PasteText
+            | Self::GetPasteboard
             | Self::GetCameraFeed
             | Self::ListCameras => super::simulator_controls::title(self),
             Self::IncomingCall | Self::IncomingSms => super::emulator_events::title(self),
@@ -900,6 +905,7 @@ impl Tool {
             | Self::SimulateMemoryWarning
             | Self::AddMedia
             | Self::PasteText
+            | Self::GetPasteboard
             | Self::GetCameraFeed
             | Self::ListCameras => super::simulator_controls::description(self),
             Self::IncomingCall | Self::IncomingSms => super::emulator_events::description(self),
@@ -985,6 +991,7 @@ impl Tool {
                 | Self::ListAppFiles
                 | Self::ReadAppFile
                 | Self::ListEmulatorSnapshots
+                | Self::GetPasteboard
         );
         if read_only {
             return Annotations {
@@ -1727,6 +1734,7 @@ impl Tool {
             | Self::SimulateMemoryWarning
             | Self::AddMedia
             | Self::PasteText
+            | Self::GetPasteboard
             | Self::GetCameraFeed
             | Self::ListCameras => super::simulator_controls::input_schema(self),
             Self::IncomingCall | Self::IncomingSms => super::emulator_events::input_schema(self),

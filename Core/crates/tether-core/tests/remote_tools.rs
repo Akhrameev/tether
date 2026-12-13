@@ -920,6 +920,8 @@ fn the_host_offers_listed_tools_supported_by_its_backends() {
             "read_app_file",
             "list_emulator_snapshots",
             "save_emulator_snapshot",
+            "paste_text",
+            "get_pasteboard",
         ]
     );
 }
@@ -1890,4 +1892,41 @@ async fn without_an_app_host_a_browser_is_told_the_settings_are_not_here() {
         matches!(&result, Err(ToolFailure::Invalid(m)) if m.contains("not available")),
         "{result:?}"
     );
+}
+
+#[tokio::test]
+async fn a_browser_sends_and_gets_the_pasteboard_without_a_question_on_the_mac() {
+    // Every question would be denied: the person at the browser pressed the button.
+    let h = Harness::new(vec![Some(tether_core::host::ApprovalDecision::Deny); 4]);
+    let sent = call(&h, "paste_text", r#"{"text":"Xin chào 👋","insert":false}"#)
+        .await
+        .unwrap();
+    assert_eq!(
+        sent.joined_text(),
+        "Copied the text to the device's pasteboard."
+    );
+    let read: Value = serde_json::from_str(
+        &call(&h, "get_pasteboard", "{}")
+            .await
+            .unwrap()
+            .joined_text(),
+    )
+    .unwrap();
+    assert_eq!(read, serde_json::json!({"text": "Xin chào 👋"}));
+    assert!(h.approvals.asked_titles().is_empty());
+    assert_eq!(
+        h.phone().events(),
+        vec![FakeEvent::Paste {
+            text: "Xin chào 👋".into(),
+            insert: false
+        }]
+    );
+    let last = h.feed.finished().last().cloned().unwrap();
+    assert_eq!(last.tool, "get_pasteboard");
+    assert_eq!(last.client.name, "Test Browser");
+    // Nothing but the text and whether to paste it.
+    assert!(matches!(
+        call(&h, "get_pasteboard", r#"{"insert":true}"#).await,
+        Err(ToolFailure::Invalid(_))
+    ));
 }

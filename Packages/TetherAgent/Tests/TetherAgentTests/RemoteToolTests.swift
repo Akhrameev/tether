@@ -20,6 +20,7 @@ import TetherCore
             "get_camera_feed", "set_camera_feed", "get_foreground_app",
             "get_user_defaults",
             "list_app_files", "read_app_file", "list_emulator_snapshots", "save_emulator_snapshot",
+            "paste_text", "get_pasteboard",
         ])
         let hostTools = fixture.server.remoteTools().filter { !$0.takesDevice }.map(\.name)
         #expect(hostTools == ["list_simulator_models", "create_simulator"])
@@ -96,7 +97,6 @@ import TetherCore
             ("batch", #"{"steps":[{"tool":"uninstall_app","arguments":{"bundle_id":"com.example.Notes"}}]}"#),
             ("uninstall_app", #"{"bundle_id":"com.example.Notes"}"#),
             ("evaluate_webview_js", #"{"script":"1"}"#),
-            ("paste_text", #"{"text":"hello"}"#),
             ("add_media", #"{"paths":["/tmp/photo.png"]}"#),
             ("set_camera_feed", #"{"source":"mac_camera"}"#),
         ] {

@@ -73,6 +73,20 @@ import { Toolbar } from './components/Toolbar.tsx';
 import { ToolsPanel } from './components/ToolsPanel.tsx';
 import { ShutdownDialog } from './components/ShutdownDialog.tsx';
 import { TypeTextDialog } from './components/TypeTextDialog.tsx';
+import { ClipboardDialog } from './components/ClipboardDialog.tsx';
+import type { ClipboardSheet } from './components/ClipboardDialog.tsx';
+import {
+  GET_CLIPBOARD_TOOL,
+  SEND_CLIPBOARD_TOOL,
+  browserClipboard,
+  canGetClipboard,
+  canSendClipboard,
+  clipboardNotice,
+  pasteboardTextFrom,
+  readClipboard,
+  sendClipboardArguments,
+  writeClipboard,
+} from './lib/clipboard.ts';
 import { ViewInspector } from './components/ViewInspector.tsx';
 import { canInspectViews } from './lib/viewInspector.ts';
 import { MacTooltipProvider } from './ui/MacTooltip.tsx';
@@ -328,6 +342,7 @@ export function App() {
   }, [touchStore, showTouches]);
   const [capturesKeyboard, setCapturesKeyboard] = useState(false);
   const [typeTextOpen, setTypeTextOpen] = useState(false);
+  const [clipboardSheet, setClipboardSheet] = useState<ClipboardSheet | null>(null);
   // The device whose Shut Down is waiting to be confirmed.
   const [shutdownAsked, setShutdownAsked] = useState<string | null>(null);
   const [newSimulatorOpen, setNewSimulatorOpen] = useState(false);
@@ -413,6 +428,8 @@ export function App() {
   const canRecord = toolNameSet.has('start_recording') && toolNameSet.has('stop_recording');
   const canGoBack = toolNameSet.has('go_back');
   const canHideKeyboard = toolNameSet.has('hide_keyboard');
+  const canSendClipboardNow = canSendClipboard(toolNameSet);
+  const canGetClipboardNow = canGetClipboard(toolNameSet);
   const canShutdown = toolNameSet.has('shutdown_device');
   const canInspect = canInspectViews(toolNameSet);
   const inspectorAvailable = !gridActive
@@ -1488,6 +1505,53 @@ export function App() {
     }
   }, [showToast]);
 
+  // Send Clipboard: the browser's clipboard text onto the device's pasteboard, without pasting.
+  const sendTextToPasteboard = useCallback(async (text: string) => {
+    const device = devicesRef.current.find((entry) => entry.id === selectedIdRef.current);
+    const connection = connectionRef.current;
+    if (!device || !connection) return;
+    try {
+      const result = await connection.request((requestId) =>
+        callToolMessage(requestId, device.id, SEND_CLIPBOARD_TOOL, sendClipboardArguments(text)));
+      replyText(result, 'pasteboard reply');
+      showToast(clipboardNotice.sent(device.name));
+    } catch (error) {
+      showToast(`Could not send the clipboard. ${errorMessage(error)}`);
+    }
+  }, [showToast]);
+
+  const sendClipboard = useCallback(async () => {
+    const read = await readClipboard(browserClipboard());
+    if ('refused' in read) {
+      setClipboardSheet({ mode: 'send' });
+    } else if (!read.text) {
+      showToast(clipboardNotice.nothingToSend);
+    } else {
+      await sendTextToPasteboard(read.text);
+    }
+  }, [sendTextToPasteboard, showToast]);
+
+  // Get Clipboard: the device pasteboard's text onto the browser's clipboard.
+  const getClipboard = useCallback(async () => {
+    const device = devicesRef.current.find((entry) => entry.id === selectedIdRef.current);
+    const connection = connectionRef.current;
+    if (!device || !connection) return;
+    try {
+      const result = await connection.request((requestId) =>
+        callToolMessage(requestId, device.id, GET_CLIPBOARD_TOOL, {}));
+      const text = pasteboardTextFrom(result);
+      if (text === null) {
+        showToast(clipboardNotice.nothingToGet(device.name));
+      } else if (await writeClipboard(browserClipboard(), text)) {
+        showToast(clipboardNotice.received(device.name));
+      } else {
+        setClipboardSheet({ mode: 'get', text });
+      }
+    } catch (error) {
+      showToast(`Could not get the clipboard. ${errorMessage(error)}`);
+    }
+  }, [showToast]);
+
   const goBack = useCallback(async () => {
     const device = devicesRef.current.find((entry) => entry.id === selectedIdRef.current);
     const connection = connectionRef.current;
@@ -1969,6 +2033,8 @@ export function App() {
             muting={Boolean(selectedDevice && mutingIds.has(selectedDevice.id))}
             onToggleMute={() => void toggleMute()}
             onCopyScreen={() => void copyScreen()}
+            onSendClipboard={canSendClipboardNow ? () => void sendClipboard() : undefined}
+            onGetClipboard={canGetClipboardNow ? () => void getClipboard() : undefined}
             canInspectViews={canInspect}
             onInspectViews={openViewInspector}
             onPressButton={pressButton}
@@ -2189,6 +2255,14 @@ export function App() {
         deviceName={selectedDevice?.name ?? 'Device'}
         onClose={() => setTypeTextOpen(false)}
         onSend={sendText}
+      />
+
+      <ClipboardDialog
+        sheet={clipboardSheet}
+        deviceName={selectedDevice?.name ?? 'Device'}
+        onClose={() => setClipboardSheet(null)}
+        onSend={(text) => void sendTextToPasteboard(text)}
+        onCopy={(text) => writeClipboard(browserClipboard(), text)}
       />
     </MacTooltipProvider>
   );

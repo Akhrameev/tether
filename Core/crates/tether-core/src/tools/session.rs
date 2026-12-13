@@ -488,6 +488,15 @@ impl ToolSession {
                         ),
                         what: "write text to the device's clipboard".into(),
                     }
+                } else if device_descriptor.kind == DeviceKind::Physical {
+                    let insertion = if *insert { " and press Cmd+V" } else { "" };
+                    Approval {
+                        title: format!("Write to the pasteboard on {device}?"),
+                        detail: format!(
+                            "{client} wants to put UTF-8 text on the device’s pasteboard{insertion}, replacing what was copied there."
+                        ),
+                        what: "write text to the device's pasteboard".into(),
+                    }
                 } else {
                     let insertion = if *insert { " and press Cmd+V" } else { "" };
                     Approval {
@@ -497,6 +506,15 @@ impl ToolSession {
                         ),
                         what: "write text to the simulator pasteboard".into(),
                     }
+                }
+            }
+            ToolCall::SimulatorControls(super::simulator_controls::Call::ReadPasteboard) => {
+                Approval {
+                    title: format!("Read the pasteboard on {device}?"),
+                    detail: format!(
+                        "{client} wants to read the text on the device’s pasteboard, which may hold something copied there, such as a password."
+                    ),
+                    what: "read the device's pasteboard".into(),
                 }
             }
             ToolCall::Camera(call) => {

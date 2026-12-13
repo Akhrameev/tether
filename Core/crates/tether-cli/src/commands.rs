@@ -55,6 +55,7 @@ const TOOL_COMMANDS: &[(&str, &str)] = &[
     ("simulate_memory_warning", "memory-warning"),
     ("add_media", "add-media"),
     ("paste_text", "paste"),
+    ("get_pasteboard", "clipboard"),
     ("list_devices", "devices"),
     ("select_device", "devices select"),
     ("remove_device_from_list", "devices remove"),
@@ -579,6 +580,73 @@ fn paste(p: &Parsed) -> Built {
             ("insert".into(), json!(!p.has("no-insert"))),
         ]),
     )
+}
+
+/// `tether clipboard`: reads the device's pasteboard, or puts text on it without pasting.
+fn clipboard(p: &Parsed) -> Built {
+    let verb = p.positionals.first().map_or("get", String::as_str);
+    let text_options = p.has("stdin") || p.value("file").is_some();
+    match verb {
+        "get" => {
+            if p.positionals.len() > 1 || text_options {
+                return Err("clipboard get takes no text".into());
+            }
+            plan("get_pasteboard", Map::new())
+        }
+        "set" => {
+            let text = match (p.positionals.get(1), p.has("stdin"), p.value("file")) {
+                (Some(text), false, None) => text.clone(),
+                (None, true, None) => {
+                    let mut text = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+                        .map_err(|e| format!("could not read UTF-8 text from stdin: {e}"))?;
+                    text
+                }
+                (None, false, Some(path)) => std::fs::read_to_string(path)
+                    .map_err(|e| format!("could not read UTF-8 text from {path}: {e}"))?,
+                _ => return Err("give exactly one of text, --stdin or --file".into()),
+            };
+            plan(
+                "paste_text",
+                Map::from_iter([
+                    ("text".into(), json!(text)),
+                    ("insert".into(), json!(false)),
+                ]),
+            )
+        }
+        "send" => {
+            if p.positionals.len() > 1 || text_options {
+                return Err("clipboard send takes its text from this Mac's clipboard".into());
+            }
+            let text = mac_clipboard_text()?;
+            plan(
+                "paste_text",
+                Map::from_iter([
+                    ("text".into(), json!(text)),
+                    ("insert".into(), json!(false)),
+                ]),
+            )
+        }
+        other => Err(format!(
+            "unknown clipboard action \"{other}\": use get, set or send"
+        )),
+    }
+}
+
+/// The text on this Mac's clipboard, read with `pbpaste`.
+fn mac_clipboard_text() -> Result<String, String> {
+    let output = std::process::Command::new("/usr/bin/pbpaste")
+        .output()
+        .map_err(|e| format!("could not read this Mac's clipboard: {e}"))?;
+    if !output.status.success() {
+        return Err("could not read this Mac's clipboard".into());
+    }
+    let text = String::from_utf8(output.stdout)
+        .map_err(|_| "this Mac's clipboard does not hold UTF-8 text".to_owned())?;
+    if text.is_empty() {
+        return Err("this Mac's clipboard holds no text".into());
+    }
+    Ok(text)
 }
 
 fn headless(p: &Parsed) -> Built {
@@ -2862,6 +2930,20 @@ pub static COMMANDS: &[Cmd] = &[
         build: paste,
     },
     Cmd {
+        name: "clipboard",
+        group: Group::Control,
+        summary: "Read the device's pasteboard, or put text on it without pasting.",
+        usage: "[get] | set [<text>] [--stdin | --file <path>] | send",
+        options: &[
+            Opt::flag("stdin", "With set, read UTF-8 text from stdin."),
+            Opt::value("file", "path", "With set, read UTF-8 text from a file."),
+        ],
+        max_positionals: 2,
+        notes: "get prints the text as it is (pipe it to pbcopy for this Mac's clipboard) and asks for approval once. set and send ask every time; send takes this Mac's clipboard text.",
+        example: "tether clipboard get | pbcopy",
+        build: clipboard,
+    },
+    Cmd {
         name: "headless",
         group: Group::Control,
         summary: "Run Tether in this terminal, with no window, Dock icon or menu bar item.",
@@ -4392,6 +4474,29 @@ mod tests {
         let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
         let options: Vec<&Opt> = cmd.options.iter().chain(COMMON.iter()).collect();
         (cmd.build)(&parse(&args, &options)?)
+    }
+
+    #[test]
+    fn clipboard_reads_or_sets_without_pasting() {
+        assert_eq!(
+            tool_and_args("clipboard", &[]),
+            ("get_pasteboard".into(), json!({}))
+        );
+        assert_eq!(
+            tool_and_args("clipboard", &["get"]),
+            ("get_pasteboard".into(), json!({}))
+        );
+        assert_eq!(
+            tool_and_args("clipboard", &["set", "Xin chào"]),
+            (
+                "paste_text".into(),
+                json!({"text": "Xin chào", "insert": false})
+            )
+        );
+        assert!(built("clipboard", &["get", "extra"]).is_err());
+        assert!(built("clipboard", &["set"]).is_err());
+        assert!(built("clipboard", &["send", "text"]).is_err());
+        assert!(built("clipboard", &["copy"]).is_err());
     }
 
     #[test]

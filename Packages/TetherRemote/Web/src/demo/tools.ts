@@ -73,6 +73,8 @@ const DEVICE_TOOLS: ReadonlyArray<readonly [name: string, title: string]> = [
   ['network_set_conditions', 'Set network conditions'],
   ['list_emulator_snapshots', 'List emulator snapshots'],
   ['save_emulator_snapshot', 'Save emulator snapshot'],
+  ['paste_text', 'Paste Unicode text'],
+  ['get_pasteboard', 'Read pasteboard text'],
 ];
 
 /** The tools that act on no one device. */
@@ -273,6 +275,8 @@ const HANDLERS: Record<string, Handler> = {
   save_emulator_snapshot: simulators.saveSnapshot,
   go_back: controls.goBack,
   hide_keyboard: controls.hideKeyboard,
+  paste_text: controls.pasteText,
+  get_pasteboard: controls.pasteboard,
   system_action: controls.systemAction,
   rotate_crown: controls.rotateCrown,
   list_crash_reports: controls.crashReports,

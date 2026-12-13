@@ -20,6 +20,20 @@ export function hideKeyboard(device: ToolDevice): ToolOutput {
   return said(device.app.blur() ? 'Hid the keyboard.' : 'No keyboard is showing.');
 }
 
+/** Puts text on the device's pasteboard. The demo's devices have no text field that would take
+ *  a paste, so `insert: true` is declined as a device with nothing focused would. */
+export function pasteText(device: ToolDevice, args: Record<string, unknown>): ToolOutput {
+  if (typeof args.text !== 'string' || !args.text) return refused('Give the text to put on the pasteboard.');
+  if (args.insert !== false) return refused('Nothing on the screen takes a paste. Send it with insert set to false.');
+  device.memory.pasteboard = args.text;
+  return said("Copied the text to the device's pasteboard.");
+}
+
+/** The text on the device's pasteboard, as `get_pasteboard` gives it. */
+export function pasteboard(device: ToolDevice): ToolOutput {
+  return said(JSON.stringify({ text: device.memory.pasteboard }));
+}
+
 const SURFACES: Record<string, [string, string]> = {
   control_center: ['Control Center', 'Quick Settings'],
   notification_center: ['Notification Center', 'the notification shade'],
