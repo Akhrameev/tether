@@ -403,7 +403,8 @@ your Keychain and environment, never from the repository.
 
 The companion app has its own Tuist project in `iOS/`. `make install-ios DEVICE="<device name>"`
 (`Scripts/install-ios-app.sh`) builds it for your team (`TETHER_DEVELOPMENT_TEAM`) and installs it
-on a device.
+on a device. Its App Store build is made by Xcode Cloud, which `iOS/ci_scripts/ci_post_clone.sh`
+prepares.
 
 ## How it is put together
 
