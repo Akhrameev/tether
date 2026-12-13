@@ -48,6 +48,10 @@ The script uses the version reported by `tether --version` and writes two files 
 
 The script creates local files. A release needs the archive at the generated formula's URL,
 the formula in the tap, and the archive published under `@tether-cli/tether` in the npm registry.
+`Scripts/publish-npm.sh` publishes the newest archive with a token of the npm account that owns
+the scope (a granular access token with "Bypass two-factor authentication"), read from `NPM_TOKEN`
+or from the login keychain, where `Scripts/publish-npm.sh --save-token` stores it.
+The archive's `README.md`, the package's page on npm, is `npm-README.md` here.
 
 The Mac app and the `tether` command share one version number, so one GitHub release carries both:
 attach the archive to the Mac app's release, tagged `v<version>`, alongside the disk image and the
