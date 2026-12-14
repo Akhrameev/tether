@@ -232,6 +232,13 @@ Tether finds the Android SDK through `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or
 for connected devices. The standalone binaries include the Android mirroring and input helper
 when the Android SDK build tools and a JDK are available at build time.
 
+Tether normally streams inline frames over gRPC. If the emulator exits when mirroring starts,
+run `TETHER_ANDROID_EMULATOR_TRANSPORT=adb tether serve --android-only --no-web`. This omits
+`-grpc` on launch and skips gRPC on attach, using the H.264 helper or `screencap` over ADB.
+Features that require gRPC, such as snapshots, are unavailable in this mode. Set the variable
+on the host, not the CLI client. The other values are `packet` (the default) and `mmap`
+(opt in to shared memory only on emulator builds known to support it reliably).
+
 ## 4. Connect an MCP agent without `Tether.app`
 
 Point your agent directly at the standalone `tether-mcp` binary. With Homebrew it is

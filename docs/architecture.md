@@ -64,7 +64,7 @@ All clients share the host's live [`DeviceRegistry`](../Packages/TetherCore/Sour
   │  ┌───────────────────┐  ┌─────────────────────┐  ┌──────────────────────┐  │
   │  │ TetherSimulator   │  │ TetherPhysical      │  │ TetherAndroid        │  │
   │  │ CoreSimulator /   │  │ devicectl, USB      │  │ Pure-Swift ADB, gRPC │  │
-  │  │ SimulatorKit /    │  │ AVFoundation,       │  │ (MMAP), Console,     │  │
+  │  │ SimulatorKit /    │  │ AVFoundation,       │  │ (inline), Console,   │  │
   │  │ dtuhidd XPC       │  │ RemoteXPC, XCUITest │  │ TetherAndroidAgent   │  │
   │  └───────────────────┘  └─────────────────────┘  └──────────────────────┘  │
   └─────────────────────────┬──────────────────────────────┬───────────────────┘
@@ -154,7 +154,7 @@ Every backend sends frames and takes coordinates in **display points, top-left o
 [`Packages/TetherAndroid`](../Packages/TetherAndroid/Sources/TetherAndroid) and `TetherAndroidAgent.dex` implement Android support.
 
 - **Pure-Swift clients**: Tether speaks the ADB wire protocol (`AdbConnection`, `AdbServerClient`, `AdbKey`), the Emulator Console, and HTTP/2 gRPC + Protobuf (`GRPCClient`, `EmulatorController`, `SnapshotService`) directly. Emulators need no `adb` binary or Java install. Real devices connect through the ADB server over USB or Wireless Debugging.
-- **Emulator display ([`AndroidDisplay.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/AndroidDisplay.swift))**: Calls gRPC `streamScreenshot`. Prefers zero-copy `ImageTransport.MMAP` (32 MB shared memory) and falls back to inline frames. Converts RGBA8888 into a 3-`IOSurface` BGRA ring, removes emulator rotation, and handles both dual-display and sub-region foldables.
+- **Emulator display ([`AndroidDisplay.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/AndroidDisplay.swift))**: Calls gRPC `streamScreenshot` with inline pixels by default. Shared memory is opt-in because some emulator builds crash before they can reject an MMAP request. Converts RGBA8888 into a 3-`IOSurface` BGRA ring, removes emulator rotation, and handles both dual-display and sub-region foldables.
 - **On-device agent ([`Main.java`](../Packages/TetherAndroid/Agent/src/dev/tether/agent/Main.java), [`AndroidAgentClient.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/Agent/AndroidAgentClient.swift), [`H264Decoder.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/Display/H264Decoder.swift))**: Real Android devices and emulators without gRPC use this agent. Tether pushes `TetherAndroidAgent.dex` to `/data/local/tmp/tether-agent.dex` (cached by SHA-256) and starts it with `app_process`. It accepts two `localabstract:` streams over ADB:
   1. **Video**: `VirtualDisplay` feeds Android `MediaCodec` H.264 (≤ 1920 px long edge, 8 Mbps, 60 fps, Annex-B). On macOS, `H264AnnexB` converts NAL units to AVCC. VideoToolbox `VTDecompressionSession` decodes directly into `IOSurface`s and reconfigures on rotation or fold.
   2. **Control**: Binary multi-touch, key, text, and wake commands go through `InputManager`. One-shot CLI modes also set volume (`IAudioService`) and paste Unicode text (`IClipboard` and `KEYCODE_PASTE`).

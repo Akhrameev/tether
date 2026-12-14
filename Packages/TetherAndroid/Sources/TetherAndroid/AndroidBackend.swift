@@ -2,6 +2,14 @@ import Foundation
 import Synchronization
 import TetherCore
 
+enum EmulatorTransport: String {
+    case packet, mmap, adb
+
+    static func selected(environment: [String: String] = ProcessInfo.processInfo.environment) -> Self {
+        Self(rawValue: environment["TETHER_ANDROID_EMULATOR_TRANSPORT"] ?? "") ?? .packet
+    }
+}
+
 /// Android emulators (AVDs) from the Android SDK on this Mac.
 ///
 /// Tether starts emulators itself, always without a window (`-no-window`), and talks to them
@@ -9,9 +17,8 @@ import TetherCore
 /// emulator's gRPC control service for frames and input, and its console for the location and
 /// stopping. No adb or Java binary is run, and an adb server someone else runs is left alone.
 ///
-/// Running emulators are found from the `avd/running/pid_<pid>.ini` files every emulator writes,
-/// so emulators started from Android Studio show up too. Those were usually started without
-/// gRPC; their sessions fall back to adb for frames (a few per second) and input.
+/// Running emulators are found from `avd/running/pid_<pid>.ini` or their console. Without gRPC,
+/// sessions use the H.264 agent over adb, or `screencap` and `input` if the agent cannot start.
 ///
 /// ## Changes Tether leaves on an emulator
 ///
@@ -90,7 +97,9 @@ public final class AndroidBackend: DeviceBackend {
         let bootingNames = state.withLock { $0.booting }
 
         // Ask each running emulator that has not finished booting yet whether it has now.
-        let unknown = running.filter { emulator in !state.withLock { $0.booted.contains(emulator.processID) } }
+        let unknown = running.filter { emulator in
+            !bootingNames.contains(emulator.avdName) && !state.withLock { $0.booted.contains(emulator.processID) }
+        }
         let finished = await withTaskGroup(of: Int32?.self) { group in
             for emulator in unknown {
                 group.addTask { await Self.hasFinishedBooting(emulator) ? emulator.processID : nil }
@@ -206,7 +215,9 @@ public final class AndroidBackend: DeviceBackend {
         guard let port = try consolePort ?? freeConsolePort() else {
             throw DeviceError.operationFailed("Every emulator console port from \(consolePorts.first ?? 0) to \(consolePorts.last ?? 0) is taken.")
         }
-        let grpcPort = (port + 3000...port + 3100).first { !LoopbackSocket.isListening(port: $0) } ?? port + 3000
+        let grpcPort = EmulatorTransport.selected() == .adb ? nil : (port + 3000...port + 3100).first {
+            !LoopbackSocket.isListening(port: $0)
+        }
 
         state.withLock { _ = $0.booting.insert(avd.name) }
         defer { state.withLock { _ = $0.booting.remove(avd.name) } }
@@ -237,18 +248,17 @@ public final class AndroidBackend: DeviceBackend {
     /// What the emulator is started with: no window, no audio, the console and gRPC ports, and
     /// with `coldBoot`, `-no-snapshot-load`, which boots Android from the start and still saves
     /// the state when the emulator stops.
-    static func emulatorArguments(avdName: String, consolePort: Int, grpcPort: Int, coldBoot: Bool) -> [String] {
+    static func emulatorArguments(avdName: String, consolePort: Int, grpcPort: Int?, coldBoot: Bool) -> [String] {
         var arguments = [
             "-avd", avdName, "-no-window", "-no-audio", "-no-boot-anim",
-            "-port", String(consolePort), "-grpc", String(grpcPort),
-            // The emulator listens for gRPC on every interface; the token keeps others out.
-            "-grpc-use-token",
+            "-port", String(consolePort),
         ]
+        if let grpcPort { arguments += ["-grpc", String(grpcPort), "-grpc-use-token"] }
         if coldBoot { arguments.append("-no-snapshot-load") }
         return arguments
     }
 
-    private func launchEmulator(sdk: AndroidSDK, avd: AVD, consolePort: Int, grpcPort: Int, coldBoot: Bool) throws -> Process {
+    private func launchEmulator(sdk: AndroidSDK, avd: AVD, consolePort: Int, grpcPort: Int?, coldBoot: Bool) throws -> Process {
         let process = Process()
         process.executableURL = sdk.emulatorURL
         process.arguments = Self.emulatorArguments(
@@ -284,7 +294,9 @@ public final class AndroidBackend: DeviceBackend {
 
     private func waitUntilBooted(_ emulator: RunningEmulator, name: String, timeout: Duration) async throws {
         let deadline = ContinuousClock.now + timeout
-        while !(await Self.hasFinishedBooting(emulator)) {
+        var connection: (any AdbTransport)?
+        defer { connection?.close() }
+        while !(await Self.hasFinishedBooting(emulator, connection: &connection)) {
             if kill(emulator.processID, 0) != 0 { throw DeviceError.operationFailed("The emulator for \(name) stopped while booting.") }
             if ContinuousClock.now > deadline { throw DeviceError.timedOut("\(name) to finish booting") }
             try await Task.sleep(for: .seconds(1))
@@ -294,12 +306,24 @@ public final class AndroidBackend: DeviceBackend {
 
     /// True once adb answers and Android says `sys.boot_completed`.
     static func hasFinishedBooting(_ emulator: RunningEmulator) async -> Bool {
-        guard let key = try? AdbKey.load(),
-            let adb = try? await AdbConnection.connect(port: emulator.adbPort, key: key, timeout: .seconds(3))
-        else { return false }
-        defer { adb.close() }
-        let result = try? await adb.shell("getprop sys.boot_completed", timeout: .seconds(5))
-        return result?.output.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+        var connection: (any AdbTransport)?
+        defer { connection?.close() }
+        return await hasFinishedBooting(emulator, connection: &connection)
+    }
+
+    static func hasFinishedBooting(_ emulator: RunningEmulator, connection: inout (any AdbTransport)?) async -> Bool {
+        if connection == nil, let key = try? AdbKey.load() {
+            connection = try? await AdbConnection.connect(port: emulator.adbPort, key: key, timeout: .seconds(3))
+        }
+        guard let adb = connection else { return false }
+        do {
+            let result = try await adb.shell("getprop sys.boot_completed", timeout: .seconds(5))
+            return result.succeeded && result.output.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+        } catch {
+            adb.close()
+            connection = nil
+            return false
+        }
     }
 
     public func shutdown(_ id: DeviceID) async throws {

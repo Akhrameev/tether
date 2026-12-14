@@ -201,7 +201,9 @@ public final class AndroidSession: DeviceSession {
 
         var controller: EmulatorController?
         var version = ""
-        if let port = emulator.grpcPort, let client = try? GRPCClient(port: port, bearerToken: emulator.grpcToken) {
+        if EmulatorTransport.selected() != .adb, let port = emulator.grpcPort,
+           let client = try? GRPCClient(port: port, bearerToken: emulator.grpcToken)
+        {
             let candidate = EmulatorController(client: client)
             if let status = try? await candidate.status() {
                 controller = candidate
@@ -235,6 +237,8 @@ public final class AndroidSession: DeviceSession {
             }
             initialIsCover = initialPosture == .closed
             switch spec.layout {
+            case .dualDisplay where controller == nil:
+                break
             case .dualDisplay(let innerSize, let innerDensity, let coverSize, let coverDensity):
                 if initialIsCover {
                     initialDisplayID = 1
@@ -911,14 +915,23 @@ public final class AndroidSession: DeviceSession {
                 return try Screenshot(surface: frame.surface, scale: display.info.scale, colorSpace: display.info.colorSpace)
             }
         }
-        let png = try await adb.exec("screencap -p", timeout: .seconds(20))
+        let capture = await resolveScreencap()
+        let png = try await capture.read(over: adb, png: true)
         guard let cgImage = Self.decodePNG(png) else { throw DeviceError.operationFailed("screencap returned no image.") }
         let turns = orientation.quarterTurnsToUpright
         return Screenshot(image: try Self.rotated(cgImage, clockwiseQuarterTurns: (4 - turns) % 4), scale: scale)
     }
 
+    func resolveScreencap() async -> AdbScreencap {
+        let hardwareID = controller == nil ? nil : state.withLock { $0.isShowingCover ? 1 : $0.activeDisplayID }
+        return await AdbScreencap.resolve(over: adb, preferred: hardwareID)
+    }
+
     static func decodePNG(_ data: Data) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let signature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        guard let start = data.range(of: signature)?.lowerBound,
+            let source = CGImageSourceCreateWithData(data[start...] as CFData, nil)
+        else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
