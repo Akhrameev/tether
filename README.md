@@ -22,7 +22,7 @@
 
 <p align="center">
   <a href="https://github.com/ldakhoa/tether/releases/latest"><b>Download</b></a> ·
-  <a href="https://khoale.space/apps/tether/">Website</a> ·
+  <a href="https://tethercli.space/">Website</a> ·
   <a href="#install">Install</a> ·
   <a href="#features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·

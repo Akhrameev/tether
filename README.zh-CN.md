@@ -22,7 +22,7 @@
 
 <p align="center">
   <a href="https://github.com/ldakhoa/tether/releases/latest"><b>下载</b></a> ·
-  <a href="https://khoale.space/apps/tether/">网站</a> ·
+  <a href="https://tethercli.space/">网站</a> ·
   <a href="#安装">安装</a> ·
   <a href="#功能">功能</a> ·
   <a href="README.md#screenshots">截图</a> ·

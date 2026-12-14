@@ -5,7 +5,7 @@
     "name": "Tether contributors",
     "url": "https://github.com/ldakhoa/tether"
   },
-  "homepage": "https://khoale.space/apps/tether/",
+  "homepage": "https://tethercli.space/",
   "repository": "https://github.com/ldakhoa/tether",
   "license": "GPL-3.0-only",
   "icon": "./App/Resources/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png",
