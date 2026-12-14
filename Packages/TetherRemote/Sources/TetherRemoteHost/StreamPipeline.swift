@@ -475,15 +475,12 @@ actor StreamPipeline {
     }
 
     private func info() -> StreamInfo {
-        // Derive point dimensions from the encoder's actual source pixel size when available so
-        // `pointWidth / pointHeight` always matches the encoded video frame's exact aspect ratio,
-        // even during Android foldable display switches before `DisplayView` swaps.
-        let scale = display.info.scale
+        let geometry = display.info
         let points: CGSize
-        if sourceSize.width > 0, sourceSize.height > 0, scale > 0 {
-            points = CGSize(width: sourceSize.width / scale, height: sourceSize.height / scale)
+        if sourceSize != geometry.pixelSize, sourceSize.width > 0, sourceSize.height > 0, geometry.scale > 0 {
+            points = CGSize(width: sourceSize.width / geometry.scale, height: sourceSize.height / geometry.scale)
         } else {
-            points = display.info.pointSize
+            points = geometry.pointSize
         }
         return StreamInfo(
             streamId: streamID,

@@ -16,11 +16,13 @@ public struct DisplayInfo: Hashable, Sendable, Codable {
     public var scale: Double
     /// `CGColorSpace` name the pixels are encoded in, e.g. `CGColorSpace.displayP3`. Nil means sRGB.
     public var colorSpaceName: String?
+    private var logicalPointSize: CGSize?
 
-    public init(pixelSize: CGSize, scale: Double, colorSpaceName: String? = nil) {
+    public init(pixelSize: CGSize, scale: Double, colorSpaceName: String? = nil, logicalPointSize: CGSize? = nil) {
         self.pixelSize = pixelSize
         self.scale = scale
         self.colorSpaceName = colorSpaceName
+        self.logicalPointSize = logicalPointSize
     }
 
     /// The colour space to show and save the pixels in. Nil means sRGB.
@@ -29,7 +31,7 @@ public struct DisplayInfo: Hashable, Sendable, Codable {
     }
 
     public var pointSize: CGSize {
-        CGSize(width: pixelSize.width / scale, height: pixelSize.height / scale)
+        logicalPointSize ?? CGSize(width: pixelSize.width / scale, height: pixelSize.height / scale)
     }
 }
 

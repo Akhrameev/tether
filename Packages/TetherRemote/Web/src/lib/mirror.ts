@@ -5,7 +5,9 @@
 
 import {
   foldableDisplayKind,
+  foldableDisplayLabel,
   frameLayout,
+  frameMargin,
   hingeBend,
   hingePanels,
   isAppleFoldable,
@@ -15,7 +17,6 @@ import {
   zoomInScale,
   zoomOutScale,
   postureAngle,
-  BARE_MARGIN,
   BARE_SHAPE,
 } from './frame.ts';
 import type { FrameLayout, FrameShape, HingeBend } from './frame.ts';
@@ -27,7 +28,8 @@ import {
   treePointForView3D,
   viewToNative3D,
 } from './foldable3d.ts';
-import type { FoldableModelFrame } from './foldable3d.ts';
+import type { FoldableModelFrame, RenderedFoldFrame } from './foldable3d.ts';
+import { androidFoldPose } from './androidFold3d.ts';
 import { bench, measureSharpness } from './bench.ts';
 import { Presenter } from './presenter.ts';
 import type { QueuedFrame } from './presenter.ts';
@@ -465,13 +467,14 @@ export class Mirror {
     if (next === this.#showsFrame) return;
     this.#showsFrame = next;
     this.#animateZoomTransition();
-    if (!next && this.#streamId !== null && this.#lastModelConfig !== null) {
+    if (!next && this.#streamId !== null && (this.#lastModelConfig !== null || this.#foldable3D?.hasFrame)) {
+      const hostModel = this.#lastModelConfig !== null;
       this.#lastModelConfig = null;
       this.#targetModelSize = null;
       this.#foldable3D?.clear();
       this.#stage.dataset.model3d = 'false';
       this.#stage.dataset.overButton = 'false';
-      this.#connection.send({
+      if (hostModel) this.#connection.send({
         type: 'configureFoldableModel',
         streamId: this.#streamId,
         enabled: false,
@@ -481,6 +484,9 @@ export class Mirror {
         appearance: currentAppearance(),
       });
       if (this.status === 'live') this.#canvas.hidden = false;
+    }
+    if (!next && this.#device?.platform === 'android' && this.posture && this.#streamId !== null) {
+      this.#connection.send({ type: 'requestKeyframe', streamId: this.#streamId });
     }
     this.#changed();
   }
@@ -750,7 +756,7 @@ export class Mirror {
       this.#failures = 0;
     }
     if (displayChanged) {
-      this.#foldable3D?.setVideoDisplay(foldableDisplayKind(info.pointWidth, info.pointHeight));
+      if (isAppleFoldable(this.#device)) this.#foldable3D?.setVideoDisplay(foldableDisplayKind(info.pointWidth, info.pointHeight));
       this.#wasLiveVideo3D = false;
       this.#displayDrawn = false;
       this.#canvas.hidden = true;
@@ -811,7 +817,7 @@ export class Mirror {
     let wanted = wantedLongSide(Math.max(screen.width, screen.height) * this.#displayScale, globalThis.devicePixelRatio);
     let bothScreens = false;
     if (this.posture) {
-      const display = foldableDisplayKind(this.info.pointWidth, this.info.pointHeight);
+      const display = foldableDisplayLabel(this.#device, this.info.pointWidth, this.info.pointHeight, true) === 'Cover' ? 'cover' : 'inner';
       this.#foldableLongSides[display] = wanted;
       const other = this.#foldableLongSides[display === 'cover' ? 'inner' : 'cover'];
       bothScreens = other !== undefined;
@@ -898,6 +904,7 @@ export class Mirror {
         this.#modelCanvas,
         this.#modelOverlay,
         (frame) => this.#positionModel3D(frame),
+        this.#onChange,
       );
       this.#foldable3D.setHostClock((hostUs) => this.#connection.hostTimeToPageMs?.(hostUs));
       return this.#foldable3D;
@@ -913,7 +920,7 @@ export class Mirror {
    * zoomed out) and applies an instant GPU-composited preview scale while the host renders
    * the crisp RealityKit frame at the new zoom level.
    */
-  #positionModel3D(frame: FoldableModelFrame | null = this.#foldable3D?.currentFrame ?? null): void {
+  #positionModel3D(frame: RenderedFoldFrame | null = this.#foldable3D?.currentFrame ?? null): void {
     if (!frame || !this.#modelCanvas) return;
     const stageW = this.#stage.clientWidth;
     const stageH = this.#stage.clientHeight;
@@ -967,12 +974,30 @@ export class Mirror {
     });
   }
 
+  #syncAndroidFold(shape: FrameShape, layout: FrameLayout): void {
+    if ((!this.posture && !this.#foldable3D?.hasFrame) || !this.#model3dSupported || this.#model3dUnavailable
+      || (shape.family !== 'androidFoldableInner' && shape.family !== 'androidFoldableCover')) return;
+    const renderer = this.#ensureFoldable3D();
+    if (!renderer) return;
+    const needsPicture = !renderer.hasFrame && this.status === 'live';
+    const angle = this.posture?.posture === 'closed' ? 180 : postureAngle(this.posture) ?? 180;
+    try {
+      renderer.setAndroidPose(androidFoldPose(shape, layout, angle));
+    } catch {
+      this.#fallbackTo2D();
+      return;
+    }
+    if (needsPicture && this.#streamId !== null) {
+      this.#connection.send({ type: 'requestKeyframe', streamId: this.#streamId });
+    }
+  }
+
   #onFoldableModelFrame(modelFrame: FoldableModelFrame): void {
     if (modelFrame.streamId !== this.#streamId) {
       if (!this.#preview) bench?.modelFrameDiscarded(modelFrame.streamId, modelFrame.sequence, 'streamReplaced');
       return;
     }
-    if (this.#model3dUnavailable) return;
+    if (this.#model3dUnavailable || !isAppleFoldable(this.#device)) return;
     const renderer = this.#ensureFoldable3D();
     if (!renderer) return;
     const was3D = this.isModel3D;
@@ -1301,18 +1326,21 @@ export class Mirror {
       const turns = this.#protocol.quarterTurns(this.orientation);
       const { width, height, source } = picture;
       const using3D = this.isModel3D;
-      if (this.#foldable3D && !this.#model3dUnavailable && this.#lastModelConfig !== null) {
+      const info = this.info;
+      const aspectMismatch = Boolean(
+        info && info.pointWidth > 0 && info.pointHeight > 0 && width > 0 && height > 0
+        && Math.abs((width / height) / (info.pointWidth / info.pointHeight) - 1) > 0.12,
+      );
+      if (aspectMismatch && this.#device?.platform === 'android' && this.posture) {
+        this.#connection.frameSkipped(streamId, size);
+        bench?.frameSkipped(frame.captureUs);
+        return;
+      }
+      if (this.#foldable3D && !this.#model3dUnavailable && (using3D || this.#lastModelConfig !== null)) {
         this.#foldable3D.presentVideo(source, timestamp);
       }
       const canvas = this.#canvas;
       if (!using3D && this.#context) {
-        const info = this.info;
-        // Guard against stretching an in-flight frame from the previous foldable display into
-        // the newly-announced display's aspect ratio box.
-        const aspectMismatch = Boolean(
-          info && info.pointWidth > 0 && info.pointHeight > 0 && width > 0 && height > 0
-          && Math.abs((width / height) / (info.pointWidth / info.pointHeight) - 1) > 0.12,
-        );
         if (!aspectMismatch) {
           const uprightWidth = turns % 2 ? height : width;
           const uprightHeight = turns % 2 ? width : height;
@@ -1340,7 +1368,7 @@ export class Mirror {
       // Latency is measured here, at the refresh that shows the frame, so it includes the wait.
       this.#connection.frameDisplayed(streamId, frame.captureUs, size);
       const hasLive3D = using3D && Boolean(this.#foldable3D?.hasLiveVideo);
-      if (using3D) this.#foldable3D?.setVisible(true);
+      if (using3D && this.#modelCanvas?.hidden) this.#foldable3D?.setVisible(true);
       const becameLive = this.status !== 'live';
       if (becameLive || (!using3D && canvas.hidden) || (hasLive3D && !this.#wasLiveVideo3D)) {
         this.status = 'live';
@@ -1378,13 +1406,6 @@ export class Mirror {
   layout(): void {
     const info = this.info;
     const { body, cutout, homeButton, hinge } = this.#parts;
-    const using3D = this.isModel3D;
-    this.#stage.dataset.model3d = using3D ? 'true' : 'false';
-    if (using3D) {
-      this.#canvas.hidden = true;
-      this.#foldable3D?.setVisible(this.status === 'live');
-    }
-    const live = this.status === 'live' && !this.#canvas.hidden && !using3D;
     const wasBent = Boolean(this.#bend);
     this.#bend = null;
     if (this.#foldPanels) this.#foldPanels.hidden = true;
@@ -1402,8 +1423,10 @@ export class Mirror {
       ? shapeForDevice(this.#device, info.pointWidth, info.pointHeight, Boolean(this.posture))
       : BARE_SHAPE;
     const zoomScale = this.#zoomMode === 'fit' ? null : this.#zoomMode;
+    const standalone = !this.#preview && !this.#stage.classList?.contains('canvas-stage');
+    const margin = frameMargin(this.#device, drawsBody, standalone);
     const layout = frameLayout(shape, info.pointWidth, info.pointHeight, turns,
-      this.#stage.clientWidth, this.#stage.clientHeight, drawsBody ? undefined : BARE_MARGIN, zoomScale);
+      this.#stage.clientWidth, this.#stage.clientHeight, margin, zoomScale);
     if (!layout) {
       this.#screenRect = null;
       this.#bodyRect = null;
@@ -1413,6 +1436,14 @@ export class Mirror {
     this.#currentScale = layout.scale;
     this.#fitScale = layout.fitScale;
     this.#syncFoldableModel();
+    this.#syncAndroidFold(shape, layout);
+    const using3D = this.isModel3D;
+    this.#stage.dataset.model3d = String(using3D);
+    if (using3D) {
+      this.#canvas.hidden = true;
+      this.#foldable3D?.setVisible(this.status === 'live');
+    }
+    const live = this.status === 'live' && !this.#canvas.hidden && !using3D;
     this.#stage.dataset.zoomed = String(
       this.#zoomMode !== 'fit'
       && (layout.body.width + 24 > this.#stage.clientWidth || layout.body.height + 24 > this.#stage.clientHeight),
@@ -1439,7 +1470,8 @@ export class Mirror {
       }
     }
     if (live && layout.hingeKind === 'crease' && this.#foldPanels) {
-      const angle = postureAngle(this.posture);
+      const angle = this.#device?.platform === 'android' && this.posture?.posture === 'closed'
+        ? undefined : postureAngle(this.posture);
       this.#bend = hingeBend(layout.body, turns, angle, layout.creaseAxis ?? 'horizontal');
       if (this.#bend) {
         this.#layoutPanels(layout);

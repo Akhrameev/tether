@@ -415,7 +415,7 @@ public final class AndroidBackend: DeviceBackend {
             foldable: FoldableProfile(
                 axis: .vertical,
                 dualDisplayCover: nil,
-                coverRegion: (x: 0, y: 0, width: 1038, height: 2152),
+                coverRegion: (x: 0, y: 0, width: 1080, height: 2424),
                 hingeArea: "1038-0-0-2152"
             )
         ),

@@ -364,6 +364,19 @@ the browser cannot decode the stream. MJPEG requires protocol version 5. Both co
 over the encrypted session. The page saves the choice locally, and `?codec=auto`, `?codec=h264`
 or `?codec=mjpeg` overrides the saved choice when opening the page.
 
+## Android Fold
+
+With **Show Device Frame** on, book-style Android foldables use a local WebGL2 model. The
+browser maps the video, pointer input and inspector highlights through the same mesh. The inner
+display bends around the hinge; the cover stays flat. A display change waits for the incoming
+picture before turning the old one away. Browsers without WebGL2 keep the CSS frame and bend.
+The Android model needs the fold controls (protocol version 3), not a model from Xcode.
+
+Zoom to Fit uses the available stage and the active Android display's logical aspect ratio, not
+the encoder's rounded video dimensions. Pixel 9 and Pixel 9 Pro Fold use Android Studio's skin
+insets. New Pixel 9 Pro Fold AVDs use a 2076 × 2152 inner display and a 1080 × 2424 cover;
+existing AVDs retain their own cover size. Turn off **Show Device Frame** to fit the screen alone.
+
 ## iPhone Duo
 
 When the Mac host has Xcode’s foldable model (`V68.usdz`) and the browser supports WebGL2 on a

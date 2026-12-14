@@ -155,10 +155,11 @@ Every backend sends frames and takes coordinates in **display points, top-left o
 
 - **Pure-Swift clients**: Tether speaks the ADB wire protocol (`AdbConnection`, `AdbServerClient`, `AdbKey`), the Emulator Console, and HTTP/2 gRPC + Protobuf (`GRPCClient`, `EmulatorController`, `SnapshotService`) directly. Emulators need no `adb` binary or Java install. Real devices connect through the ADB server over USB or Wireless Debugging.
 - **Emulator display ([`AndroidDisplay.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/AndroidDisplay.swift))**: Calls gRPC `streamScreenshot` with inline pixels by default. Shared memory is opt-in because some emulator builds crash before they can reject an MMAP request. Converts RGBA8888 into a 3-`IOSurface` BGRA ring, removes emulator rotation, and handles both dual-display and sub-region foldables.
-- **On-device agent ([`Main.java`](../Packages/TetherAndroid/Agent/src/dev/tether/agent/Main.java), [`AndroidAgentClient.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/Agent/AndroidAgentClient.swift), [`H264Decoder.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/Display/H264Decoder.swift))**: Real Android devices and emulators without gRPC use this agent. Tether pushes `TetherAndroidAgent.dex` to `/data/local/tmp/tether-agent.dex` (cached by SHA-256) and starts it with `app_process`. It accepts two `localabstract:` streams over ADB:
+- **Sub-region foldables**: Emulators with `hw.displayRegion.0.1` prefer the agent for video and touches in the logical display's coordinates, avoiding letterboxing in the gRPC screenshot stream. gRPC still controls the hinge and supplies video if the agent cannot start or deliver its first frame. On system images without foldable device states, Tether uses `wm size` for the configured cover when closed and restores the previous size when opened or partly opened.
+- **On-device agent ([`Main.java`](../Packages/TetherAndroid/Agent/src/dev/tether/agent/Main.java), [`AndroidAgentClient.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/Agent/AndroidAgentClient.swift), [`H264Decoder.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/Display/H264Decoder.swift))**: Real Android devices and emulators without gRPC also use this agent. Tether pushes `TetherAndroidAgent.dex` to `/data/local/tmp/tether-agent.dex` (cached by SHA-256) and starts it with `app_process`. It accepts two `localabstract:` streams over ADB:
   1. **Video**: `VirtualDisplay` feeds Android `MediaCodec` H.264 (≤ 1920 px long edge, 8 Mbps, 60 fps, Annex-B). On macOS, `H264AnnexB` converts NAL units to AVCC. VideoToolbox `VTDecompressionSession` decodes directly into `IOSurface`s and reconfigures on rotation or fold.
   2. **Control**: Binary multi-touch, key, text, and wake commands go through `InputManager`. One-shot CLI modes also set volume (`IAudioService`) and paste Unicode text (`IClipboard` and `KEYCODE_PASTE`).
-- **Fallback**: If the agent cannot run, [`AndroidSession.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/AndroidSession.swift) falls back to `AdbPollingDisplay` (`adb screencap` and `adb input`).
+- **Fallback**: Without gRPC or the agent, [`AndroidSession.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/AndroidSession.swift) falls back to `AdbPollingDisplay` (`adb screencap` and `adb input`).
 
 ---
 
@@ -250,6 +251,7 @@ Remote streaming uses three Rust crates (`tether-remote`, `tether-remote-ffi`, `
   - Decodes H.264 with WebCodecs `VideoDecoder`, or switches automatically to MJPEG.
   - `Presenter` fits a smooth timeline to host capture times and adds a small jitter buffer. During active touch or key input (plus 1 s after), it lowers that delay to keep control fast.
   - Two Web Workers (`shellDecoder.ts`, `shellPng.ts`) decode 3D Duo shell PNGs off the main thread. `foldable3d.ts` warps live video onto the 3D screen mesh in WebGL2.
+  - For Android book foldables, [`androidFold3d.ts`](../Packages/TetherRemote/Web/src/lib/androidFold3d.ts) generates the mesh and renders the shell locally. Layout and input use the logical Android screen size even when the H.264 encoder rounds the video to multiples of eight pixels.
   - Hidden tabs release their stream after 10 s (`HIDDEN_RELEASE_MS`). Swapping `protocol.ts` and `transport.ts` produces a standalone static demo build.
 
 ---

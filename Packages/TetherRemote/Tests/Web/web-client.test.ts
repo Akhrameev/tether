@@ -867,9 +867,10 @@ async function withShellWorkers(answer, body) {
 check('uploads a shell its workers decoded as plain bytes', async () => {
   const answer = ({ id }) => ({ id, width: 2, height: 1, buffer: new ArrayBuffer(16), length: 8 });
   await withShellWorkers(answer, async ({ renderer, uploads, workers, browserDecodes }) => {
-    assert.equal(workers.length, 2);
+    assert.equal(workers.length, 0);
     const shellPng = new Uint8Array([1, 2, 3]);
     await renderer.applyFrame({ sequence: 1, activeDisplay: 'cover', previewingOpening: false, shellPng });
+    assert.equal(workers.length, 2);
     assert.equal(renderer.currentFrame.sequence, 1);
     assert.equal(workers[0].received[0].png, shellPng);
     // Width, height and the bytes themselves, not a picture the upload has to read back.

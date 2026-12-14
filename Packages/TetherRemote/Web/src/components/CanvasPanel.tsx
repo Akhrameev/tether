@@ -748,7 +748,7 @@ const CanvasDevice = memo(function CanvasDevice({
           if (foldableDisplayKind(shape.pointWidth, shape.pointHeight) === 'inner') openShape = shape;
           else coverShape = shape;
         }
-        const heldOpen = Boolean(shape?.foldable && openShape && mirror.isModel3D);
+        const heldOpen = Boolean(shape?.foldable && openShape && mirror.isModel3D && deviceRef.current.platform === 'ios');
         callbacks.current.onShape(id, heldOpen ? openShape : shape);
         // The selection outlines the body as it is now: the closed one inside the open body's box.
         // The cover display takes over as a fold begins, so the outline closes in with the fold.
@@ -940,7 +940,7 @@ const CanvasDevice = memo(function CanvasDevice({
           />
         )}
         {(!live || message) && (
-          <DevicePlaceholder device={device} showsFrame={showsFrame}>
+          <DevicePlaceholder device={device} showsFrame={showsFrame} standalone={false}>
             {message && <CanvasMessage message={message} />}
           </DevicePlaceholder>
         )}
