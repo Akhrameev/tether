@@ -13,7 +13,7 @@ sections below it say how simulators, emulators and foldables are managed.
 | Logs | Yes | Not yet | Yes | Yes |
 | Device settings, simulated location | Yes (volume is the simulator's own, on top of the Mac's; 0 mutes it) | Yes | Yes (appearance, text size, reduce motion, slow animations, contrast, colour filters, volume, location & routes, battery, network speed & latency, cellular state, incoming calls & SMS) | Yes (appearance, text size, reduce motion, slow animations, contrast, colour filters, volume) |
 | Liquid Glass | Clear/Tinted or opacity, as reported by Xcode | Opacity, on supported versions of iOS and iPadOS | No | No |
-| Network capture | [App Metrics](../Packages/TetherNetworkMetrics/README.md) or automatically routed Proxy | You set the proxy and trust the certificate on the device; Tether lists the steps (a browser cannot start it) | Routed automatically | Routed automatically via `adb reverse` (a browser cannot start it) |
+| Network capture | [App Metrics](../Packages/TetherNetworkMetrics/README.md) or [automatic proxy](standalone.md#capture-network-traffic-without-the-app), including Safari and web views when the simulator allows its proxy to be set | You set the proxy and trust the certificate on the device; Tether lists the steps (a browser cannot start it) | Routed automatically | Routed automatically via `adb reverse` (a browser cannot start it) |
 | Rotate | Yes | No | Yes | Yes (via `user_rotation`) |
 | Rename, delete | Yes (Mac app, browser page and agents) | No | Yes, and wipe its data while shut down (Mac app, browser page and agents; agents must ask you before deleting or wiping) | No |
 | Edit hardware settings, duplicate | No | No | While shut down (Mac app, browser page and agents) | No |

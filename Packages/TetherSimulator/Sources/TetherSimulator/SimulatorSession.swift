@@ -41,7 +41,7 @@ public final class SimulatorSession: DeviceSession {
     let bootTime: String?
     /// Where crash reports are looked for; tests point it at a folder of their own.
     let crashReportsDirectory: URL
-    /// Where the library that routes this simulator's apps through a capture proxy is built.
+    /// Where the simulator proxy helper and fallback library are built.
     let networkRouteDirectory: URL
     private var guest: SimulatorGuest { SimulatorGuest(simctl: simctl, udid: device.id.rawValue) }
 

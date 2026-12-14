@@ -142,9 +142,13 @@ tether network stop
 
 It signs HTTPS with a certificate of its own, kept in the daemon's state folder
 (`~/Library/Application Support/Tether/standalone`, or `--state-dir`), which starting a capture
-adds to a simulator's or a rooted emulator's trust store; the Mac's keychain is not touched. On a
-simulator, only apps launched after the capture started are routed, and Safari and web views never
-are. Stop the capture, or the daemon, before using the device without it.
+adds to a simulator's or a rooted emulator's trust store; the Mac's keychain is not touched.
+
+On iOS simulators, Tether first sets the proxy inside that simulator only, leaving the Mac's
+proxy unchanged. This captures new connections from apps that use the system proxy, including
+Safari and `WKWebView`. If a runtime does not allow that setting, Tether falls back to routing
+`URLSession` in apps launched after capture starts, without Safari or web views. Relaunch an app
+if its requests are missing. Stop capture or quit the daemon to restore the simulator's proxy.
 
 Paired browsers are not given capture unless the host is started with
 `--browser-network-capture`: what it records includes the passwords and tokens apps send.

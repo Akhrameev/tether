@@ -326,7 +326,7 @@ private struct CertificateStepHint: View {
 
 private struct RelaunchHint: View {
     var body: some View {
-        Label("Apps already running must be relaunched before their traffic shows here.", systemImage: "info.circle")
+        Label("If an app’s traffic is missing, try relaunching it.", systemImage: "info.circle")
             .font(.caption)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)

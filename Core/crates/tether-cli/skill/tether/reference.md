@@ -277,8 +277,10 @@ Simulators and Android emulators are routed automatically. On an emulator Tether
 certificate in the system store when the image allows root (google_apis images do), so HTTPS is
 read in apps that trust system certificates; otherwise `network_status` gives the person one
 step, after which only apps that trust user certificates (such as Chrome) are read. On a
-simulator, only apps launched after `network_start` are routed, and Safari and web views never
-are. The standalone daemon records the same way, with a certificate of its own in its state
+simulator, Tether first sets the simulator's own proxy, which also captures Safari and web views.
+If the runtime disallows that, only URLSession traffic from apps launched after `network_start`
+is routed. Relaunch an app if its traffic is missing.
+The standalone daemon records the same way, with a certificate of its own in its state
 folder; its browser page is offered capture only with `tether serve --browser-network-capture`.
 
 - `network_start`, `network_stop`, `network_clear`.
