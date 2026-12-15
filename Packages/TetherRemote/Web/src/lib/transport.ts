@@ -21,8 +21,8 @@ export const INSECURE_CONTEXT_MESSAGE = 'Open this page through localhost or htt
   + 'http://localhost:<port>/) or an HTTPS proxy whose name is listed there.';
 
 /** Reads /config.json. */
-export async function loadConfig(): Promise<HostConfig> {
-  const response = await fetch('/config.json', { cache: 'no-store' });
+export async function loadConfig(signal?: AbortSignal): Promise<HostConfig> {
+  const response = await fetch('/config.json', { cache: 'no-store', signal });
   if (!response.ok) {
     throw new Error(`The page could not read its settings (HTTP ${response.status}).`);
   }

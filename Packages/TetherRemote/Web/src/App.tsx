@@ -551,7 +551,7 @@ export function App() {
       if (handledBy3D) {
         overlay.hidden = true;
         for (const entry of mirror.overlays(overlay, highlight)) entry.overlay.hidden = true;
-        setExtraHighlights([]);
+        setExtraHighlights((prev) => (prev.length ? [] : prev));
         return;
       }
     }
@@ -668,19 +668,26 @@ export function App() {
     focusStageOnReturn.current = false;
   }, [gridActive, syncMirror, focusStage]);
 
-  /** Chooses the selected device, as the page remembers it, and nothing else. */
+  // The canvas already owns the target mirror. Publish its controls with the
+  // selection so the toolbar need not wait for an effect after the switch.
+  const selectId = useCallback((id: string | null) => {
+    if (selectedIdRef.current === id) return;
+    selectedIdRef.current = id;
+    setSelectedId(id);
+    if (canvasActiveRef.current) publishMirror();
+  }, [publishMirror]);
+
   /** A click on the canvas's empty space selected nothing: no device is selected for it meanwhile. */
   const canvasDeselectedRef = useRef(false);
   const chooseSelection = useCallback((id: string) => {
     canvasDeselectedRef.current = false;
-    selectedIdRef.current = id;
-    setSelectedId(id);
+    selectId(id);
     try {
       if (remembersSelection(id)) localStorage.setItem(SELECTION_KEY, id);
     } catch {
       // Storage unavailable.
     }
-  }, []);
+  }, [selectId]);
 
   const toggleCanvas = useCallback(() => {
     if (canvasActiveRef.current) {
@@ -699,7 +706,7 @@ export function App() {
     canvas.setActive(true);
     const next = selectionOnEntering(canvas.members, selectedIdRef.current);
     if (next && next !== selectedIdRef.current) chooseSelection(next);
-    publishMirror();
+    else publishMirror();
   }, [canvas, syncMirror, chooseSelection, publishMirror]);
 
   useLayoutEffect(() => {
@@ -718,10 +725,9 @@ export function App() {
   const clearCanvasSelection = useCallback(() => {
     if (!canvasActiveRef.current || selectedIdRef.current === null) return;
     canvasDeselectedRef.current = true;
-    selectedIdRef.current = null;
-    setSelectedId(null);
+    selectId(null);
     setCapturesKeyboard(false);
-  }, []);
+  }, [selectId]);
 
   /** One device, or several on the canvas or in the Grid; the layout chosen is the button's next time. */
   const chooseView = useCallback((view: 'single' | DevicesLayout) => {
@@ -752,11 +758,6 @@ export function App() {
     const next = selectionOnEntering(canvas.members, selectedId);
     if (next && next !== selectedId) chooseSelection(next);
   }, [canvasActive, canvas.members, selectedId, chooseSelection]);
-
-  // The selected device's mirror is the one the toolbar, the inspector and the shortcuts use.
-  useEffect(() => {
-    if (canvasActive) publishMirror();
-  }, [canvasActive, selectedId, publishMirror]);
 
   const canvasEngine = useCallback((id: string, engine: CanvasEngine | null) => {
     if (engine) canvasEnginesRef.current.set(id, engine);
@@ -918,8 +919,7 @@ export function App() {
             devicesArrived = true;
             if (!list.some((d) => d.id === chosen)) {
               chosen = list.find((d) => d.state === 'booted')?.id ?? null;
-              selectedIdRef.current = chosen;
-              setSelectedId(chosen);
+              selectId(chosen);
             }
           }
           syncMirror(list, chosen);
@@ -965,10 +965,12 @@ export function App() {
       if (stageRef.current) resizeObserver.observe(stageRef.current);
 
       const onPageHide = () => connection.leave();
+      const onOnline = () => connection.retryNow();
       const onPageShow = (event: PageTransitionEvent) => {
         if (event.persisted) connection.start(null);
       };
       window.addEventListener('pagehide', onPageHide);
+      window.addEventListener('online', onOnline);
       window.addEventListener('pageshow', onPageShow);
 
       connection.start(initialPairingCode);
@@ -977,6 +979,7 @@ export function App() {
         clearInterval(statsTimer);
         resizeObserver.disconnect();
         window.removeEventListener('pagehide', onPageHide);
+        window.removeEventListener('online', onOnline);
         window.removeEventListener('pageshow', onPageShow);
         for (const off of unsubscribers) off();
         input.destroy();
@@ -999,7 +1002,7 @@ export function App() {
       clearTimeout(toastTimerRef.current);
       cleanupAll();
     };
-  }, [layoutHighlight, publishMirror, syncMirror, touchStore, statisticsStore, mirrorRef]);
+  }, [layoutHighlight, publishMirror, selectId, syncMirror, touchStore, statisticsStore, mirrorRef]);
 
   const selectedDevice = useMemo(
     () => devices.find((device) => device.id === selectedId) ?? null,
@@ -1437,14 +1440,15 @@ export function App() {
     setToolsTabRequest({ id: 'agent' });
   }, []);
 
-  // Reset active review draft when switching devices.
+  // Keep the empty draft stable so a selection without a review doesn't
+  // render the entire canvas again just to clear three empty arrays.
   useEffect(() => {
     setReviewActive(false);
     setReviewEditingReviewId(null);
     setReviewFrozenUrl(null);
-    setReviewElements([]);
-    setReviewNotes([]);
-    setReviewUndoStack([]);
+    setReviewElements((prev) => (prev.length ? [] : prev));
+    setReviewNotes((prev) => (prev.length ? [] : prev));
+    setReviewUndoStack((prev) => (prev.length ? [] : prev));
     setReviewSelectedId(null);
     setReviewEditingId(null);
     setReviewAddingToId(null);

@@ -11,6 +11,10 @@ import { errorMessage } from '../types.ts';
 
 /** Waits between attempts after a drop, longest last (repeated). */
 const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 30000];
+// Count unanswered, regularly spaced probes. Suspended timers cannot tell us the link is dead.
+const MISSED_PONG_LIMIT = 8;
+// On a responsive video session a lost link silences both video and pongs.
+const SILENT_VIDEO_LIMIT = 4;
 
 const MESSAGES = {
   wrongCode: 'That code is not the one Tether shows. Check it and try again.',
@@ -26,6 +30,14 @@ const MESSAGES = {
 type ConnectionMode =
   | { kind: 'pair'; code: string }
   | { kind: 'connect'; host: PairedHost };
+
+export interface VideoFrameMessage {
+  streamId: number;
+  keyframe: boolean;
+  captureTimeUs: number;
+  parameterSets: Uint8Array[];
+  data: Uint8Array<ArrayBuffer>;
+}
 
 interface PendingRequest {
   resolve: (result: RemoteResult) => void;
@@ -47,18 +59,23 @@ export class Connection {
   #protocol: Protocol;
   #credentials: Credentials;
   #listeners = new Map<string, Listener[]>();
+  #video = new Map<number, (frame: VideoFrameMessage) => void>();
   #attempt = 0;
   #socket: WebSocket | null = null;
+  #configRequest: AbortController | null = null;
   #client: WasmClient | null = null;
   #mode: ConnectionMode | null = null;
   #fallbackCode: string | null = null;
   #requests = new Map<number, PendingRequest>();
-  #streamStarts = new Map<AbortSignal, Promise<RemoteResult>>();
+  #streamStarts = new Map<AbortSignal, { deviceId: string; reply: Promise<RemoteResult> }>();
   #nextRequestId = 1;
   #handshakeTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   #tickTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   #retryTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   #retries = 0;
+  #missedPongs = 0;
+  #silentVideoProbes = 0;
+  #receivedPongs = 0;
   #established = false;
   #counters: ConnectionCounters = { messages: 0, bytes: 0, receiveUs: 0, receiveMaxUs: 0 };
 
@@ -92,6 +109,14 @@ export class Connection {
     return () => {
       const index = list.indexOf(listener);
       if (index >= 0) list.splice(index, 1);
+    };
+  }
+
+  /** A canvas has one owner per stream. Deliver a picture only to its decoder. */
+  onVideoFrame(streamId: number, receive: (frame: VideoFrameMessage) => void): () => void {
+    this.#video.set(streamId, receive);
+    return () => {
+      if (this.#video.get(streamId) === receive) this.#video.delete(streamId);
     };
   }
 
@@ -149,8 +174,10 @@ export class Connection {
       message: pairingCode ? 'Pairing with Tether…' : 'Connecting to Tether…',
     });
     let config: HostConfig;
+    const request = this.#configRequest = new AbortController();
+    const timeout = setTimeout(() => request.abort(), HANDSHAKE_TIMEOUT_MS);
     try {
-      config = await loadConfig();
+      config = await loadConfig(request.signal);
     } catch (error) {
       if (attempt === this.#attempt) {
         this.#scheduleRetry(error instanceof TypeError
@@ -158,6 +185,9 @@ export class Connection {
           : `Tether is not reachable. ${sentence(errorMessage(error))}`.trim());
       }
       return;
+    } finally {
+      clearTimeout(timeout);
+      if (this.#configRequest === request) this.#configRequest = null;
     }
     if (attempt !== this.#attempt) return;
     this.config = config;
@@ -225,6 +255,7 @@ export class Connection {
 
   #receive(socket: WebSocket, data: unknown): void {
     if (socket !== this.#socket || !(data instanceof ArrayBuffer) || !this.#client) return;
+    this.#silentVideoProbes = 0;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let events: any[];
     const started = performance.now();
@@ -259,14 +290,23 @@ export class Connection {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   #handle(event: any): void {
     switch (event.type) {
+      case 'videoFrame': {
+        const receive = this.#video.get(event.streamId);
+        if (!receive) bench?.frameDropped(event.captureTimeUs, 'streamReplaced');
+        else {
+          try { receive(event); } catch (error) { console.error(error); }
+        }
+        break;
+      }
       case 'paired':
         this.#credentials.rememberHost(event);
         break;
       case 'established':
         clearTimeout(this.#handshakeTimer);
         this.#established = true;
+        this.#receivedPongs = 0;
         this.protocolVersion = event.version ?? 1;
-        this.#retries = 0;
+        this.#missedPongs = 0;
         this.#fallbackCode = null;
         this.#credentials.renameHost(event.hostId, event.hostName);
         this.#setState('connected', { message: `Connected to ${event.hostName}`, hostName: event.hostName });
@@ -313,6 +353,9 @@ export class Connection {
         }
         break;
       case 'pong':
+        this.#missedPongs = 0;
+        // A successful handshake followed by another immediate close must still back off.
+        if (++this.#receivedPongs === 5) this.#retries = 0;
         break;
       default:
         this.#emit(event.type, event);
@@ -374,12 +417,14 @@ export class Connection {
     if (pairing) {
       this.#setState('needsPairing', { message: `Pairing did not finish. ${reason}` });
     } else {
-      this.#scheduleRetry(wasEstablished ? MESSAGES.lost : reason);
+      this.#scheduleRetry(wasEstablished ? MESSAGES.lost : reason, wasEstablished);
     }
   }
 
-  #scheduleRetry(message: string): void {
-    const delay = RETRY_DELAYS_MS[Math.min(this.#retries, RETRY_DELAYS_MS.length - 1)];
+  #scheduleRetry(message: string, reconnect = false): void {
+    // Reopen a working session right away. If it keeps dropping, back off until it is stable.
+    const delay = reconnect && this.#retries === 0 ? 0
+      : RETRY_DELAYS_MS[Math.min(this.#retries, RETRY_DELAYS_MS.length - 1)];
     this.#retries += 1;
     const attempt = this.#attempt;
     this.#setState('waiting', { message, retryAt: Date.now() + delay });
@@ -389,6 +434,8 @@ export class Connection {
   }
 
   #teardown(): void {
+    this.#configRequest?.abort();
+    this.#configRequest = null;
     clearTimeout(this.#handshakeTimer);
     clearTimeout(this.#tickTimer);
     clearTimeout(this.#retryTimer);
@@ -405,6 +452,7 @@ export class Connection {
     this.#mode = null;
     const requests = [...this.#requests.values()];
     this.#requests.clear();
+    this.#video.clear();
     for (const request of requests) request.reject(new Error(MESSAGES.lost));
     if (this.#established) {
       this.#established = false;
@@ -415,14 +463,35 @@ export class Connection {
 
   #startTicking(): void {
     let tick = 0;
+    let previous = performance.now();
     const run = () => {
       if (!this.#established || !this.#client) return;
+      const now = performance.now();
+      if (document.visibilityState === 'hidden' || now - previous > 2500) {
+        this.#missedPongs = 0;
+        this.#silentVideoProbes = 0;
+      } else if (tick >= 5) {
+        // Allow the usual grace period for slow networks and host operations.
+        // Any incoming data breaks the shorter run of unanswered probes.
+        const watching = this.#video.size > 0 && this.#requests.size === 0 && this.#receivedPongs >= 5
+          && (this.roundTripMs() ?? Infinity) < 100;
+        if (!watching) this.#silentVideoProbes = 0;
+        if (this.#missedPongs >= MISSED_PONG_LIMIT || this.#silentVideoProbes >= SILENT_VIDEO_LIMIT) {
+          this.#dropped(MESSAGES.lost);
+          return;
+        }
+        this.#missedPongs += 1;
+        if (watching) this.#silentVideoProbes += 1;
+      }
+      previous = now;
       try {
         this.#client.ping(nowUs());
         if (tick >= 5) this.#client.sendFeedback();
         this.#flush();
       } catch (error) {
         console.warn('ping failed', error);
+        this.#dropped(MESSAGES.lost);
+        return;
       }
       tick += 1;
       this.#tickTimer = setTimeout(run, tick < 5 ? 100 : 1000);
@@ -465,20 +534,24 @@ export class Connection {
     options: { deviceId: string; maxFps: number; maxLongSide: number; codecs: VideoCodec[] },
     signal: AbortSignal,
     accept: (info: StreamInfo) => boolean,
+    foreground = false,
   ): Promise<void> {
-    // A replacement page or view waits for any abandoned starts to get their stopStream.
-    // Starts for the current page can all proceed together.
+    // A new single-device view need not wait for a slow start on another device.
+    // Allow one such overlap. Never race a replacement on the same device or let
+    // rapid clicks build up unlimited abandoned captures. Grid pages drain as a group.
     while (!signal.aborted) {
-      const abandoned = [...this.#streamStarts].filter(([owner]) => owner.aborted).map(([, reply]) => reply);
-      if (!abandoned.length) break;
-      await Promise.allSettled(abandoned);
+      const abandoned = [...this.#streamStarts].filter(([owner]) => owner.aborted);
+      if (!abandoned.length || (foreground && abandoned.length === 1 && abandoned[0][1].deviceId !== options.deviceId)) break;
+      const pending = abandoned.map(([, start]) => start.reply);
+      if (foreground) await Promise.race(pending).catch(() => {});
+      else await Promise.allSettled(pending);
     }
     if (signal.aborted) return;
     const reply = this.#request(
       (requestId) => ({ type: 'startStream', requestId, ...options }),
       (info) => !signal.aborted && accept(info),
     );
-    this.#streamStarts.set(signal, reply);
+    this.#streamStarts.set(signal, { deviceId: options.deviceId, reply });
     try {
       const result = await reply;
       if (result.type !== 'streamStarted') throw new Error('Tether sent no video stream.');
