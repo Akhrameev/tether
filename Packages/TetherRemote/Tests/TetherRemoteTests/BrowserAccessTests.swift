@@ -21,9 +21,10 @@ struct BrowserLoopback {
         browserPort: NWEndpoint.Port = .any, allowedHosts: [String] = [], allowsBrowserNetwork: Bool = false,
         browserNetworkPort: NWEndpoint.Port = .any, localHostName: (@Sendable () -> String?)? = nil,
         store: any RemoteSecureStore = MemorySecureStore(), toolRunner: (any RemoteToolRunner)? = nil,
-        agents: AgentActivityFeed? = nil, allowsTailscale: Bool = false, tailnet: TailnetNameResolver? = nil
+        agents: AgentActivityFeed? = nil, allowsTailscale: Bool = false, tailnet: TailnetNameResolver? = nil,
+        backend: any DeviceBackend = FakeBackend()
     ) async throws {
-        registry = DeviceRegistry(backends: [FakeBackend()])
+        registry = DeviceRegistry(backends: [backend])
         await registry.start()
         await registry.refresh()
 
