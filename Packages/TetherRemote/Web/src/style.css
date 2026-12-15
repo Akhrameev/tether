@@ -1346,6 +1346,11 @@
     pointer-events: auto;
   }
 
+  #toolbar {
+    padding: 8px 16px 14px;
+    overflow: hidden;
+  }
+
   .canvas-bar > #toolbar {
     padding: 0;
     overflow: visible;
@@ -1373,7 +1378,14 @@
   }
 
   .stage[data-live="true"] {
-    cursor: crosshair;
+    cursor: default;
+  }
+
+  /* The hotspot sits on the dot. The two outlines keep it visible over light and dark screens. */
+  .inspect-layer,
+  .vi-canvas[data-measuring]:not([data-dragging]),
+  .cursor-precision {
+    cursor: url("./images/precision-cursor.svg") 10 10, crosshair;
   }
 
   .stage[data-live="true"][data-over-button="true"] {
@@ -1383,7 +1395,6 @@
   .inspect-layer {
     position: absolute;
     inset: 0;
-    cursor: crosshair;
   }
 
   .device-body {
@@ -2690,10 +2701,6 @@
 
   .vi-canvas[data-dragging] {
     cursor: grabbing;
-  }
-
-  .vi-canvas[data-measuring]:not([data-dragging]) {
-    cursor: crosshair;
   }
 
   /* The distances Option draws from the selected view, above every layer. */

@@ -185,7 +185,7 @@ export function Toolbar({
   return (
     <div
       id="toolbar"
-      className={`relative flex flex-none items-center justify-center gap-2 px-4 pt-2 pb-3.5 overflow-hidden ${posture ? 'flex-wrap' : ''}`}
+      className={`relative flex flex-none items-center justify-center gap-2 ${posture ? 'flex-wrap' : ''}`}
       role="toolbar"
       aria-label="Device controls"
       // A device that is not running keeps the bar's room, invisible, so the device drawn above
