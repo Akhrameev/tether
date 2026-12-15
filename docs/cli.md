@@ -39,6 +39,10 @@ tether headless --device-set /tmp/sims        # no window; approvals in the term
 tether serve --demo                           # standalone daemon without Tether.app
 tether control on "Test iPhone" --team ABCDE12345  # let the standalone host control a real iPhone
 tether remote browser                         # a link and a code for remote control in a browser
+tether remote clients                         # list browsers connected to tether serve
+tether remote rotate                          # replace the pairing link, keeping current sessions
+tether remote disconnect <id>                 # revoke one browser pairing
+tether remote disconnect --all                # revoke all browser pairings
 ```
 
 ## Every tool, and what an exit status means

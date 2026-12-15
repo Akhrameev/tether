@@ -143,9 +143,9 @@ pub fn plan(
             || request.tunnel
             || request.public_origin.is_some()
         {
-            arguments.extend(["--web".into(), "--pair".into()]);
+            arguments.extend(["--web".into(), "--session-pair".into()]);
         } else {
-            arguments.push("--web-if-available".into());
+            arguments.push("--session-web-if-available".into());
         }
         if let Some(port) = request.web_port {
             arguments.extend(["--web-port".into(), port.to_string()]);
@@ -697,7 +697,7 @@ mod tests {
                 "--detached",
                 "--browser-network-capture",
                 "--web",
-                "--pair",
+                "--session-pair",
                 "--web-port",
                 "48635",
                 "--network",

@@ -26,6 +26,11 @@ Mac answered at, and tries them again whenever that Mac is not nearby.
 Settings ▸ Remote ▸ Open in Browser opens a page that mirrors and controls the devices, with
 nothing to install. [`tether serve`](standalone.md) serves the same page on a Mac without the app.
 
+In the Mac app, new pairing codes expire after 60 minutes by default. Change this under
+Settings ▸ Remote ▸ New Pairing Codes Expire After. Each code pairs one device or browser
+and allows five attempts. With `tether serve`, the private link stays available for new
+browsers until the server stops or five attempts fail.
+
 ### Mirror and control
 
 - A single device, a live grid of several devices, or a canvas of up to nine (below).

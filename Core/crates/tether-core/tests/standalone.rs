@@ -48,7 +48,7 @@ fn standalone() -> Harness {
             tether_core::webinspector::fake::FakeWebInspectorHost::default(),
         ));
         host.browser = Some(Arc::new(
-            tether_core::browser_host::fake::FakeBrowserHost::default(),
+            tether_core::browser_host::fake::FakeBrowserHost::default().with_client_management(),
         ));
         host.network = Some(Arc::new(
             tether_core::network::fake::FakeNetworkHost::default(),

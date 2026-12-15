@@ -246,6 +246,8 @@ impl ToolHost {
             }
             && (self.rolling_buffer.is_some() || !tool.is_buffer())
             && (self.browser.is_some() || tool != Tool::StartBrowserPairing)
+            && (tool != Tool::ManageBrowserClients
+                || self.browser.as_ref().is_some_and(|b| b.manages_clients()))
     }
 
     pub fn new(

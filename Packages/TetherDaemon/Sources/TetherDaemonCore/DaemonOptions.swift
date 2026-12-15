@@ -28,6 +28,7 @@ public struct DaemonOptions: Sendable {
     public private(set) var browserNetworkCapture = false
     public private(set) var allowedHosts: [String] = []
     public private(set) var pair = false
+    public private(set) var sessionPair = false
     public private(set) var keychain = false
     /// For tests: list these simulators (by UDID) through the real-device backend, which drives
     /// them as it drives a phone, and serve nothing else.
@@ -104,7 +105,9 @@ public struct DaemonOptions: Sendable {
             case "--boot-avd": options.bootAVDs.append(try value())
             case "--detached": options.detached = true
             case "--web", "--remote-browser": options.web = true
-            case "--web-if-available": webIfAvailable = true
+            case "--web-if-available", "--session-web-if-available":
+                webIfAvailable = true
+                options.sessionPair = flag == "--session-web-if-available"
             case "--web-root":
                 options.webRoot = path(try value())
                 options.web = true
@@ -134,7 +137,8 @@ public struct DaemonOptions: Sendable {
                 }
                 options.allowedHosts = BrowserHostList(parsing: options.allowedHosts + entries).names.map(\.description)
                 options.web = true
-            case "--pair":
+            case "--pair", "--session-pair":
+                options.sessionPair = flag == "--session-pair"
                 options.pair = true
                 options.web = true
             case "--keychain": options.keychain = true
