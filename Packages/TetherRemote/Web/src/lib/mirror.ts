@@ -1046,6 +1046,11 @@ export class Mirror {
   }
 
   #changed(): void {
+    if (bench) {
+      this.#stage.dataset.transport = this.info?.codec ?? '';
+      this.#stage.dataset.pointWidth = String(this.info?.pointWidth ?? 0);
+      this.#stage.dataset.pointHeight = String(this.info?.pointHeight ?? 0);
+    }
     this.layout();
     this.#onChange?.();
   }

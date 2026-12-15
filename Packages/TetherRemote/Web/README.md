@@ -876,6 +876,47 @@ away. The replay estimates the page's clock at a refresh from the timestamp plus
 from refresh to draw. A same-display stream replacement can also clear the page's presenter and
 has no dedicated event in the trace. The replay starts with only the history in the trace.
 
+### Browser input to H.264 pixels
+
+Use a disposable portrait `TetherTest-` iPhone. Build the host and signed fixture first from the
+repository root. The fixture generates prices, charts and a scrollable market list locally.
+
+```sh
+Scripts/heavy.sh Scripts/bench-web.sh --build-only
+Scripts/heavy.sh Scripts/build-bench-fixture.sh "$UDID"
+Scripts/with-simulator.sh "$UDID" /bin/bash
+```
+
+In that shell, set `TETHER_BENCH_AGENT_DEVICE` to the agent-device executable bound to this phone.
+
+```sh
+export UDID="$TETHER_SIM_UDIDS"
+xcrun simctl install "$UDID" Packages/TetherViewProbe/Fixture/.build/Bench/ViewProbeFixture.app
+"$TETHER_BENCH_AGENT_DEVICE" open dev.tether.ViewProbeFixture --relaunch --launch-args crypto
+Scripts/heavy.sh Scripts/bench-web.sh touch --simulator "$UDID" --seconds 600 --warmup 3 \
+  --drag-rate 90 --out .reference/bench/touch.json --trace .reference/bench/touch
+exit
+```
+
+`touch` pairs headless Chrome with the local host and keeps the usual H.264 stream open. Each
+ten-second cycle sends ten taps and two drags to the mirror through Chrome's input dispatcher.
+Use a whole number of cycles. The browser reads a marker and checks the corresponding selected
+control or moving coin badge on the canvas. A missing response, a change of transport or resolution,
+a second host stream or a browser error fails the run.
+
+- `tapMs` runs from pointer release until the first matching picture on the canvas. `pressMs`
+  includes the time spent holding the pointer down. Both use the browser's clock.
+- `firstMoveMs` starts at the first movement and includes UIKit's drag threshold. `scrollFps`
+  counts changes in whole-point scroll position between the first and last changed positions
+  in each drag. The stream's presented FPS counts new video frames, including chart animation.
+- The per-stage times use the host clock estimate and the fixture's millisecond uptime marker.
+  Their precision depends on clock alignment. Reading pixels adds work to the page. The test
+  excludes physical touch hardware, network distance and panel scanout.
+
+The report includes minute windows, host and fixture resident memory, JavaScript heap use, and
+the combined frame and gesture distributions. `--trace` saves the raw timeline and gestures in
+`touch.json` inside the given folder. The presenter replay uses the video timeline only.
+
 ### The timeline in the page
 
 On a 60 FPS H.264 simulator stream, the host watches for repeated pairs of display updates
