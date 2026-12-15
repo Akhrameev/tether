@@ -1,5 +1,7 @@
 // The apps list's scopes and wording, as the Apps tab of Tether's inspector on the Mac has them.
 
+import type { Device } from '../types.ts';
+import { isAndroidEmulator, isIOSSimulator } from './deviceActions.ts';
 import type { InstalledAppEntry } from './tools.ts';
 
 export type AppScope = 'all' | 'developer' | 'removable' | 'apple';
@@ -17,6 +19,29 @@ export function appScopeOptions(isAndroid: boolean): { value: AppScope; label: s
 /** Whether the person is likely working on `app`: one a developer installed. */
 export function isDeveloperApp(app: InstalledAppEntry): boolean {
   return app.developer ?? !app.system;
+}
+
+/** Only offer a data reset for an installed, non-system app on a running virtual device. */
+export function canClearAppData(device: Device, app: InstalledAppEntry, tools: ReadonlySet<string>): boolean {
+  return tools.has('clear_app_data') && device.state === 'booted' && Boolean(app.bundleId) && !app.system
+    && (isAndroidEmulator(device) || (isIOSSimulator(device) && isDeveloperApp(app)));
+}
+
+export function canInspectNotifications(device: Device, tools: ReadonlySet<string>): boolean {
+  return isIOSSimulator(device) && device.state === 'booted'
+    && (tools.has('list_notifications') || tools.has('clear_notifications'));
+}
+
+export function clearAppDataPrompt(device: Device, app: InstalledAppEntry) {
+  const scope = isIOSSimulator(device)
+    ? 'Its data container will be erased. Keychain items and shared app groups stay.'
+    : 'Its local files, preferences and accounts will be erased.';
+  return {
+    title: `Clear data for “${app.name || app.bundleId}”?`,
+    message: `${app.bundleId} will stop on “${device.name}”. ${scope} The app stays installed. This can’t be undone.`,
+    button: 'Clear Data',
+    busyLabel: 'Clearing…',
+  };
 }
 
 function inScope(app: InstalledAppEntry, scope: AppScope, isAndroid: boolean): boolean {

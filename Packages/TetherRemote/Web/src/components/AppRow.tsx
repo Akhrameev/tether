@@ -3,7 +3,7 @@
 
 import { Ellipsis, Play, RotateCw, Square } from 'lucide-react';
 import type { InstalledAppEntry } from '../lib/tools.ts';
-import { MacContextMenu, MacMenu, MacMenuItem } from '../ui/MacMenu.tsx';
+import { MacContextMenu, MacMenu, MacMenuItem, MacMenuSeparator } from '../ui/MacMenu.tsx';
 import { MacTooltip } from '../ui/MacTooltip.tsx';
 
 export interface AppRowProps {
@@ -21,6 +21,8 @@ export interface AppRowProps {
   onUserDefaults?: () => void;
   /** Left out when the app's files cannot be read. */
   onDataContainer?: () => void;
+  onNotifications?: () => void;
+  onClearData?: () => void;
 }
 
 export function AppRow({
@@ -36,6 +38,8 @@ export function AppRow({
   onCopyID,
   onUserDefaults,
   onDataContainer,
+  onNotifications,
+  onClearData,
 }: AppRowProps) {
   const label = app.name || app.bundleId;
   const initial = label.trim().charAt(0).toUpperCase() || '?';
@@ -45,6 +49,13 @@ export function AppRow({
       <MacMenuItem label={isAndroid ? 'Copy Package Name' : 'Copy Bundle Identifier'} onClick={onCopyID} />
       {onUserDefaults && <MacMenuItem label="User Defaults…" onClick={onUserDefaults} />}
       {onDataContainer && <MacMenuItem label="App Data Container…" onClick={onDataContainer} />}
+      {onNotifications && <MacMenuItem label="Delivered Notifications…" onClick={onNotifications} />}
+      {onClearData && (
+        <>
+          <MacMenuSeparator />
+          <MacMenuItem label="Clear App Data…" destructive disabled={launching || quitting} onClick={onClearData} />
+        </>
+      )}
     </>
   );
 

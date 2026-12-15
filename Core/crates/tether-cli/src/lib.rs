@@ -16,6 +16,7 @@ mod recording_inspect;
 pub mod remote_browser;
 pub mod remote_connect;
 pub mod render;
+mod script;
 pub mod serve;
 pub mod session;
 pub mod simulator_run;
@@ -318,6 +319,18 @@ fn execute(command: &'static Cmd, parsed: &Parsed) -> i32 {
         Ok(plan) => plan,
         Err(message) => return usage_error(Some(command), &message),
     };
+    if let Err(message) = script::check_options(parsed, &plan) {
+        return usage_error(Some(command), message);
+    }
+    if let Action::Replay(path) = &plan.action {
+        return script::replay(
+            path,
+            &globals.options,
+            globals.device.as_deref(),
+            globals.json,
+        )
+        .unwrap_or_else(|failure| fail(&failure));
+    }
     if plan.action == Action::Status {
         return status::run(&globals.options, globals.json);
     }
@@ -406,6 +419,7 @@ fn execute(command: &'static Cmd, parsed: &Parsed) -> i32 {
         Action::Call { tool, args, pairs } => (tool, args, pairs),
         Action::Tool { tool, args } => (tool.to_owned(), args, Vec::new()),
         Action::Status
+        | Action::Replay(_)
         | Action::Connect(_)
         | Action::Disconnect
         | Action::Tunnel(_)
@@ -438,11 +452,15 @@ fn execute(command: &'static Cmd, parsed: &Parsed) -> i32 {
     {
         arguments.insert("device".into(), json!(device));
     }
+    let recording = match script::Recording::prepare(parsed, &name, &arguments) {
+        Ok(recording) => recording,
+        Err(failure) => return fail(&failure),
+    };
     let result = match session.call(&name, arguments) {
         Ok(result) => result,
         Err(failure) => return fail(&failure),
     };
-    render::show(
+    let code = render::show(
         &result,
         &render::Output {
             tool: &name,
@@ -450,7 +468,14 @@ fn execute(command: &'static Cmd, parsed: &Parsed) -> i32 {
             save_to: plan.save_to.as_deref(),
             path_only: plan.path_only,
         },
-    )
+    );
+    if code == exit::OK
+        && let Some(recording) = recording
+        && let Err(failure) = recording.append()
+    {
+        return fail(&failure);
+    }
+    code
 }
 
 /// Runs the command line (without the program name) and returns the exit status.

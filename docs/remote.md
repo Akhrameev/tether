@@ -85,8 +85,9 @@ A device's context menu follows the Mac's: Open in New Window (a second window o
 that device), Reconnect, Stop Mirroring, Copy Identifier, Rename…, Edit…, Duplicate…, Wipe Data…,
 Delete…, Shut Down…, Start and Cold Boot, plus Restart, with what does not apply to the device
 right now greyed out. Delete… and Wipe Data… ask in the page, in the Mac's words, and not again on
-the Mac: a paired browser can erase any simulator or Android emulator on the Mac, never a real
-device.
+the Mac. A paired browser can duplicate or erase a shut-down simulator or Android emulator.
+Clones include the original apps and their data. The page asks for confirmation before erasing.
+These commands cannot erase physical devices.
 
 ### Debugging tools beside the mirror
 
@@ -98,16 +99,20 @@ Allow Debugging Tools in the Browser controls access to the panel.
   highlighting by CSS selector and picking an element by pointing at the mirror.
 - **Apps**: installed apps with the Mac's scopes, launch and quit controls, Copy Bundle
   Identifier, and read-only views of an app's User Defaults (on a simulator) and data container
-  (on a simulator or emulator, with downloads).
+  (on a simulator or emulator, with downloads). Clear one app’s data on virtual devices or view
+  and clear delivered notifications for one iOS simulator app. Clearing asks in the page.
 - **App actions**: simulator permissions for the app in front, the camera's placeholder and
   mirroring, and Core Animation debug overlays.
 - **Reports**: recent logs, and crash, hang and diagnostic reports to filter, read as summaries or
   originals, and save.
 - **Settings**: the device's appearance, accessibility options, sound and simulated location
   (preset places, coordinates or a GPX route played at the route editor's walking, cycling,
-  driving or typed speed), with controls for the options that device supports.
+  driving or typed speed), with controls for the options that device supports. The page also
+  offers biometric events, Android radios, time zones, Split View, keyboard layouts, key sequences, two-finger gestures and fold
+  sequences. Radio and time zone changes from the browser are limited to virtual devices.
 - **Accessibility**: the audit of the screen and the walk through it in VoiceOver's order, as in
-  the Mac app's Accessibility tab.
+  the Mac app's Accessibility tab. Choose **Elements** to check a state, scroll to a target,
+  drag between elements or set a slider. Enter the label or a `#identifier` and an optional role.
 - **View Inspector** (More Actions ▸ Inspect Views…): read-only; see
   [Inspecting views and web pages](inspecting.md#in-the-browser-page).
 - **Agent**: there on the Mac app's page and `tether serve`'s alike. It shows whether the MCP
@@ -123,6 +128,9 @@ Allow Debugging Tools in the Browser controls access to the panel.
   after the last browser leaves. `tether serve` captures too, for the CLI and agents; because
   captured traffic shows credentials, its page offers capture only when it is started with
   `--browser-network-capture`, and otherwise says so.
+
+Use the Mac app or CLI to choose local media and contact files, manage simulator contacts or
+clear a photo library. The browser cannot open these files by path on the Mac.
 
 ### Screenshots, recordings and settings
 

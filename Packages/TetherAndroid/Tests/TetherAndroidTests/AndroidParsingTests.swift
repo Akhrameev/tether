@@ -172,9 +172,22 @@ struct DisplayParsingTests {
 struct AccessibilityTests {
     let portrait = AndroidAccessibility.Geometry(nativePixelSize: CGSize(width: 1080, height: 2340), scale: 2.75, orientation: .portrait)
 
+    @Test func sliderPreservesTheReportedValueAndNeverGuessesProgress() {
+        var attributes = ["class": "android.widget.SeekBar", "content-desc": "Volume", "text": "42%"]
+        let slider = AndroidAccessibility.element(attributes: attributes, geometry: portrait)
+        #expect(slider.role == "Slider")
+        #expect(slider.label == "Volume")
+        #expect(slider.value == "42%")
+        attributes.removeValue(forKey: "text")
+        #expect(AndroidAccessibility.element(attributes: attributes, geometry: portrait).value == nil)
+        attributes["state-description"] = "50%"
+        #expect(AndroidAccessibility.element(attributes: attributes, geometry: portrait).value == "50%")
+    }
+
     @Test func mapsTheSettingsScreen() throws {
         let tree = try AndroidAccessibility.tree(fromDump: try Fixture.data("uiautomator-settings.xml"), geometry: portrait)
         #expect(tree.role == "Application")
+        #expect(tree.identifier == "com.android.settings")
         #expect(abs(tree.frame.width - 392.7) < 0.1 && abs(tree.frame.height - 850.9) < 0.1)
         let display = try #require(tree.first { $0.label == "Display" })
         #expect(display.role == "StaticText")

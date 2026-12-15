@@ -878,9 +878,26 @@ fn the_host_offers_listed_tools_supported_by_its_backends() {
         [
             "describe_ui",
             "accessibility_audit",
+            "assert_ui",
+            "set_slider",
+            "scroll",
+            "drag",
+            "press_key",
+            "type_text",
             "shutdown_device",
             "boot_device",
             "edit_emulator",
+            "clone_simulator",
+            "erase_simulator",
+            "simulate_biometric",
+            "set_radio",
+            "set_time_zone",
+            "split_view",
+            "clear_app_data",
+            "list_notifications",
+            "clear_notifications",
+            "gesture",
+            "fold_timeline",
             "duplicate_emulator",
             "rename_simulator",
             "delete_simulator",
@@ -1932,4 +1949,108 @@ async fn a_browser_sends_and_gets_the_pasteboard_without_a_question_on_the_mac()
         call(&h, "get_pasteboard", r#"{"insert":true}"#).await,
         Err(ToolFailure::Invalid(_))
     ));
+}
+
+#[tokio::test]
+async fn browser_controls_reject_physical_devices_and_host_paths() {
+    let h = with_an_emulator();
+    for (tool, arguments) in [
+        ("set_radio", r#"{"radio":"wifi","enabled":false}"#),
+        ("set_time_zone", r#"{"zone":"UTC"}"#),
+        ("clear_app_data", r#"{"bundle_id":"com.example.app"}"#),
+    ] {
+        let result = call_on(&h, "FAKE-PHONE", tool, arguments).await;
+        assert!(
+            matches!(result,Err(ToolFailure::Invalid(ref reason)) if reason.contains("simulator or emulator")),
+            "{tool} {result:?}"
+        );
+    }
+    for (tool, arguments) in [
+        (
+            "clear_app_data",
+            r#"{"bundle_id":"com.example.app","path":"/tmp"}"#,
+        ),
+        ("list_notifications", r#"{"bundle_id":"../foo"}"#),
+        ("clone_simulator", r#"{"name":"../bad"}"#),
+        ("simulate_media", r#"{"audio":"/tmp/file.wav"}"#),
+        ("import_contacts", r#"{"path":"/tmp/file.vcf"}"#),
+        ("clear_photos", "{}"),
+        ("clear_contacts", "{}"),
+    ] {
+        assert!(call(&h, tool, arguments).await.is_err(), "{tool}");
+    }
+    assert!(h.approvals.asked_titles().is_empty());
+}
+
+#[tokio::test]
+async fn browser_actions_are_scoped_to_the_selected_virtual_device() {
+    use tether_core::model::DeviceUtility;
+    let h = Harness::new(vec![]);
+    call(
+        &h,
+        "simulate_biometric",
+        r#"{"sensor":"face_id","action":"match"}"#,
+    )
+    .await
+    .unwrap();
+    call(&h, "clear_app_data", r#"{"bundle_id":"com.example.app"}"#)
+        .await
+        .unwrap();
+    let utilities: Vec<_> = h
+        .phone()
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            FakeEvent::Utility(request) => Some(request),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        utilities,
+        vec![
+            DeviceUtility::Setting {
+                action: "face_id".into(),
+                value: Some("match".into()),
+                bundle_id: None
+            },
+            DeviceUtility::Setting {
+                action: "clear_app".into(),
+                value: None,
+                bundle_id: Some("com.example.app".into())
+            }
+        ]
+    );
+    for (tool, args) in [
+        ("drag", r#"{"from":"@e1","to":"second"}"#),
+        ("scroll", r#"{"until":{"ref":"@e1"},"direction":"down"}"#),
+        ("set_slider", r#"{"ref":"@e1","value":75}"#),
+    ] {
+        assert!(matches!(
+            call(&h, tool, args).await,
+            Err(ToolFailure::Invalid(_))
+        ));
+    }
+    assert!(h.approvals.asked_titles().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn keyboard_controls_validate_before_input_and_do_not_echo_text() {
+    let h = Harness::new(vec![]);
+    for args in [
+        r#"{"text":"Café"}"#,
+        r#"{"layout":"fr","text":"Café","clear":true}"#,
+        r#"{"layout":"bad","text":"Café"}"#,
+    ] {
+        assert!(call(&h, "type_text", args).await.is_err());
+    }
+    assert!(call(&h, "press_key", r#"{"key":"return"}"#).await.is_err());
+    assert!(h.phone().events().is_empty());
+    let result = call(&h, "type_text", r#"{"layout":"fr","text":"Café"}"#)
+        .await
+        .unwrap();
+    assert!(!result.joined_text().contains("Café"));
+    call(&h, "press_key", r#"{"sequence":["cmd+a","delete","tab"]}"#)
+        .await
+        .unwrap();
+    assert!(!h.phone().events().is_empty());
 }

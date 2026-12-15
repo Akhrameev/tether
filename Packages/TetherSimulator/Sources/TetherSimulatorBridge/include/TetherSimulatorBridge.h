@@ -43,6 +43,8 @@ NS_SWIFT_SENDABLE
 @property (nonatomic, readonly, copy, nullable) NSString *deviceTypeName;
 @property (nonatomic, readonly, copy, nullable) NSString *productFamily;
 @property (nonatomic, readonly, copy, nullable) NSString *modelIdentifier;
+@property (nonatomic, readonly) BOOL supportsFaceID;
+@property (nonatomic, readonly) BOOL supportsTouchID;
 /// Points-to-pixels scale of the main screen, or 0 when unknown.
 @property (nonatomic, readonly) double mainScreenScale;
 /// The device's data folder on the Mac (…/CoreSimulator/Devices/<UDID>/data), when known.
@@ -300,6 +302,22 @@ NS_SWIFT_SENDABLE
                 maxDepth:(NSUInteger)maxDepth
               sampleSize:(CGSize)sampleSize
               completion:(void (NS_SWIFT_SENDABLE ^)(TSBAXNode *_Nullable root, NSArray<TSBAXNode *> *extras, BOOL truncated, NSError *_Nullable error))completion;
+
++ (void)hitTestDevice:(TSBDevice *)device
+            displayID:(unsigned int)displayID
+                point:(CGPoint)point
+              timeout:(NSTimeInterval)timeout
+           completion:(void (NS_SWIFT_SENDABLE ^)(TSBAXNode *_Nullable node, NSError *_Nullable error))completion
+    NS_SWIFT_NAME(hitTest(_:displayID:point:timeout:completion:));
+
+/// SpringBoard owns the window controls. An app's tree does not include the other visible app.
+/// Return SpringBoard's tree and the process at each sample point (0 for no hit).
++ (void)readSplitViewOfDevice:(TSBDevice *)device
+                    displayID:(unsigned int)displayID
+               springBoardPID:(int)springBoardPID
+                       points:(NSArray<NSValue *> *)points
+                      timeout:(NSTimeInterval)timeout
+                   completion:(void (NS_SWIFT_SENDABLE ^)(TSBAXNode *_Nullable root, NSArray<NSNumber *> *pids, NSError *_Nullable error))completion;
 
 /// Where an element found by hit-testing at `point` is on screen, when its reported `frame` may
 /// be in another space: elements another process draws inside the app (a system sheet, a Home

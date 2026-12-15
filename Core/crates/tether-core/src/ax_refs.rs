@@ -262,9 +262,9 @@ impl RefState {
         Ok(id)
     }
 
-    pub fn resolve(&mut self, id: u64, tree: UiElement) -> Result<LiveTarget, RefError> {
-        let nodes = Nodes::new(&tree);
-        self.observe(&tree, &nodes);
+    pub fn resolve<'a>(&mut self, id: u64, tree: &'a UiElement) -> Result<&'a UiElement, RefError> {
+        let nodes = Nodes::new(tree);
+        self.observe(tree, &nodes);
         let target = self
             .ids
             .iter()
@@ -278,14 +278,11 @@ impl RefState {
                 if node.offscreen {
                     return Err(RefError::Offscreen);
                 }
-                Ok(LiveTarget {
-                    point: node.element.center(),
-                    frame: node.element.frame,
-                    name: crate::ui::display_name(node.element),
-                    enabled: node.element.is_enabled,
-                })
+                Ok(node.element)
             });
-        self.live = Some(tree);
+        if self.live.as_ref() != Some(tree) {
+            self.live = Some(tree.clone());
+        }
         target.unwrap_or(Err(RefError::Stale))
     }
 
@@ -308,13 +305,6 @@ impl RefState {
         }
         self.ids = ids;
     }
-}
-
-pub(crate) struct LiveTarget {
-    pub point: Point,
-    pub frame: Rect,
-    pub name: String,
-    pub enabled: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -456,19 +446,7 @@ impl<'a> Nodes<'a> {
         let heading = navigation
             || has_role(&["heading", "header"])
             || (context.in_navigation && matches!(role.as_str(), "statictext" | "text"));
-        let scroll = has_role(&[
-            "scrollarea",
-            "scrollable",
-            "scrollview",
-            "horizontalscrollview",
-            "list",
-            "listview",
-            "table",
-            "collectionview",
-            "recyclerview",
-            "webarea",
-            "webview",
-        ]);
+        let scroll = has_role(SCROLL_ROLES);
         let frame = element.frame;
         let label = nonempty(&element.label);
         let identifier = nonempty(&element.identifier);
@@ -716,11 +694,25 @@ fn unique_indices<K: std::hash::Hash + Eq>(
     indices
 }
 
+pub(crate) const SCROLL_ROLES: &[&str] = &[
+    "scrollarea",
+    "scrollable",
+    "scrollview",
+    "horizontalscrollview",
+    "list",
+    "listview",
+    "table",
+    "collectionview",
+    "recyclerview",
+    "webarea",
+    "webview",
+];
+
 fn has_area(frame: Rect) -> bool {
     frame.width > 0.0 && frame.height > 0.0
 }
 
-fn intersection(a: Rect, b: Rect) -> Rect {
+pub(crate) fn intersection(a: Rect, b: Rect) -> Rect {
     let x = a.x.max(b.x);
     let y = a.y.max(b.y);
     let right = (a.x + a.width).min(b.x + b.width);
@@ -775,8 +767,8 @@ mod tests {
 
     fn resolve(state: &mut RefState, name: &str, tree: UiElement) -> Result<Point, RefError> {
         state
-            .resolve(state.check(name)?, tree)
-            .map(|target| target.point)
+            .resolve(state.check(name)?, &tree)
+            .map(UiElement::center)
     }
 
     #[test]

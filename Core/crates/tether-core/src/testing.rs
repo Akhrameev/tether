@@ -316,6 +316,7 @@ pub enum FakeEvent {
     Fold(FoldRequest),
     SystemAction(SystemAction),
     EmulatorEvent(EmulatorEvent),
+    Utility(DeviceUtility),
     Screenshot(ScreenshotRequest),
     Launch(String),
     Terminate(String),
@@ -417,6 +418,7 @@ struct SessionState {
     rotation_supported: bool,
     /// What the UI tree becomes after the next tap, once.
     tree_after_tap: Option<UiElement>,
+    hit_test_result: Option<UiElement>,
     /// Bundle ids running now; `None` for a device that cannot tell.
     running: Option<Vec<String>>,
     /// Whether the device's own keyboard is up (Android, which hides it by itself).
@@ -539,6 +541,7 @@ impl FakeSession {
                 screenshot_failure: None,
                 rotation_supported: true,
                 tree_after_tap: None,
+                hit_test_result: None,
                 running: Some(Vec::new()),
                 keyboard_up: false,
                 locale: None,
@@ -621,6 +624,10 @@ impl FakeSession {
     /// The tree the next tap leaves behind, once: a screen that changes when touched.
     pub fn set_tree_after_tap(&self, tree: UiElement) {
         self.state().tree_after_tap = Some(tree);
+    }
+
+    pub fn set_hit_test(&self, node: Option<UiElement>) {
+        self.state().hit_test_result = node;
     }
 
     /// The apps running now, or `None` for a device that cannot tell.
@@ -1033,6 +1040,15 @@ impl DeviceSession for FakeSession {
         }
         self.record(FakeEvent::EmulatorEvent(event.clone()));
         Ok(())
+    }
+
+    async fn device_utility(&self, request: &DeviceUtility) -> DeviceResult<String> {
+        self.record(FakeEvent::Utility(request.clone()));
+        Ok("Completed device operation.".into())
+    }
+
+    async fn hit_test(&self, _point: Point) -> DeviceResult<Option<UiElement>> {
+        Ok(self.state().hit_test_result.clone())
     }
 
     async fn ui_tree(&self) -> DeviceResult<UiElement> {
@@ -1926,6 +1942,25 @@ impl FakeBackend {
         *self.devices.lock().unwrap() = devices;
     }
 
+    fn stopped_simulator<'a>(
+        devices: &'a [DeviceDescriptor],
+        id: &str,
+    ) -> DeviceResult<&'a DeviceDescriptor> {
+        let device = devices
+            .iter()
+            .find(|d| d.id == id)
+            .ok_or_else(|| DeviceError::DeviceNotFound(id.into()))?;
+        if device.kind != DeviceKind::Simulator
+            || device.platform == DevicePlatform::Android
+            || device.state != DeviceState::Shutdown
+        {
+            return Err(DeviceError::Unsupported(
+                "cloning or erasing this device".into(),
+            ));
+        }
+        Ok(device)
+    }
+
     fn make_session(device: DeviceDescriptor) -> FakeSession {
         if device.platform == DevicePlatform::IpadOs {
             FakeSession::with_display(
@@ -2040,6 +2075,23 @@ impl DeviceBackend for FakeBackend {
             .find(|d| d.id == id)
             .ok_or_else(|| DeviceError::DeviceNotFound(id.into()))?;
         device.name = name.into();
+        Ok(())
+    }
+
+    async fn clone_simulator(&self, id: &str, name: &str) -> DeviceResult<DeviceDescriptor> {
+        let mut devices = self.devices.lock().unwrap();
+        let mut copy = Self::stopped_simulator(&devices, id)?.clone();
+        copy.id = uuid::Uuid::new_v4().to_string();
+        copy.name = name.into();
+        devices.push(copy.clone());
+        Ok(copy)
+    }
+
+    async fn erase_simulator(&self, id: &str) -> DeviceResult<()> {
+        let devices = self.devices.lock().unwrap();
+        Self::stopped_simulator(&devices, id)?;
+        self.sessions.lock().unwrap().remove(id);
+        self.wiped.lock().unwrap().push(id.into());
         Ok(())
     }
 

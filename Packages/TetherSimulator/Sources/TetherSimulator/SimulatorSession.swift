@@ -16,6 +16,7 @@ public final class SimulatorSession: DeviceSession {
     public static let uiTreeTimeout: Duration = .seconds(5)
 
     let bridgeDevice: TSBDevice
+    public let biometricSensors: [SimulatorBiometric]
     /// The display in use. A foldable swaps it when the guest lights its other screen.
     private let currentDisplay: Mutex<SimulatorDisplay?>
     /// The last picture each screen of a foldable showed before it was switched away from, by
@@ -34,6 +35,7 @@ public final class SimulatorSession: DeviceSession {
     private let strokePacer = Mutex(StrokePacer())
     /// Whether a tree read has succeeded in this session (see `firstReadRetried`).
     private let hasReadTree = Mutex(false)
+    private let lastAXInterface = Mutex<(UInt32, DeviceOrientation)?>(nil)
     /// The settings support from the last read of the settings (see `SimulatorSettingsSupportCache`).
     private let settingsSupportCache = Mutex(SimulatorSettingsSupportCache())
     private let logChildren = LogChildren()
@@ -59,7 +61,11 @@ public final class SimulatorSession: DeviceSession {
         self.simctl = simctl
         self.crashReportsDirectory = crashReportsDirectory
         self.networkRouteDirectory = networkRouteDirectory
-        self.bootTime = SimulatorBootState.bootTime(dataPath: bridgeDevice.info().dataPath)
+        let info = bridgeDevice.info()
+        self.bootTime = SimulatorBootState.bootTime(dataPath: info.dataPath)
+        self.biometricSensors = SimulatorBiometric.allCases.filter {
+            $0 == .faceID ? info.supportsFaceID : info.supportsTouchID
+        }
 
         var capabilities: DeviceCapabilities = [.uiTree, .apps, .openURL, .systemActions, .settings, .appData, .diagnosticReports, .logs]
         if device.platform != .tvOS { capabilities.insert(.location) }
@@ -864,6 +870,27 @@ public final class SimulatorSession: DeviceSession {
         await GuestPreparation.accessibility.prepare(guest)
     }
 
+    public func accessibilityHitTest(at point: CGPoint) async throws -> UIElement? {
+        try checkOpen()
+        guard let display = simulatorDisplay, let (displayID, orientation) = lastAXInterface.withLock({ $0 }),
+              displayID == display.accessibilityDisplayID else { return nil }
+        let size = display.info.pointSize
+        let location = orientation.uprightPoint(for: point, in: size)
+        let device = bridgeDevice
+        return try await awaitBridge(timeout: .seconds(3), operation: "accessibility hit test") { resume in
+            TSBAccessibility.hitTest(device, displayID: displayID, point: location, timeout: 2) { node, error in
+                if let error {
+                    resume(.failure(DeviceError.from(error, operation: "hit testing the UI")))
+                } else if let node {
+                    let element = AccessibilityConversion.element(from: node)
+                    resume(.success(SimulatorOrientation.nativeTree(element, orientation: orientation, nativeSize: size)))
+                } else {
+                    resume(.success(nil))
+                }
+            }
+        }
+    }
+
     private func readTree() async throws -> AccessibilitySnapshot {
         let bridgeDevice = self.bridgeDevice
         let timeout = Self.uiTreeTimeout
@@ -899,6 +926,7 @@ public final class SimulatorSession: DeviceSession {
                 // Screen reports them in the panel's own space already.
                 interface = SimulatorOrientation.reaches(snapshot.root, beyond: info.pointSize) ? turn : .portrait
             }
+            lastAXInterface.withLock { $0 = (displayID, interface) }
             snapshot.root = SimulatorOrientation.nativeTree(snapshot.root, orientation: interface, nativeSize: info.pointSize)
             // The contract promises a root that covers the whole display.
             snapshot.root.frame = CGRect(origin: .zero, size: info.pointSize)
@@ -1403,7 +1431,7 @@ enum AccessibilityConversion {
             hint: node.help,
             frame: node.frame,
             isEnabled: node.enabled,
-            traits: SimulatorMapping.traits(subrole: node.subrole, selected: node.selected),
+            traits: SimulatorMapping.traits(subrole: node.subrole, selected: node.selected, focused: node.focused),
             children: node.children.map(element(from:))
         )
     }

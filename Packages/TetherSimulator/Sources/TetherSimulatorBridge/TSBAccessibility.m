@@ -600,6 +600,35 @@ static TSBAXNode *TSBAXSampleRoot(CGSize size) {
                                     frame:CGRectMake(0, 0, size.width, size.height) enabled:YES selected:NO focused:NO pid:0 children:@[]];
 }
 
++ (void)hitTestDevice:(TSBDevice *)device displayID:(unsigned int)displayID point:(CGPoint)point timeout:(NSTimeInterval)timeout completion:(void (^)(TSBAXNode *, NSError *))completion {
+    uint64_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC));
+    dispatch_async(TSBAXReadQueue(), ^{
+        TSBAXDispatcher *dispatcher = nil;
+        NSError *error = nil;
+        id translator = TSBAXTranslator(&dispatcher, &error);
+        if (![translator respondsToSelector:@selector(objectAtPoint:displayId:bridgeDelegateToken:)]) {
+            completion(nil, error);
+            return;
+        }
+        NSString *token = [NSUUID UUID].UUIDString;
+        TSBAXReadContext *context = [[TSBAXReadContext alloc] init];
+        context.simDevice = device.simDevice;
+        context.displayID = displayID;
+        context.deadline = deadline;
+        [dispatcher setContext:context forToken:token];
+        TSBAXNode *hit = nil;
+        @try {
+            hit = TSBAXHitPlaced(translator, token, displayID, point, [NSMutableDictionary dictionary], NULL);
+        } @catch (NSException *exception) {
+            error = TSBErrorFromException(exception, @"Hit testing the accessibility element");
+        } @finally {
+            [dispatcher setContext:nil forToken:token];
+        }
+        if (context.timedOut) error = TSBMakeError(TSBErrorTimedOut, @"the simulator's accessibility service", nil);
+        completion(hit, error);
+    });
+}
+
 + (void)readTreeOfDevice:(TSBDevice *)device displayID:(unsigned int)displayID timeout:(NSTimeInterval)timeout maxElements:(NSUInteger)maxElements maxDepth:(NSUInteger)maxDepth sampleSize:(CGSize)sampleSize completion:(void (^)(TSBAXNode *, NSArray<TSBAXNode *> *, BOOL, NSError *))completion {
     // The deadline starts now, so time spent queued behind another read counts against it.
     uint64_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC));
@@ -665,6 +694,48 @@ static TSBAXNode *TSBAXSampleRoot(CGSize size) {
             error = TSBMakeError(TSBErrorTimedOut, @"the simulator's accessibility service", nil);
         }
         completion(root, extras, walk.truncated || context.timedOut, root ? nil : error);
+    });
+}
+
++ (void)readSplitViewOfDevice:(TSBDevice *)device displayID:(unsigned int)displayID springBoardPID:(int)springBoardPID points:(NSArray<NSValue *> *)points timeout:(NSTimeInterval)timeout completion:(void (^)(TSBAXNode *, NSArray<NSNumber *> *, NSError *))completion {
+    uint64_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC));
+    dispatch_async(TSBAXReadQueue(), ^{
+        TSBAXDispatcher *dispatcher = nil;
+        NSError *error = nil;
+        id<TSBAXPTranslator> translator = TSBAXTranslator(&dispatcher, &error);
+        if (![translator respondsToSelector:@selector(objectAtPoint:displayId:bridgeDelegateToken:)]) {
+            completion(nil, @[], error ?: TSBMakeError(TSBErrorAPIMismatch, @"Accessibility hit testing is unavailable.", nil));
+            return;
+        }
+        NSString *token = [NSUUID UUID].UUIDString;
+        TSBAXReadContext *context = [[TSBAXReadContext alloc] init];
+        context.simDevice = device.simDevice;
+        context.displayID = displayID;
+        context.deadline = deadline;
+        [dispatcher setContext:context forToken:token];
+        NSMutableArray<NSNumber *> *pids = [NSMutableArray array];
+        TSBAXNode *root = nil;
+        @try {
+            for (NSValue *point in points) {
+                id<TSBAXPTranslationObject> hit = [translator objectAtPoint:point.pointValue displayId:displayID bridgeDelegateToken:token];
+                [hit setBridgeDelegateToken:token];
+                [pids addObject:@(hit.pid)];
+            }
+            if (springBoardPID > 0 && [translator respondsToSelector:@selector(translationApplicationObjectForPid:)]) {
+                id<TSBAXPTranslationObject> app = [translator translationApplicationObjectForPid:springBoardPID];
+                [app setBridgeDelegateToken:token];
+                id element = app ? [translator macPlatformElementFromTranslation:app] : nil;
+                if ([element isKindOfClass:NSAccessibilityElement.class] && [element respondsToSelector:@selector(translation)]) {
+                    TSBAXWalk walk = {.maxElements = 800, .maxDepth = 40};
+                    root = TSBAXReadElement(element, token, 0, springBoardPID, &walk, context);
+                }
+            }
+        } @catch (NSException *exception) {
+            error = TSBErrorFromException(exception, @"Reading Split View");
+        }
+        [dispatcher setContext:nil forToken:token];
+        if (context.timedOut) error = TSBMakeError(TSBErrorTimedOut, @"the simulator's Split View layout", nil);
+        completion(root, pids, error);
     });
 }
 

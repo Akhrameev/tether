@@ -82,14 +82,32 @@ private struct DeviceSettingsContent: View {
                         if !model.availableDisplayFields.isEmpty {
                             InspectorCard { displayRows }
                         }
-                        if model.showsLocationCard {
-                            InspectorCard { locationRow }
+                        if model.showsLocationCard || model.session.supportsUtilities {
+                            InspectorCard {
+                                if model.showsLocationCard { locationRow }
+                                if model.session.supportsUtilities {
+                                    if model.showsLocationCard { RowDivider() }
+                                    TimeZoneRow(session: model.session)
+                                }
+                            }
                         }
                         if !model.availableSoundFields.isEmpty {
                             InspectorCard { soundRows }
                         }
+                        if let simulator = model.session.simulatorUtilities {
+                            if !simulator.biometricSensors.isEmpty {
+                                BiometricsCard(session: model.session, sensors: simulator.biometricSensors)
+                            }
+                            SimulatorLibraryCard(session: model.session)
+                        }
+                        if model.showsSplitView {
+                            SplitViewCard(session: model.session)
+                        }
                         if !model.availableBatteryFields.isEmpty {
                             InspectorCard("Battery") { batteryRows }
+                        }
+                        if model.session.androidUtilities != nil {
+                            ConnectivityCard(session: model.session)
                         }
                         if !model.availableNetworkLinkFields.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {

@@ -10,7 +10,10 @@ import TetherCore
         let fixture = Fixture()
         let names = fixture.server.remoteTools().filter(\.takesDevice).map(\.name)
         #expect(names == [
-            "describe_ui", "accessibility_audit", "shutdown_device", "boot_device", "edit_emulator", "duplicate_emulator",
+            "describe_ui", "accessibility_audit", "assert_ui", "set_slider", "scroll", "drag", "press_key", "type_text",
+            "shutdown_device", "boot_device", "edit_emulator",
+            "clone_simulator", "erase_simulator", "simulate_biometric", "set_radio", "set_time_zone", "split_view",
+            "clear_app_data", "list_notifications", "clear_notifications", "gesture", "fold_timeline", "duplicate_emulator",
             "rename_simulator", "delete_simulator", "wipe_emulator_data", "go_back", "hide_keyboard", "system_action", "rotate_crown",
             "list_apps", "launch_app", "terminate_app", "read_logs", "list_crash_reports", "read_crash_report",
             "get_device_settings", "set_device_setting", "set_location", "clear_location", "play_route",
@@ -28,6 +31,28 @@ import TetherCore
         let all = Set(TetherAgentServer.allToolNames)
         #expect((names + hostTools).allSatisfy(all.contains))
         #expect(all.contains("batch"))
+    }
+
+    @Test func nativeInspectorUsesTheLiveToolPipelineForChecksAndInput() async throws {
+        let fixture = Fixture()
+        let session = try await fixture.phone()
+        let service = LiveAccessibilityService(server: fixture.server)
+        let execute = try #require(service.elementAction)
+        let id = session.device.id
+        let target = UIElement(role: "Button", label: "Save", frame: CGRect(x: 12, y: 80, width: 140, height: 42))
+        session.setUITree(UIElement(role: "Application", frame: CGRect(x: 0, y: 0, width: 402, height: 874), children: [target]))
+        let checked = try await execute(id, .check(element: "Save", role: "Button", predicate: "enabled"))
+        #expect(checked.contains("Verified"))
+        let scrolled = try await execute(id, .scroll(element: "Save", role: "Button", direction: "down", inside: ""))
+        #expect(scrolled.contains("0 swipes"))
+        await #expect(throws: (any Error).self) {
+            try await execute(id, .check(element: "Save", role: "Button", predicate: "disabled"))
+        }
+        let typed = try await execute(id, .type("Café", layout: "fr"))
+        #expect(!typed.contains("Café"))
+        _ = try await execute(id, .keys("cmd+a tab"))
+        #expect(session.events.contains { if case .key = $0 { true } else { false } })
+        #expect(fixture.approvals.requests.isEmpty)
     }
 
     @Test func anAllowedToolRunsWithoutAskingOrTheSocket() async throws {

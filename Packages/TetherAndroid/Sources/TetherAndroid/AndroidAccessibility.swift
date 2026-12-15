@@ -103,6 +103,11 @@ public enum AndroidAccessibility {
             value = text
             // An empty field shows its hint as its text; keep it as the label so agents find it.
             if label == nil, let hint = attributes["hint"], !hint.isEmpty { label = hint }
+        } else if role == "Slider" {
+            // Some accessibility providers put the percentage in the text or the state
+            // description. Leave an omitted range unknown so no slider value is invented.
+            value = attributes["state-description"] ?? attributes["stateDescription"] ?? text
+            if value == text { label = description }
         } else if isToggle {
             value = attributes["checked"] == "true" ? "1" : "0"
         }
@@ -147,6 +152,11 @@ public enum AndroidAccessibility {
                         role: "Application", label: nil,
                         frame: CGRect(x: 0, y: 0, width: size.width / geometry.scale, height: size.height / geometry.scale)))
             case "node":
+                // Keep the window owner separate from its views' resource IDs. Permission
+                // prompts are only actionable when Android's permission controller owns them.
+                if stack.count == 1 {
+                    stack[0].identifier = stack[0].children.isEmpty ? attributes["package"] : nil
+                }
                 stack.append(AndroidAccessibility.element(attributes: attributes, geometry: geometry))
             default:
                 break

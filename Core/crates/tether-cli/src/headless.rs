@@ -530,6 +530,7 @@ mod tests {
         for erasing in [
             "uninstall_app",
             "reset_keychain",
+            "erase_simulator",
             "delete_simulator",
             "wipe_emulator_data",
             "load_emulator_snapshot",

@@ -33,6 +33,7 @@ import {
   parseLogs,
   replyText,
   shortTime,
+  type InstalledAppEntry as InstalledApp,
 } from '../lib/tools.ts';
 import { MacFilterField, MacSegmentedControl } from '../ui/MacControls.tsx';
 import { MacSelect } from '../ui/MacSelect.tsx';
@@ -47,11 +48,13 @@ import { Icon } from './Icon.tsx';
 import { NetworkTab } from './NetworkTab.tsx';
 import { WebViewsTab } from './WebViewsTab.tsx';
 import { forPeople } from '../lib/wording.ts';
-import { appScopeOptions, appsInList, isDeveloperApp } from '../lib/apps.ts';
+import { appScopeOptions, appsInList, canClearAppData, canInspectNotifications, clearAppDataPrompt, isDeveloperApp } from '../lib/apps.ts';
 import type { AppScope } from '../lib/apps.ts';
 import { AppRow } from './AppRow.tsx';
 import { UserDefaultsView } from './UserDefaultsView.tsx';
 import { AppFilesView } from './AppFilesView.tsx';
+import { NotificationsView } from './NotificationsView.tsx';
+import { ConfirmEraseDialog } from './DeviceRowDialogs.tsx';
 import { AgentPanel, useAgents } from './AgentTab.tsx';
 import type { AgentStore } from '../lib/agents.ts';
 import { ReviewTab } from './ReviewTab.tsx';
@@ -174,13 +177,6 @@ interface ToolsPanelProps {
   review?: ToolsPanelReviewProps | null;
 }
 
-interface InstalledApp {
-  name: string;
-  bundleId: string;
-  version?: string;
-  running: boolean;
-}
-
 interface VisibleInspectorTab {
   id: string;
   title: string;
@@ -269,7 +265,8 @@ export function ToolsPanel({
   const [appsBusy, setAppsBusy] = useState(false);
   const [busyApps, setBusyApps] = useState(() => new Set<string>());
   /** The app whose data is shown in place of the apps list. */
-  const [appData, setAppData] = useState<{ view: 'defaults' | 'files'; app: InstalledApp } | null>(null);
+  const [requestedData, setAppData] = useState<{ view: 'defaults' | 'files' | 'notifications'; app: InstalledApp; deviceId: string } | null>(null);
+  const [clearAsked, setClearAsked] = useState<{ deviceId: string; bundleId: string } | null>(null);
 
   const [logs, setLogs] = useState<ReturnType<typeof parseLogs>>([]);
   const [logsFilter, setLogsFilter] = useState('');
@@ -310,14 +307,14 @@ export function ToolsPanel({
     return result.png;
   }, [connection]);
 
-  const refreshApps = useCallback(async () => {
+  const refreshApps = useCallback(async (success = '') => {
     if (!device) return;
     setAppsBusy(true);
     setAppsStatus('Reading the apps…');
     try {
       const parsed = parseApps(await callTool('list_apps', { format: 'json', include_system: true }));
       setApps(parsed);
-      setAppsStatus(parsed.length ? '' : 'No apps.');
+      setAppsStatus(parsed.length ? success : 'No apps.');
     } catch (error) {
       if (error instanceof StaleReply) return;
       setAppsStatus(errorMessage(error));
@@ -355,6 +352,7 @@ export function ToolsPanel({
     prevResetDeviceIdRef.current = nextId;
     setApps([]);
     setAppData(null);
+    setClearAsked(null);
     setLogs([]);
     setAppsStatus('');
     setLogsStatus('');
@@ -395,6 +393,11 @@ export function ToolsPanel({
   }, [mirrorView.info, mirrorOrientation]);
 
   const isAndroidDevice = device?.platform === 'android';
+  const canReadNotifications = device && canInspectNotifications(device, toolNames);
+  const appData = requestedData && requestedData.deviceId === deviceId
+    && (requestedData.view !== 'notifications' || canReadNotifications) ? requestedData : null;
+  const clearTarget = device && clearAsked?.deviceId === device.id
+    ? apps.find((app) => app.bundleId === clearAsked.bundleId && canClearAppData(device, app, toolNames)) : undefined;
   const filteredApps = useMemo(
     () => appsInList(apps, appScope, appsFilter, isAndroidDevice),
     [apps, appScope, appsFilter, isAndroidDevice],
@@ -581,6 +584,20 @@ export function ToolsPanel({
           aria-labelledby="tab-apps"
           hidden={activeTab !== 'apps'}
         >
+          {device && clearTarget && (
+            <ConfirmEraseDialog id="clear-app-data" kind="clearAppData" target={clearTarget.bundleId}
+              prompt={clearAppDataPrompt(device, clearTarget)}
+              onClose={() => setClearAsked(null)}
+              onConfirm={async () => {
+                replyText(await callTool('clear_app_data', { bundle_id: clearTarget.bundleId }), 'app data reply');
+                setClearAsked(null);
+                await refreshApps(`Cleared data for ${clearTarget.name || clearTarget.bundleId}.`);
+              }} />
+          )}
+          {shown && activeTab === 'apps' && appData?.view === 'notifications' && device && (
+            <NotificationsView key={`${device.id}:${appData.app.bundleId}`} device={device} app={appData.app}
+              callTool={callTool} toolNames={toolNames} onDone={() => setAppData(null)} />
+          )}
           {appData?.view === 'files' && (
             <AppFilesView
               key={`${deviceId}:${appData.app.bundleId}`}
@@ -643,11 +660,17 @@ export function ToolsPanel({
                     onQuit={() => handleAppAction('terminate_app', app)}
                     onCopyID={() => copyBundleID(app)}
                     onUserDefaults={toolNames.has('get_user_defaults') && device?.kind === 'simulator' && !app.system
-                      ? () => setAppData({ view: 'defaults', app })
+                      ? () => setAppData({ view: 'defaults', app, deviceId: device.id })
                       : undefined}
                     onDataContainer={toolNames.has('list_app_files') && toolNames.has('read_app_file')
                       && device && device.kind !== 'physical' && isDeveloperApp(app)
-                      ? () => setAppData({ view: 'files', app })
+                      ? () => setAppData({ view: 'files', app, deviceId: device.id })
+                      : undefined}
+                    onNotifications={canReadNotifications && device
+                      ? () => setAppData({ view: 'notifications', app, deviceId: device.id })
+                      : undefined}
+                    onClearData={device && canClearAppData(device, app, toolNames)
+                      ? () => setClearAsked({ deviceId: device.id, bundleId: app.bundleId })
                       : undefined}
                   />
                 ))}
@@ -837,7 +860,7 @@ export function ToolsPanel({
             role="tabpanel"
             aria-labelledby="tab-settings"
           >
-            <DeviceSettings key={deviceId} device={device} callTool={callTool} toolNames={toolNames} />
+            <DeviceSettings key={deviceId} device={device} mirror={mirrorView} callTool={callTool} toolNames={toolNames} />
           </section>
         )}
 
@@ -901,6 +924,7 @@ export function ToolsPanel({
             <AccessibilityTab
               key={deviceId}
               callTool={callTool}
+              toolNames={toolNames}
               fallbackScreen={uprightScreen}
               android={device?.platform === 'android'}
               onTap={onTapScreen}

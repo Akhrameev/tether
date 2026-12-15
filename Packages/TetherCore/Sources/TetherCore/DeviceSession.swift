@@ -169,6 +169,9 @@ public protocol DeviceSession: AnyObject, Sendable {
     /// Accessibility tree of what is on screen. The root covers the whole display.
     func uiTree() async throws -> UIElement
 
+    /// The frontmost accessible element at a point in native display space, if available.
+    func accessibilityHitTest(at point: CGPoint) async throws -> UIElement?
+
     // MARK: Apps
 
     func installedApps() async throws -> [AppInfo]
@@ -435,6 +438,8 @@ extension DeviceSession {
         }
         try await swipe(from: from, to: to, duration: .milliseconds(300))
     }
+
+    public func accessibilityHitTest(at point: CGPoint) async throws -> UIElement? { nil }
 
     public func uiTree() async throws -> UIElement {
         throw DeviceError.unsupported("reading the UI tree")

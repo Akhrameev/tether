@@ -181,13 +181,14 @@ enum SimulatorMapping {
     }
 
     /// Traits worth showing an agent, from the subrole and state flags.
-    static func traits(subrole: String?, selected: Bool) -> [String] {
+    static func traits(subrole: String?, selected: Bool, focused: Bool = false) -> [String] {
         var traits: [String] = []
         if let subrole, !subrole.isEmpty {
             let trimmed = role(fromAX: subrole)
             traits.append(trimmed.prefix(1).lowercased() + trimmed.dropFirst())
         }
         if selected { traits.append("selected") }
+        if focused { traits.append("focused") }
         return traits
     }
 
