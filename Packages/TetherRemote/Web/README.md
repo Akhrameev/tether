@@ -878,6 +878,13 @@ has no dedicated event in the trace. The replay starts with only the history in 
 
 ### The timeline in the page
 
+On a 60 FPS H.264 simulator stream, the host watches for repeated pairs of display updates
+within one third of a frame interval. After two pairs within 200 ms, it gives each new tick
+up to one third of an interval to collect its second update. The latest picture then goes
+through normal rate limiting. This prevents extra compositor callbacks from consuming the
+encoder's burst allowance. The window expires after 200 ms without another pair and resets
+on a display change or keyframe request.
+
 With `?bench` in the address, `src/lib/bench.ts` records what happened to every video frame and
 exposes `globalThis.tetherBench`. Without it nothing is recorded and no animation-frame loop runs;
 the page's calls are `bench?.frameDrawn(...)`, a null check. The calls, each with the frame's
@@ -1021,10 +1028,11 @@ with a simulated stream and display:
   again. Not while the person's hand is on the device (every touch and key the page sends, and for a
   second after the last): what they watch then answers their own finger, and waiting for the late
   frames would hold every frame back by most of a refresh to save a few repeats a second, so the
-  delay then leaves the latest twelve frames a second late and smooths only unevenness that most
-  frames share. While the requirements span less than two seconds the allowance shrinks with them,
-  but never to nothing: a burst of motion after a still screen leaves its first late frame late
-  rather than holding the whole burst back for it. The delay rises at once and falls only by a
+  delay then leaves the latest twelve frames a second late by default. For a simulator streaming
+  H.264 at 60 FPS the mirror caps this allowance at five. Recurring bursts around a refresh then
+  get smoothed during gestures too. While the requirements span less than two seconds the
+  allowance shrinks with them. It always lets one frame arrive late so that a burst of motion
+  after a still screen can start promptly. The delay rises at once and falls only by a
   quarter of a refresh interval or more, so that it does not flutter as requirements come and go. It
   is bounded to two refresh intervals more than the quickest frame needs (less when frames come so
   fast that the queue would overflow). Frames decoded while the page did not refresh (hidden, or its
@@ -1033,8 +1041,8 @@ with a simulated stream and display:
   what it was. A new timeline starts the requirements afresh. `PresenterOptions` holds the window
   (`requirementWindowMs`), the late frames a second it leaves late (`lateFramesPerSecond`, and
   `interactiveLateFramesPerSecond` for `interactiveHoldMs` after an input), and `scripts/replay.ts`
-  takes them with `--set`. A trace does not record input, so to replay a scenario that touches the
-  device as the page shows it, set `lateFramesPerSecond` to the interactive value.
+  takes them with `--set`. Replay does not apply input events. To approximate a continuous gesture,
+  set `lateFramesPerSecond` to the interactive value for the stream.
 - A frame that was due a refresh ago lets the frames before it go at once, rather than at the next
   refresh, so that the decoder gets its pictures back while it catches up after a pause. A full
   queue shows its oldest frame rather than nothing.
