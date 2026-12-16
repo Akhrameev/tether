@@ -169,6 +169,10 @@ public protocol DeviceSession: AnyObject, Sendable {
     /// Accessibility tree of what is on screen. The root covers the whole display.
     func uiTree() async throws -> UIElement
 
+    /// A fresh tree to locate a gesture target. Backends can narrow hit tests when
+    /// rechecking an unchanged screen. Observations and waits use `uiTree()`.
+    func uiTreeForTarget() async throws -> UIElement
+
     /// The frontmost accessible element at a point in native display space, if available.
     func accessibilityHitTest(at point: CGPoint) async throws -> UIElement?
 
@@ -443,6 +447,10 @@ extension DeviceSession {
 
     public func uiTree() async throws -> UIElement {
         throw DeviceError.unsupported("reading the UI tree")
+    }
+
+    public func uiTreeForTarget() async throws -> UIElement {
+        try await uiTree()
     }
 
     public func installedApps() async throws -> [AppInfo] {
