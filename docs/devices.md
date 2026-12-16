@@ -8,7 +8,7 @@ sections below it say how simulators, emulators and foldables are managed.
 | --- | --- | --- | --- | --- |
 | Mirror, screenshots | Yes | Yes (the Mac app also plays audio when the USB stream carries it) | Yes (gRPC or 60 fps H.264) | Yes (60 fps H.264 agent over ADB) |
 | Touch, keys, buttons, the screen as text | Yes | After Set Up Control…, or `tether control on` without the Mac app (below); the screen as text uses live accessibility when available or a signed runner | Yes (multi-touch, fingerprint sensor) | Yes (multi-touch) |
-| [MCP tap by intent](../Core/README.md#tap-routing) | Local matching and optional Jev button selection for one test app (Mac or browser Settings → Agents → Jev) | Local matching with a UI tree | Local matching | Local matching |
+| [MCP tap by intent](../Core/README.md#tap-routing) | Local matching and optional Jev button selection across all apps (Mac or browser Settings → Agents → Jev) | Local matching with a UI tree | Local matching | Local matching |
 | CLI from another machine | Via `tether tunnel` | Via `tether tunnel` | Via `tether tunnel` | Via `tether tunnel` |
 | Apps and crash reports | Yes | Yes | Yes | Yes |
 | Logs | Yes | Not yet | Yes | Yes |

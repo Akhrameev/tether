@@ -107,7 +107,7 @@ public enum Daemon {
                 cachesFolder: state.appending(path: "Caches"),
                 lookin: lookin, network: network, prompts: PromptRecognizer(), webInspector: WebInspectorClient(),
                 app: settings, browser: browser, headless: true,
-                jevBundleID: { options.demo ? nil : settings.jevBundleID },
+                jevScope: { options.demo ? .off : settings.jevScope },
                 jevAPIKey: { try await jevKeys.apiKey() }, temporarySimulators: temporary,
                 buildHistoryStore: state.appending(path: "BuildHistory.json"),
                 reviewsFolder: state.appending(path: "Reviews"),

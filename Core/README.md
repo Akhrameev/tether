@@ -33,16 +33,15 @@ Unique exact label and identifier matches stay local. For a semantic match the h
 can ask Jev for one button. This feature is off by default.
 
 On the Mac or in a paired browser with debugging tools enabled, open
-**Settings → Agents → Jev**. Enter a test app’s bundle ID or
-select a running iOS simulator and click **Use Current App**. Review the ID and
-turn on **Use Jev for Ambiguous Taps**. The choice applies to that app on iOS
-simulators, including open MCP sessions. Turn it off to change apps or revoke
-permission. Looking up an app alone does not enable Jev. The browser’s Agent
-tab also has a switch for the same host setting.
+**Settings → Agents → Jev** and turn on **Use Jev for Ambiguous Taps**.
+The switch applies to all apps on iOS Simulator, including system apps, across
+the host’s open and future agent sessions. The browser’s **Agent** tab has the
+same switch. Switching apps while Jev is deciding cancels the proposed tap.
 
-Both the Mac app and the standalone host accept `TETHER_JEV_BUNDLE_ID` at
-startup. A saved setting, including an explicit off switch, takes precedence.
-Use synthetic data.
+Older single-app settings and the `TETHER_JEV_BUNDLE_ID` launch default stay
+limited to that app until you choose **Use in All Apps** or turn Jev off and
+back on. A saved switch setting takes precedence over the launch default.
+
 The host sends the intent and up to 32 visible button labels to OpenCode's
 `jev-1.13-free` endpoint. A button label can contain user data. Avoid sensitive
 screens and consequential actions. Tether never switches to a paid model.

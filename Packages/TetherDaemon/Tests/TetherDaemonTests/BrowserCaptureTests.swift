@@ -93,13 +93,15 @@ private let iPhone = "FAKE-IPHONE"
     #expect(!saved.isError && saved.text.contains(#""hasKey":true"#))
     #expect(!saved.text.contains("test-value"))
     let enabled = try await browser.callTool(
-        "set_jev_settings", on: "", argumentsJSON: #"{"bundleId":"com.example.Sample","expected":""}"#
+        "set_jev_settings", on: "", argumentsJSON: #"{"scope":"all","expected":"off"}"#
     )
-    #expect(!enabled.isError && enabled.text.contains("com.example.Sample"))
+    #expect(!enabled.isError && enabled.text.contains(#""scope":"all""#))
     for (tool, args) in [
-        ("set_jev_settings", #"{"bundleId":"","expected":""}"#),
-        ("set_jev_settings", #"{"bundleId":"com.apple.Preferences","expected":"com.example.Sample"}"#),
-        ("set_jev_settings", #"{"bundleId":"com.example.Other","expected":"com.example.Sample"}"#),
+        ("set_jev_settings", #"{"scope":"off","expected":"off"}"#),
+        ("set_jev_settings", #"{"scope":"all"}"#),
+        ("set_jev_settings", #"{"scope":"app:com.example.Other","expected":"all"}"#),
+        ("set_jev_settings", #"{"bundleId":"com.example.Sample","expected":""}"#),
+        ("set_tether_setting", #"{"key":"jev_enabled","value":"true"}"#),
         ("set_jev_api_key", #"{"action":"read"}"#),
         ("set_jev_api_key", #"{"action":"save","apiKey":"bad key"}"#),
         ("set_tether_setting", #"{"key":"jev_bundle_id","value":"com.example.Other"}"#),
@@ -110,17 +112,20 @@ private let iPhone = "FAKE-IPHONE"
         } catch RemoteSessionError.failed { }
     }
     let read = try await browser.callTool("get_jev_settings", on: "")
-    #expect(read.text.contains("com.example.Sample") && !read.text.contains("test-value"))
+    #expect(read.text.contains(#""scope":"all""#) && !read.text.contains("test-value"))
     let removed = try await browser.callTool("set_jev_api_key", on: "", argumentsJSON: #"{"action":"remove"}"#)
     #expect(removed.text.contains(#""hasKey":false"#))
     let off = try await browser.callTool(
-        "set_jev_settings", on: "", argumentsJSON: #"{"bundleId":"","expected":"com.example.Sample"}"#
+        "set_jev_settings", on: "", argumentsJSON: #"{"scope":"off","expected":"all"}"#
     )
-    #expect(!off.isError && off.text.contains(#""bundleId":"""#))
+    #expect(!off.isError && off.text.contains(#""scope":"off""#))
     browser.close()
     try await daemon.stop()
     let file = try String(contentsOf: state.appending(path: "Settings.json"), encoding: .utf8)
     #expect(!file.contains("test-value"))
+    let settings = try #require(JSONSerialization.jsonObject(with: Data(file.utf8)) as? [String: Any])
+    #expect(settings["jev_enabled"] as? Bool == false)
+    #expect(settings["jev_bundle_id"] == nil)
 }
 
 @Test func aPairedBrowserReadsAndChangesSettingsWithoutAnAnswerAndNeverAProtectedOne() async throws {
