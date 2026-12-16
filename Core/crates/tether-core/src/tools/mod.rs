@@ -23,6 +23,7 @@ pub mod navigation;
 pub mod network;
 pub mod remote;
 pub mod review;
+mod routing;
 pub mod session;
 pub mod settings;
 mod settle;

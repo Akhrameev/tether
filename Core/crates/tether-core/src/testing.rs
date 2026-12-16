@@ -378,6 +378,9 @@ struct SessionState {
     /// What the next reads of the tree return, one each, before `tree`: a screen that is still
     /// moving.
     earlier_trees: VecDeque<UiElement>,
+    target_reads: usize,
+    tap_decision: crate::device::TapDecision,
+    decisions: Vec<Vec<String>>,
     display_change_tokens: VecDeque<u64>,
     apps: Vec<AppInfo>,
     foreground: Option<String>,
@@ -518,6 +521,9 @@ impl FakeSession {
                 events: Vec::new(),
                 tree,
                 earlier_trees: VecDeque::new(),
+                target_reads: 0,
+                tap_decision: crate::device::TapDecision::Disabled,
+                decisions: Vec::new(),
                 display_change_tokens: VecDeque::new(),
                 apps: sample_apps(),
                 foreground: None,
@@ -599,6 +605,19 @@ impl FakeSession {
 
     pub fn set_ui_tree(&self, tree: UiElement) {
         self.state().tree = tree;
+    }
+
+    pub fn set_tap_decision(&self, decision: crate::device::TapDecision) {
+        self.state().tap_decision = decision;
+    }
+
+    pub fn decision_inputs(&self) -> Vec<Vec<String>> {
+        self.state().decisions.clone()
+    }
+
+    /// How many reads were allowed to narrow hit testing for a gesture.
+    pub fn target_reads(&self) -> usize {
+        self.state().target_reads
     }
 
     /// Makes the next reads of the tree return these, one each, before the tree set with
@@ -1057,6 +1076,17 @@ impl DeviceSession for FakeSession {
             return Ok(earlier);
         }
         Ok(state.tree.clone())
+    }
+
+    async fn choose_tap(&self, _: &str, controls: &[String]) -> crate::device::TapDecision {
+        let mut state = self.state();
+        state.decisions.push(controls.to_vec());
+        state.tap_decision
+    }
+
+    async fn ui_tree_for_target(&self) -> DeviceResult<UiElement> {
+        self.state().target_reads += 1;
+        self.ui_tree().await
     }
 
     async fn installed_apps(&self) -> DeviceResult<Vec<AppInfo>> {
