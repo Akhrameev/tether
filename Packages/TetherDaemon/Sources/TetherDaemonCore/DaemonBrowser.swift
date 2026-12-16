@@ -28,6 +28,8 @@ final class DaemonBrowser: AgentBrowserManager {
     private let registry: DeviceRegistry
     private let store: any RemoteSecureStore
     private let recency: DeviceRecency
+    private let settings: DaemonAppControl
+    private let jevKeys: JevAPIKeyStore
     private weak var agent: TetherAgentServer?
     private var agents: AgentActivityFeed?
     private var remote: RemoteControlServer?
@@ -36,7 +38,12 @@ final class DaemonBrowser: AgentBrowserManager {
     private var sessionToken: String?
     private var pairingExpiry: (code: String, date: Date)?
 
-    init(options: DaemonOptions, registry: DeviceRegistry, state: URL, recency: DeviceRecency) {
+    init(
+        options: DaemonOptions, registry: DeviceRegistry, state: URL, recency: DeviceRecency,
+        settings: DaemonAppControl, jevKeys: JevAPIKeyStore
+    ) {
+        self.settings = settings
+        self.jevKeys = jevKeys
         self.options = options
         self.registry = registry
         self.recency = recency
@@ -133,13 +140,18 @@ final class DaemonBrowser: AgentBrowserManager {
     private func host() throws -> RemoteControlServer {
         guard !closed, let agent else { throw CancellationError() }
         if let remote { return remote }
+        let runner = AgentToolRunner(server: agent)
+        let browserTools: any RemoteToolRunner = options.androidOnly ? runner : BrowserJevSettings(
+            runner, keys: jevKeys, read: { [settings] in settings.jevBundleID },
+            write: { [settings] in try settings.setJevBundleID($0) }
+        )
         let host = try RemoteControlServer(
             registry: registry, store: store, advertises: false,
             browserPort: NWEndpoint.Port(rawValue: options.webPort),
             webRoot: options.webRoot ?? options.standaloneWebRoot,
             webAPIOnly: options.webAPIOnly,
             browserAllowedHosts: options.allowedHosts, allowsBrowserNetwork: options.network,
-            allowsTailscale: options.tailscale, toolRunner: AgentToolRunner(server: agent), agents: agents
+            allowsTailscale: options.tailscale, toolRunner: browserTools, agents: agents
         )
         // Off unless asked for: captured traffic shows a paired browser the credentials apps send.
         host.setBrowserNetworkCaptureRefusal(Self.captureTurnedOff)

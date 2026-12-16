@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import TetherAgent
 import TetherAndroid
 import TetherCore
@@ -74,7 +75,13 @@ public enum Daemon {
             simulatorDevices: options.demo ? nil : options.deviceSet
                 ?? URL.libraryDirectory.appending(path: "Developer/CoreSimulator/Devices")
         )
-        let browser = await DaemonBrowser(options: options, registry: registry, state: state, recency: recency)
+        // Isolate credentials across standalone profiles without putting paths in Keychain labels.
+        let profile = SHA256.hash(data: Data(state.standardizedFileURL.path.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+        let jevKeys = options.demo ? JevAPIKeyStore(temporary: MemorySecureStore())
+            : JevAPIKeyStore(service: Tether.bundleIdentifier + ".standalone.jev." + profile)
+        let browser = await DaemonBrowser(
+            options: options, registry: registry, state: state, recency: recency, settings: settings, jevKeys: jevKeys
+        )
         let reviewHost = DaemonReviewHost(interactive: interactive, output: output) {
             await browser.hasConnectedBrowser
         }
@@ -99,7 +106,9 @@ public enum Daemon {
                 derivedDataFolder: state.appending(path: "Builds"),
                 cachesFolder: state.appending(path: "Caches"),
                 lookin: lookin, network: network, prompts: PromptRecognizer(), webInspector: WebInspectorClient(),
-                app: settings, browser: browser, headless: true, temporarySimulators: temporary,
+                app: settings, browser: browser, headless: true,
+                jevBundleID: { options.demo ? nil : settings.jevBundleID },
+                jevAPIKey: { try await jevKeys.apiKey() }, temporarySimulators: temporary,
                 buildHistoryStore: state.appending(path: "BuildHistory.json"),
                 reviewsFolder: state.appending(path: "Reviews"),
                 reviews: reviewHost

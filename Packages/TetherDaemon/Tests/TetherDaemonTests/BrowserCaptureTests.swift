@@ -80,6 +80,49 @@ private let iPhone = "FAKE-IPHONE"
     #expect(used["FAKE-IPAD"] != nil)
 }
 
+@Test func aPairedBrowserManagesJevWithoutReadingBackTheKey() async throws {
+    let state = URL(filePath: "/tmp/td-jev-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: state) }
+    let daemon = try TestDaemon(arguments: ["--web-api-only", "--web-port", "0", "--pair", "--state-dir", state.path])
+    let browser = try await pairedBrowser(daemon)
+    let tools = try await browser.tools().map(\.name)
+    #expect(Set(["get_jev_settings", "set_jev_settings", "set_jev_api_key"]).isSubset(of: tools))
+    let saved = try await browser.callTool(
+        "set_jev_api_key", on: "", argumentsJSON: #"{"action":"save","apiKey":"test-value"}"#
+    )
+    #expect(!saved.isError && saved.text.contains(#""hasKey":true"#))
+    #expect(!saved.text.contains("test-value"))
+    let enabled = try await browser.callTool(
+        "set_jev_settings", on: "", argumentsJSON: #"{"bundleId":"com.example.Sample","expected":""}"#
+    )
+    #expect(!enabled.isError && enabled.text.contains("com.example.Sample"))
+    for (tool, args) in [
+        ("set_jev_settings", #"{"bundleId":"","expected":""}"#),
+        ("set_jev_settings", #"{"bundleId":"com.apple.Preferences","expected":"com.example.Sample"}"#),
+        ("set_jev_settings", #"{"bundleId":"com.example.Other","expected":"com.example.Sample"}"#),
+        ("set_jev_api_key", #"{"action":"read"}"#),
+        ("set_jev_api_key", #"{"action":"save","apiKey":"bad key"}"#),
+        ("set_tether_setting", #"{"key":"jev_bundle_id","value":"com.example.Other"}"#),
+    ] {
+        do {
+            let reply = try await browser.callTool(tool, on: "", argumentsJSON: args)
+            #expect(reply.isError)
+        } catch RemoteSessionError.failed { }
+    }
+    let read = try await browser.callTool("get_jev_settings", on: "")
+    #expect(read.text.contains("com.example.Sample") && !read.text.contains("test-value"))
+    let removed = try await browser.callTool("set_jev_api_key", on: "", argumentsJSON: #"{"action":"remove"}"#)
+    #expect(removed.text.contains(#""hasKey":false"#))
+    let off = try await browser.callTool(
+        "set_jev_settings", on: "", argumentsJSON: #"{"bundleId":"","expected":"com.example.Sample"}"#
+    )
+    #expect(!off.isError && off.text.contains(#""bundleId":"""#))
+    browser.close()
+    try await daemon.stop()
+    let file = try String(contentsOf: state.appending(path: "Settings.json"), encoding: .utf8)
+    #expect(!file.contains("test-value"))
+}
+
 @Test func aPairedBrowserReadsAndChangesSettingsWithoutAnAnswerAndNeverAProtectedOne() async throws {
     let state = URL(filePath: "/tmp/td-state-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: state) }
