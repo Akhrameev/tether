@@ -199,6 +199,11 @@ public enum Daemon {
         }
         defer { withExtendedLifetime(privateSet) {} }
         if let physical { settings.attach(physical, registry: registry) }
+        // Overlap the first listing with service setup, but keep the inventory and
+        // temporary-device cleanup complete before accepting commands.
+        await registry.start()
+        async let inventory = registry.refresh()
+
         // The standalone host's own capture proxy. Its certificate and ports stay in the state
         // folder, so they are never the app's.
         var network: ProxyNetworkCaptureService?
@@ -296,8 +301,7 @@ public enum Daemon {
             )
         )
 
-        await registry.start()
-        let initialDevices = await registry.refresh()
+        let initialDevices = await inventory
         if options.json, options.deviceSet != nil {
             let count = initialDevices.filter { $0.kind == .simulator }.count
             output.emit("simulator_inventory", "Found \(count) available simulators.", fields: ["count": String(count)])

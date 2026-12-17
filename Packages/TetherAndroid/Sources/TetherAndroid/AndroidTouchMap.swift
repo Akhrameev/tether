@@ -46,7 +46,17 @@ struct AndroidTouchMap: Sendable {
         let order: Int
         let depth: Int
         let clip: CGRect
+        let takesTouches: Bool
+        /// Whether something inside this node is a target. A node that is none and holds none is
+        /// decoration. Compose puts such nodes inside every button and switch: one that only
+        /// carries the role, or the thumb.
+        var holdsTarget = false
         var children: [Int] = []
+
+        /// Whether it takes touches or an agent can name it. Any other node is part of what it
+        /// is drawn in.
+        var isTarget: Bool { takesTouches || element.label != nil || element.identifier != nil }
+        var isDecoration: Bool { !isTarget && !holdsTarget }
     }
 
     private let nodes: [Node]
@@ -82,34 +92,54 @@ struct AndroidTouchMap: Sendable {
             var element = AndroidAccessibility.element(attributes: row.attributes, geometry: geometry)
             element.frame = try bounds(row.attributes["bounds"], within: clip)
             let childClip = row.attributes["scrollable"] == "true" ? element.frame : clip
-            mapped.append(Node(element: element, order: row.order, depth: depth, clip: childClip))
+            let takesTouches = row.attributes["clickable"] == "true" || row.attributes["scrollable"] == "true"
+                || ["Slider", "TextField", "SecureTextField", "WebArea"].contains(element.role)
+            mapped.append(Node(
+                element: element, order: row.order, depth: depth, clip: childClip,
+                takesTouches: takesTouches))
             if index != 0 { mapped[row.parent].children.append(index) }
+        }
+        for index in mapped.indices.dropFirst().reversed() where !mapped[index].isDecoration {
+            mapped[report.nodes[index].parent].holdsTarget = true
         }
         nodes = mapped
     }
 
+    /// The child drawn in front among `children`, and whether another is drawn at the same height.
+    private func frontmost(_ children: [Int]) -> (node: Node?, tied: Bool) {
+        var winner: Node?
+        var tied = false
+        for child in children.map({ nodes[$0] }) {
+            if child.order > (winner?.order ?? -1) {
+                winner = child
+                tied = false
+            } else if child.order == winner?.order {
+                tied = true
+            }
+        }
+        return (winner, tied)
+    }
+
+    /// What a touch at `point` is for, or nil when the order of what lies there is unclear.
     func hit(at point: CGPoint) -> UIElement? {
         if let cover = covers.first(where: { $0.contains(point) }) {
             return UIElement(role: "Window", label: nil, frame: cover)
         }
         var front = nodes[0]
         guard front.element.frame.contains(point) else { return nil }
+        var owner = front
         while true {
-            var winner: Node?
-            var tied = false
-            for index in front.children {
-                let child = nodes[index]
-                guard child.element.frame.contains(point) else { continue }
-                if child.order > (winner?.order ?? -1) {
-                    winner = child
-                    tied = false
-                } else if child.order == winner?.order {
-                    tied = true
-                }
-            }
+            let under = front.children.filter { nodes[$0].element.frame.contains(point) }
+            let (top, tied) = frontmost(under)
             guard !tied else { return nil }
-            guard let winner else { return front.element }
+            guard var winner = top else { return owner.element }
+            if winner.isDecoration, owner.takesTouches,
+               // A button's own decoration does not cover its text.
+               case let (text?, false) = frontmost(under.filter { !nodes[$0].isDecoration }), !text.takesTouches {
+                winner = text
+            }
             front = winner
+            if winner.isTarget { owner = winner }
         }
     }
 }

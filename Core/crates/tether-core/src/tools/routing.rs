@@ -1,7 +1,7 @@
 //! A one-step intent may select an existing control. Only the normal tap path sends input.
 use std::time::Duration;
 
-use super::{ToolFailure, navigation, session::unless_cancelled, targeting};
+use super::{ToolFailure, navigation, reach::Rest, session::unless_cancelled, targeting};
 use crate::ax_refs::{RefElement, RefState, SnapshotFilter};
 use crate::device::{DeviceSession, TapDecision, current_cancellation};
 use crate::model::Point;
@@ -171,7 +171,7 @@ pub(super) async fn resolve(
     }
     // Reachable points are confirmed against a second full tree and hit.
     let (point, verified) =
-        super::reach::touch(session, element, target.clip, center, true).await?;
+        super::reach::touch(session, element, target.clip, center, Rest::Unmoved).await?;
     targeting::check_point(session, &tree, element, point).await?;
     if current_cancellation().is_some_and(|token| token.is_cancelled()) {
         return Err(ToolFailure::Cancelled);

@@ -39,6 +39,8 @@ public actor DeviceRegistry {
     private var starting: Set<String> = []
     private var maintenance: Set<String> = []
     private var sessions: [DeviceID: Task<any DeviceSession, any Error>] = [:]
+    private var refreshing: Task<Void, Never>?
+    private var revisions: [String: UInt] = [:]
     private var closing: [DeviceID: Task<Void, Never>] = [:]
     private var observers: [Task<Void, Never>] = []
     private struct Listener {
@@ -96,16 +98,36 @@ public actor DeviceRegistry {
         return { entry.report.withLock { $0 === observed } }
     }
 
-    /// Asks every backend for its devices now. A backend that fails contributes its last
-    /// known list.
+    /// Fetch independent inventories in parallel. Overlapping callers can share the same work,
+    /// but the next request after it finishes always goes to the backends again.
     @discardableResult
     public func refresh() async -> [DeviceDescriptor] {
-        for backend in backends {
-            if let devices = try? await backend.devices() {
-                apply(devices, from: backend.id)
+        if refreshing == nil {
+            refreshing = Task {
+                defer { refreshing = nil }
+                let started = revisions
+                await withTaskGroup(of: (String, [DeviceDescriptor]?).self) { group in
+                    for backend in backends {
+                        group.addTask { (backend.id, try? await backend.devices()) }
+                    }
+                    for await (id, snapshot) in group {
+                        // On failure keep the last good list. A newer watch event also wins
+                        // over an older request that was still waiting for its response.
+                        if let snapshot, revisions[id] == started[id] {
+                            apply(snapshot, from: id)
+                        }
+                    }
+                }
             }
         }
+        await refreshing?.value
         return devices()
+    }
+
+    /// A listing started before the mutation may still describe the previous state.
+    private func refreshAfterChange() async {
+        await refreshing?.value
+        await refresh()
     }
 
     /// Yields the merged device list now, then again whenever it changes.
@@ -184,7 +206,7 @@ public actor DeviceRegistry {
         starting.insert(key)
         defer { starting.remove(key) }
         try await owner.boot(id, options: options)
-        await refresh()
+        await refreshAfterChange()
     }
 
     // A backend may publish a streamable device before boot returns. Permit
@@ -218,7 +240,7 @@ public actor DeviceRegistry {
             throw DeviceError.operationFailed("The device session changed while closing.")
         }
         try await operation(owner)
-        await refresh()
+        await refreshAfterChange()
     }
 
     private func checkMaintenance(_ id: DeviceID) throws {
@@ -262,7 +284,7 @@ public actor DeviceRegistry {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw DeviceError.operationFailed("A device needs a name.") }
         let device = try await backend.createDevice(name: name, templateID: templateID, runtimeID: runtimeID)
-        await refresh()
+        await refreshAfterChange()
         return device
     }
 
@@ -293,12 +315,12 @@ public actor DeviceRegistry {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw DeviceError.operationFailed("A device needs a name.") }
         try await backend(owning: id).renameDevice(id, to: name)
-        await refresh()
+        await refreshAfterChange()
     }
 
     public func cloneSimulator(_ id: DeviceID, name: String) async throws -> DeviceDescriptor {
         let copy = try await backend(owning: id).cloneSimulator(id, name: name)
-        await refresh()
+        await refreshAfterChange()
         return copy
     }
 
@@ -323,7 +345,7 @@ public actor DeviceRegistry {
     /// Writes an Android emulator's changed settings for its next start.
     public func configureEmulator(_ id: DeviceID, _ configuration: EmulatorConfiguration) async throws {
         try await backend(owning: id).configureEmulator(id, configuration)
-        await refresh()
+        await refreshAfterChange()
     }
 
     /// Copies a stopped Android emulator under a new name; see `DeviceBackend.duplicateDevice`.
@@ -331,7 +353,7 @@ public actor DeviceRegistry {
         _ id: DeviceID, name: String, progress: @escaping @Sendable (Double) -> Void = { _ in }
     ) async throws -> DeviceDescriptor {
         let copy = try await backend(owning: id).duplicateDevice(id, name: name, progress: progress)
-        await refresh()
+        await refreshAfterChange()
         return copy
     }
 
@@ -456,6 +478,7 @@ public actor DeviceRegistry {
             return
         }
         snapshots[backendID] = devices
+        revisions[backendID, default: 0] &+= 1
         // IDs are case-insensitive in lookup and are the key for both session
         // caches and Fleet holds. Suppress every conflicting row, in any order.
         let rows = backends.flatMap { snapshots[$0.id] ?? [] }

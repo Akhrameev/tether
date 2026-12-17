@@ -107,9 +107,9 @@ impl WaitCondition {
     }
 }
 
-/// Read on demand after a single delivered tap. A matched tree can also be the result.
+/// Read on demand after one delivered action. A matched tree can also be the result.
 #[derive(Debug, Clone, PartialEq)]
-pub struct TapObservation {
+pub struct ActionObservation {
     pub wait: Option<WaitCondition>,
     pub snapshot: bool,
     pub diff: bool,
@@ -117,33 +117,40 @@ pub struct TapObservation {
     pub json: bool,
 }
 
-impl TapObservation {
-    fn parse(args: &Args) -> Result<Option<Box<Self>>, ToolFailure> {
+impl ActionObservation {
+    fn parse(tool: Tool, args: &Args) -> Result<Option<Box<Self>>, ToolFailure> {
+        if !tool.supports_observation() {
+            return Ok(None);
+        }
+        let name = args.tool;
         let snapshot = args.bool("return_ui")?.unwrap_or(false);
         let diff = args.bool("return_diff")?.unwrap_or(false);
         let interactive_only = args.bool("interactive_only")?.unwrap_or(false);
         if interactive_only && !snapshot {
-            return Err(ToolFailure::Invalid(
-                "tap: interactive_only requires return_ui.".into(),
-            ));
+            return Err(ToolFailure::Invalid(format!(
+                "{name}: interactive_only requires return_ui."
+            )));
         }
         if !snapshot && !diff && !args.has("wait_for") {
             return Ok(None);
         }
         if (snapshot && diff) || args.bool("settle")?.unwrap_or(false) {
-            return Err(ToolFailure::Invalid("tap: use only one of return_ui, return_diff and settle. Use wait_for separately from settle.".into()));
+            return Err(ToolFailure::Invalid(format!(
+                "{name}: use only one of return_ui, return_diff and settle. Use wait_for separately from settle."
+            )));
         }
         if args.has("timeout_ms") {
-            return Err(ToolFailure::Invalid(
-                "tap: put timeout_ms inside wait_for for an expected result.".into(),
-            ));
+            return Err(ToolFailure::Invalid(format!(
+                "{name}: put timeout_ms inside wait_for for an expected result."
+            )));
         }
         let wait = if let Some(value) = args.value("wait_for") {
             let fields = value
                 .as_object()
                 .ok_or_else(|| args.invalid("wait_for", "an object"))?;
-            let inner = Args::new("tap.wait_for", fields);
-            inner.require_known_fields(&super::catalog::tap_condition()["properties"])?;
+            let field = format!("{name}.wait_for");
+            let inner = Args::new(&field, fields);
+            inner.require_known_fields(&super::catalog::action_condition()["properties"])?;
             Some(WaitCondition::parse(&inner, true)?)
         } else {
             None
@@ -197,9 +204,79 @@ pub struct FillField {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BatchStep {
-    pub tool: Tool,
-    pub call: ToolCall,
+    pub parsed: ParsedCall,
     pub include_image: bool,
+    /// Run the step only when this holds on a live read taken right before it. `timeout_ms` is
+    /// how long to wait for it to hold; 0 judges once.
+    pub when: Option<WaitCondition>,
+    /// Run the step again until this holds, judged on live reads (`timeout_ms` unused).
+    pub repeat_until: Option<RepeatUntil>,
+    /// For the last step of a batch with `return_ui`: limit the returned screen to controls.
+    pub ui_interactive_only: bool,
+}
+
+/// `repeat_until` on a batch step: the condition and the most times the step may run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RepeatUntil {
+    pub condition: WaitCondition,
+    pub max_times: u8,
+}
+
+/// The most times `repeat_until` may run one step.
+pub const MAX_REPEAT_TIMES: i64 = 20;
+
+/// Parses a step's `when` or `repeat_until` object: the selector fields of `wait_for`, `gone`, and
+/// for `when` an optional `timeout_ms` (default 0, judge once), for `repeat_until` a required
+/// `max_times`.
+fn step_condition(
+    step: &Args,
+    key: &str,
+) -> Result<Option<(WaitCondition, Option<u8>)>, ToolFailure> {
+    let Some(value) = step.value(key) else {
+        return Ok(None);
+    };
+    let fields = value
+        .as_object()
+        .ok_or_else(|| step.invalid(key, "an object"))?;
+    let repeat = key == "repeat_until";
+    let known = if repeat {
+        super::catalog::repeat_condition()
+    } else {
+        super::catalog::when_condition()
+    };
+    let field = format!("{}.{key}", step.tool);
+    let inner = Args::new(&field, fields);
+    inner.require_known_fields(&known["properties"])?;
+    let query = super::targeting::query(&inner, true, true)?.ok_or_else(|| {
+        ToolFailure::Invalid(format!(
+            "{key}: give a label, identifier, value, role or state."
+        ))
+    })?;
+    let max_times = if repeat {
+        Some(
+            inner
+                .int("max_times", 1, MAX_REPEAT_TIMES)?
+                .ok_or_else(|| {
+                    ToolFailure::Invalid(format!(
+                        "repeat_until needs max_times, from 1 to {MAX_REPEAT_TIMES}."
+                    ))
+                })? as u8,
+        )
+    } else {
+        None
+    };
+    Ok(Some((
+        WaitCondition {
+            query,
+            timeout_ms: if repeat {
+                0
+            } else {
+                inner.int("timeout_ms", 0, 600_000)?.unwrap_or(0) as u64
+            },
+            gone: inner.bool("gone")?.unwrap_or(false),
+        },
+        max_times,
+    )))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -239,7 +316,6 @@ pub enum ToolCall {
     Settle(SettleOptions),
     Tap {
         target: TapRequest,
-        observation: Option<Box<TapObservation>>,
         settle: Option<SettleOptions>,
     },
     DoubleTap {
@@ -264,6 +340,12 @@ pub enum ToolCall {
     AssertUi {
         query: ElementQuery,
         predicate: String,
+    },
+    SetPickerValue {
+        target: TapTarget,
+        value: String,
+        next: Option<bool>,
+        max_steps: u8,
     },
     SetSlider {
         target: TapTarget,
@@ -404,6 +486,7 @@ pub enum ToolCall {
     },
     Batch {
         steps: Vec<BatchStep>,
+        return_ui: bool,
     },
     /// The `lookin_*` tools.
     Lookin(LookinCall),
@@ -528,6 +611,7 @@ pub const DEFAULT_CROWN_DURATION_MS: u64 = 300;
 pub struct ParsedCall {
     pub tool: Tool,
     pub call: ToolCall,
+    pub observation: Option<Box<ActionObservation>>,
     /// The `device` argument; `None` means "the only booted device".
     pub device: Option<String>,
 }
@@ -572,7 +656,13 @@ impl ParsedCall {
             .map(|d| d.trim_matches(' ').to_owned())
             .filter(|d| !d.is_empty());
         let call = ToolCall::parse(tool, &args, home)?;
-        Ok(Self { tool, call, device })
+        let observation = ActionObservation::parse(tool, &args)?;
+        Ok(Self {
+            tool,
+            call,
+            observation,
+            device,
+        })
     }
 
     /// Whether the call runs against a device. `request_user` uses one only when given.
@@ -752,6 +842,7 @@ impl ToolCall {
         };
         let settle_options = |default_json| -> Result<SettleOptions, ToolFailure> {
             Ok(SettleOptions {
+                allow_changing_text: false,
                 timeout_ms: args
                     .int("timeout_ms", 1, MAX_TIMEOUT_MS)?
                     .map_or(DEFAULT_TIMEOUT_MS, |ms| ms as u64),
@@ -897,9 +988,11 @@ impl ToolCall {
                     json,
                 }
             }
-            Tool::Settle => Self::Settle(settle_options(false)?),
+            Tool::Settle => Self::Settle(SettleOptions {
+                allow_changing_text: args.bool("allow_changing_text")?.unwrap_or(false),
+                ..settle_options(false)?
+            }),
             Tool::Tap => Self::Tap {
-                observation: TapObservation::parse(args)?,
                 target: if let Some(intent) = args.string("intent")? {
                     let intent = intent.trim();
                     if intent.is_empty()
@@ -1139,6 +1232,26 @@ impl ToolCall {
                 {
                     Some(action) => Self::SystemAction { action },
                     None => Self::EmulatorEvents(super::emulator_events::Call::fingerprint(args)?),
+                }
+            }
+            Tool::SetPickerValue => {
+                let target = target()?;
+                if matches!(target, TapTarget::Point(_)) {
+                    return Err(invalid(
+                        "set_picker_value: give a wheel selector or ref.".into(),
+                    ));
+                }
+                let value = args.required_string("value")?;
+                if value.trim().is_empty() {
+                    return Err(args.invalid("value", "a non-blank wheel value"));
+                }
+                Self::SetPickerValue {
+                    target,
+                    value,
+                    next: args
+                        .choice("direction", &["next", "previous"])?
+                        .map(|s| s == "next"),
+                    max_steps: args.int("max_steps", 1, 60)?.unwrap_or(12) as u8,
                 }
             }
             Tool::SetSlider => {
@@ -1422,6 +1535,7 @@ impl ToolCall {
                 },
             },
             Tool::Batch => {
+                let return_ui = args.bool("return_ui")?.unwrap_or(false);
                 let Some(items) = args.object_array("steps")? else {
                     return Err(args.required_error("steps"));
                 };
@@ -1485,19 +1599,82 @@ impl ToolCall {
                             "give device once, for the whole batch, not in a step.".into(),
                         ));
                     }
-                    let inner = Args::new(step_tool.name(), arguments);
-                    let call = Self::parse(step_tool, &inner, home)
+                    let mut arguments = arguments.clone();
+                    if let Some(condition) = step.value("wait_for")
+                        && arguments
+                            .insert("wait_for".into(), condition.clone())
+                            .is_some()
+                    {
+                        return Err(step_error("give wait_for only once.".into()));
+                    }
+                    if arguments.contains_key("wait_for") && !step_tool.supports_observation() {
+                        return Err(step_error(format!(
+                            "{tool_name} does not support wait_for."
+                        )));
+                    }
+                    let when = step_condition(&step, "when")
+                        .map_err(|e| step_error(e.to_string()))?
+                        .map(|(condition, _)| condition);
+                    let repeat_until = step_condition(&step, "repeat_until")
+                        .map_err(|e| step_error(e.to_string()))?
+                        .map(|(condition, max_times)| RepeatUntil {
+                            condition,
+                            max_times: max_times.expect("parsed for repeat_until"),
+                        });
+                    if repeat_until.is_some() {
+                        if !step_tool.supports_observation() {
+                            return Err(step_error(format!(
+                                "{tool_name} cannot repeat: repeat_until works with the actions that support wait_for."
+                            )));
+                        }
+                        if ["wait_for", "return_ui", "return_diff"]
+                            .iter()
+                            .any(|key| arguments.contains_key(*key))
+                        {
+                            return Err(step_error(
+                                "give repeat_until without wait_for, return_ui or return_diff: it reads the screen after every run itself.".into(),
+                            ));
+                        }
+                    }
+                    if return_ui && index + 1 == items.len() {
+                        if !step_tool.supports_observation() {
+                            return Err(step_error(format!(
+                                "{tool_name} does not support return_ui."
+                            )));
+                        }
+                        let last = Args::new(&tool_name, &arguments);
+                        if last.bool("return_ui")? == Some(false)
+                            || last.string("format")?.as_deref() == Some("text")
+                        {
+                            return Err(step_error(
+                                "the final action must allow return_ui in JSON format.".into(),
+                            ));
+                        }
+                        arguments.insert("return_ui".into(), Value::Bool(true));
+                    }
+                    let mut parsed = ParsedCall::parse(step_tool, &arguments, home)
                         .map_err(|e| step_error(e.to_string()))?;
+                    let ui_interactive_only = parsed
+                        .observation
+                        .as_ref()
+                        .is_some_and(|o| o.interactive_only);
+                    if repeat_until.is_some() {
+                        // Each run is judged by the batch on its own reads, and the screen it
+                        // returns for return_ui is the read that met the condition.
+                        parsed.observation = None;
+                    }
                     let include_image = step
                         .bool("include_image")
                         .map_err(|e| step_error(e.to_string()))?;
                     steps.push(BatchStep {
-                        tool: step_tool,
-                        call,
+                        parsed,
                         include_image: include_image.unwrap_or(index + 1 == items.len()),
+                        when,
+                        repeat_until,
+                        ui_interactive_only,
                     });
                 }
-                Self::Batch { steps }
+                Self::Batch { steps, return_ui }
             }
         })
     }
@@ -1543,6 +1720,7 @@ impl ToolCall {
             Self::LongPress { target, .. } => format!("Long press {}", target.describe()),
             Self::Swipe { motion, .. } => format!("Swipe {}", motion.describe()),
             Self::AssertUi { query, predicate } => format!("Assert {} {predicate}", query.short()),
+            Self::SetPickerValue { target, .. } => format!("Set picker {}", target.describe()),
             Self::SetSlider { target, value } => format!("Set {} to {value}%", target.describe()),
             Self::DragElements { from, to, .. } => {
                 format!("Drag {} to {}", from.describe(), to.describe())
@@ -1680,7 +1858,7 @@ impl ToolCall {
                 )
             }
             Self::RequestUser { message, .. } => format!("Ask the user: {}", abbreviated(message)),
-            Self::Batch { steps } => {
+            Self::Batch { steps, .. } => {
                 if steps.len() == 1 {
                     "Batch of 1 step".into()
                 } else {
@@ -1831,7 +2009,6 @@ mod tests {
         assert_eq!(
             parse("tap", json!({"x": 1, "y": 2})).unwrap().call,
             ToolCall::Tap {
-                observation: None,
                 target: TapRequest::Direct(TapTarget::Point(Point::new(1.0, 2.0))),
                 settle: None,
             }
@@ -1997,7 +2174,7 @@ mod tests {
             ]}),
         )
         .unwrap();
-        let ToolCall::Batch { steps } = batch.call else {
+        let ToolCall::Batch { steps, .. } = batch.call else {
             panic!()
         };
         assert_eq!(

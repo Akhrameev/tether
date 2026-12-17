@@ -332,6 +332,7 @@ fn execute(
     if let Action::Replay(path) = &plan.action {
         return script::replay(
             path,
+            parsed.has("stream"),
             &globals.options,
             globals.device.as_deref(),
             globals.json,

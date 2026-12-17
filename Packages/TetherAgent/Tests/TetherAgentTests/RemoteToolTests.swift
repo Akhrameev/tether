@@ -120,7 +120,7 @@ import TetherCore
         let checked = try await execute(id, .check(element: "Save", role: "Button", predicate: "enabled"))
         #expect(checked.contains("Verified"))
         let scrolled = try await execute(id, .scroll(element: "Save", role: "Button", direction: "down", inside: ""))
-        #expect(scrolled.contains("0 swipes"))
+        #expect(scrolled.contains("0 drags"))
         await #expect(throws: (any Error).self) {
             try await execute(id, .check(element: "Save", role: "Button", predicate: "disabled"))
         }

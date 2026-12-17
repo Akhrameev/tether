@@ -1,7 +1,5 @@
 #!/bin/bash
-# Builds the on-device Android mirroring and input agent (TetherAndroidAgent.dex) that Tether
-# runs over adb on physical Android devices (and emulators without gRPC) for 60 fps H.264
-# mirroring and multi-touch input.
+# Builds the on-device Android agent for mirroring, input, and reading the current UI over adb.
 #
 #   Scripts/build-android-agent.sh                 build when a source changed
 #   Scripts/build-android-agent.sh --force         build anyway

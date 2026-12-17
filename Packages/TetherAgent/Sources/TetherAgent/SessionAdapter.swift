@@ -86,6 +86,14 @@ final class SessionAdapter: FfiSessionHost {
 
     func displayChangeToken() -> UInt64? { session.display?.latestFrame?.sequence }
 
+    func displayStillMs() -> UInt64? {
+        session.display?.stillness.map { UInt64(max(0, $0 / .milliseconds(1))) }
+    }
+
+    func uiTreeAgeMs() -> UInt64? {
+        session.uiTreeAge.map { UInt64(max(0, $0 / .milliseconds(1))) }
+    }
+
     func pasteText(text: String, insert: Bool) async throws {
         if insert { try await prepareScreen() }
         try await bridging { try await session.pasteText(text, insert: insert) }
@@ -320,6 +328,13 @@ final class SessionAdapter: FfiSessionHost {
         try await bridging {
             guard let hit = try await session.accessibilityHitTest(at: CGPoint(at)) else { return [] }
             return FfiUiNode.flatten(hit)
+        }
+    }
+
+    func nativeTapTree() async throws -> [FfiUiNode] {
+        try await bridging {
+            guard let tree = try await session.nativeTapTree() else { return [] }
+            return FfiUiNode.flatten(tree)
         }
     }
 

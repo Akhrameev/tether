@@ -29,6 +29,7 @@ use tether_core::settings::{
     DeviceSetting, DeviceSettingsState, DeviceSettingsSupport, GeoLocation,
 };
 use tether_core::tools::buffer::{BufferCall, BufferResult, RollingBufferHost};
+use tether_core::trace;
 use tether_core::user_defaults::DomainContents;
 
 use crate::app_actions::FfiStatusBarOverride;
@@ -249,6 +250,10 @@ pub trait FfiSessionHost: Send + Sync {
     fn capabilities(&self) -> u32;
     fn display_info(&self) -> Option<FfiDisplayInfo>;
     fn display_change_token(&self) -> Option<u64>;
+    /// Milliseconds since the display last drew something new, when it can tell.
+    fn display_still_ms(&self) -> Option<u64>;
+    /// Milliseconds since the last `ui_tree` asked the app for its elements.
+    fn ui_tree_age_ms(&self) -> Option<u64>;
     fn orientation(&self) -> FfiOrientation;
     /// The orientation read from the device now, which can differ from `orientation` when
     /// nobody is watching it.
@@ -305,6 +310,7 @@ pub trait FfiSessionHost: Send + Sync {
     async fn hit_test(&self, at: FfiPoint) -> Result<Vec<FfiUiNode>, FfiDeviceError>;
     /// The accessibility tree, flattened depth-first with parents first.
     async fn ui_tree(&self, for_target: bool) -> Result<Vec<FfiUiNode>, FfiDeviceError>;
+    async fn native_tap_tree(&self) -> Result<Vec<FfiUiNode>, FfiDeviceError>;
     async fn choose_tap(&self, intent: String, controls: Vec<String>) -> FfiTapDecision;
 
     async fn accessibility_hit(&self, at: FfiPoint) -> Result<Option<FfiUiNode>, FfiDeviceError>;
@@ -623,6 +629,14 @@ impl DeviceSession for SessionAdapter {
         self.0.display_change_token()
     }
 
+    fn display_still_for(&self) -> Option<Duration> {
+        self.0.display_still_ms().map(Duration::from_millis)
+    }
+
+    fn ui_tree_age(&self) -> Option<Duration> {
+        self.0.ui_tree_age_ms().map(Duration::from_millis)
+    }
+
     fn orientation(&self) -> DeviceOrientation {
         self.0.orientation().into()
     }
@@ -644,10 +658,12 @@ impl DeviceSession for SessionAdapter {
     }
 
     async fn send_touch(&self, phase: TouchPhase, at: Point) -> DeviceResult<()> {
+        let _span = trace::span("input_dispatch");
         Ok(self.0.send_touch(phase.into(), at.into()).await?)
     }
 
     async fn send_touches(&self, touches: &[TouchPoint]) -> DeviceResult<()> {
+        let _span = trace::span("input_dispatch");
         Ok(self
             .0
             .send_touches(touches.iter().map(Into::into).collect())
@@ -655,26 +671,32 @@ impl DeviceSession for SessionAdapter {
     }
 
     async fn tap(&self, at: Point) -> DeviceResult<()> {
+        let _span = trace::span("input_dispatch");
         Ok(self.0.tap(at.into()).await?)
     }
 
     async fn long_press(&self, at: Point, duration: Duration) -> DeviceResult<()> {
+        let _span = trace::span("input_dispatch");
         Ok(self.0.long_press(at.into(), duration).await?)
     }
 
     async fn swipe(&self, from: Point, to: Point, duration: Duration) -> DeviceResult<()> {
+        let _span = trace::span("input_dispatch");
         Ok(self.0.swipe(from.into(), to.into(), duration).await?)
     }
 
     async fn send_key(&self, key: HidKey, phase: KeyPhase) -> DeviceResult<()> {
+        let _span = trace::span("input_dispatch");
         Ok(self.0.send_key(key.0, phase.into()).await?)
     }
 
     async fn press(&self, keystroke: Keystroke) -> DeviceResult<()> {
+        let _span = trace::span("input_dispatch");
         Ok(self.0.press(keystroke.into()).await?)
     }
 
     async fn type_text(&self, text: &str) -> DeviceResult<()> {
+        let _span = trace::span("input_dispatch");
         Ok(self.0.type_text(text.to_owned()).await?)
     }
 
@@ -697,10 +719,12 @@ impl DeviceSession for SessionAdapter {
     }
 
     async fn press_button(&self, button: HardwareButton) -> DeviceResult<()> {
+        let _span = trace::span("input_dispatch");
         Ok(self.0.press_button(button.into()).await?)
     }
 
     async fn system_back(&self) -> DeviceResult<()> {
+        let _span = trace::span("input_dispatch");
         Ok(self.0.system_back().await?)
     }
 
@@ -725,6 +749,7 @@ impl DeviceSession for SessionAdapter {
     }
 
     async fn hold_button(&self, button: HardwareButton, duration: Duration) -> DeviceResult<()> {
+        let _span = trace::span("input_dispatch");
         Ok(self.0.hold_button(button.into(), duration).await?)
     }
 
@@ -745,6 +770,7 @@ impl DeviceSession for SessionAdapter {
     }
 
     async fn hit_test(&self, point: Point) -> DeviceResult<Option<UiElement>> {
+        let _span = trace::span("hit_testing");
         let nodes = self.0.hit_test(point.into()).await?;
         if nodes.is_empty() {
             Ok(None)
@@ -754,10 +780,22 @@ impl DeviceSession for SessionAdapter {
     }
 
     async fn ui_tree(&self) -> DeviceResult<UiElement> {
+        let _span = trace::span("ui_discovery");
         ui_tree_from_nodes(self.0.ui_tree(false).await?)
     }
 
+    async fn native_tap_tree(&self) -> DeviceResult<Option<UiElement>> {
+        let _span = trace::span("ui_discovery");
+        let nodes = self.0.native_tap_tree().await?;
+        if nodes.is_empty() {
+            Ok(None)
+        } else {
+            ui_tree_from_nodes(nodes).map(Some)
+        }
+    }
+
     async fn ui_tree_for_target(&self) -> DeviceResult<UiElement> {
+        let _span = trace::span("ui_discovery");
         ui_tree_from_nodes(self.0.ui_tree(true).await?)
     }
 

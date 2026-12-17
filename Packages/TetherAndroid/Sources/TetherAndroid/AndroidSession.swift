@@ -81,6 +81,7 @@ public final class AndroidSession: DeviceSession, AppProcessReporting {
         /// Touch identifier per finger that is down.
         var fingers: [Int: Int] = [:]
         var nextIdentifier = 1
+        var touchResponse: AndroidTouchResponse?
         /// Active Android `KeyEvent.META_*` modifier bits tracked across `sendKey` down/up events.
         var modifierMetaState: Int = 0
         var touchMap: AndroidTouchMap?
@@ -107,6 +108,7 @@ public final class AndroidSession: DeviceSession, AppProcessReporting {
     let emulatorVersion: String
     /// The Android API level (`ro.build.version.sdk`); 0 when it could not be read.
     let apiLevel: Int
+    private let hierarchyReader: AndroidHierarchyReader
     private let state: Mutex<State>
     /// What a person must still do for HTTPS after the last `setNetworkRoute`.
     let certificateStep = Mutex<String?>(nil)
@@ -152,6 +154,9 @@ public final class AndroidSession: DeviceSession, AppProcessReporting {
         self.supportsDeviceStateOverride = supportsDeviceStateOverride
         self.emulatorVersion = emulatorVersion
         self.apiLevel = apiLevel
+        let useReader = emulator != nil && apiLevel >= 33 && foldableSpec == nil
+            && ProcessInfo.processInfo.environment["TETHER_ANDROID_UI_READER"] != "0"
+        self.hierarchyReader = AndroidHierarchyReader(dexURL: useReader ? AndroidAgentLibrary.locate() : nil)
 
         let initialDisplay: (any DeviceDisplay)? = androidDisplay ?? agent?.display ?? pollingDisplay
         let initialName = foldableSpec == nil ? "Display" : (initialIsCover ? "Cover" : "Inner")
@@ -581,6 +586,7 @@ public final class AndroidSession: DeviceSession, AppProcessReporting {
         for task in tasks { task?.cancel() }
         if let notificationID { controller?.client.cancel(notificationID) }
         androidDisplay?.invalidate()
+        await hierarchyReader.close()
         agent?.close()
         pollingDisplay?.invalidate()
         controller?.client.close()
@@ -588,6 +594,11 @@ public final class AndroidSession: DeviceSession, AppProcessReporting {
         adb.close()
         orientationChanges.finish()
         activeDisplayChanges.finish()
+    }
+
+    /// Serialize a separate uiautomator invocation with the on-demand reader.
+    func runUiAutomator(_ command: String, timeout: Duration) async throws -> String {
+        try await hierarchyReader.runUiAutomator(command, over: adb, timeout: timeout).output
     }
 
     /// Runs a command in the device's shell (as adb's `shell` user) and returns stdout, stderr and exit status.
@@ -1150,6 +1161,7 @@ public final class AndroidSession: DeviceSession, AppProcessReporting {
                 )
             }
             try await agent.sendTouches(messages, displayID: activeDisplayID)
+            if touches.contains(where: { $0.phase == .ended }) { touchEnded() }
             return
         }
         if let controller {
@@ -1177,20 +1189,29 @@ public final class AndroidSession: DeviceSession, AppProcessReporting {
                 }
             }
             try await controller.sendTouches(events, display: activeDisplayID)
+            if touches.contains(where: { $0.phase == .ended }) { touchEnded() }
             return
         }
         throw DeviceError.unsupported("streaming multi-touch input without gRPC or the Android mirror agent")
     }
 
+    private func touchEnded() {
+        guard hierarchyReader.isEnabled else { return }
+        let frame = display?.latestFrame?.sequence
+        state.withLock { $0.touchResponse = AndroidTouchResponse(ended: .now, frame: frame) }
+    }
+
     public func tap(at point: CGPoint) async throws {
         if controller != nil || agent != nil {
-            try await sendTouch(.began, at: point)
-            try await Task.sleep(for: .milliseconds(50))
-            try await sendTouch(.ended, at: point)
+            // The emulator acknowledges each gRPC request in order. On the fast
+            // reader path the next UI read already waits for the app to respond.
+            let immediate = hierarchyReader.isEnabled && controller != nil && agent == nil
+            try await holdTouch(at: point, for: immediate ? .zero : .milliseconds(50))
             return
         }
         let (x, y) = shownPixels(point)
         try await adb.check("input tap \(x) \(y)", operation: "tapping")
+        touchEnded()
     }
 
     public func longPress(at point: CGPoint, duration: Duration) async throws {
@@ -1203,6 +1224,7 @@ public final class AndroidSession: DeviceSession, AppProcessReporting {
         let (x, y) = shownPixels(point)
         let milliseconds = Int(duration.seconds * 1000)
         try await adb.check("input swipe \(x) \(y) \(x) \(y) \(milliseconds)", operation: "pressing")
+        touchEnded()
     }
 
     public func swipe(from start: CGPoint, to end: CGPoint, duration: Duration) async throws {
@@ -1222,6 +1244,7 @@ public final class AndroidSession: DeviceSession, AppProcessReporting {
         let (x1, y1) = shownPixels(start)
         let (x2, y2) = shownPixels(end)
         try await adb.check("input swipe \(x1) \(y1) \(x2) \(y2) \(Int(duration.seconds * 1000))", operation: "swiping")
+        touchEnded()
     }
 
     public func pinch(center: CGPoint, from startDistance: Double, to endDistance: Double, duration: Duration) async throws {
@@ -1325,7 +1348,9 @@ public final class AndroidSession: DeviceSession, AppProcessReporting {
         }
         let changed = DeviceError.operationFailed("The Android keyboard or display changed. Check again.")
         let space = try state.withLock { try Self.mainGeometry($0) }
-        let layout = try await AndroidAgentClient.keyboardLayout(dexURL: dexURL, geometry: space, over: adb)
+        let layout = try await hierarchyReader.withUiAutomation {
+            try await AndroidAgentClient.keyboardLayout(dexURL: dexURL, geometry: space, over: adb)
+        }
         try Task.checkCancellation()
         let shown = try await keyboardIsShown()
         guard shown == (layout.keyboard != nil), try state.withLock({ try Self.mainGeometry($0) }) == space else { throw changed }
@@ -1342,7 +1367,9 @@ public final class AndroidSession: DeviceSession, AppProcessReporting {
             }
             current.discardTouchMap()
         }
-        try await AndroidAgentClient.perform(action, apiLevel: apiLevel, dexURL: dexURL, over: adb)
+        try await hierarchyReader.withUiAutomation {
+            try await AndroidAgentClient.perform(action, apiLevel: apiLevel, dexURL: dexURL, over: adb)
+        }
     }
 
     public func typeText(_ text: String) async throws {
@@ -1443,15 +1470,18 @@ public final class AndroidSession: DeviceSession, AppProcessReporting {
     // MARK: Accessibility
 
     public func uiTree() async throws -> UIElement {
-        state.withLock { $0.discardTouchMap() }
-        let dump = try await AndroidAccessibility.dump(over: adb)
-        let (size, scale) = state.withLock { current in
-            current.discardTouchMap()
-            return (current.pixelSize, current.scale)
+        while let touch = state.withLock({ $0.touchResponse }) {
+            let delay = touch.delay(at: .now, frame: display?.latestFrame?.sequence)
+            guard delay > .zero else { break }
+            try await Task.sleep(for: min(delay, .milliseconds(15)))
         }
-        let geometry = AndroidAccessibility.Geometry(
-            nativePixelSize: size, scale: scale, orientation: AndroidParsing.orientation(rotation: dump.rotation))
-        return try AndroidAccessibility.tree(fromDump: dump.xml, geometry: geometry)
+        let geometry = state.withLock { current in
+            current.discardTouchMap()
+            return AndroidAccessibility.Geometry(nativePixelSize: current.pixelSize, scale: current.scale, orientation: current.orientation)
+        }
+        let tree = try await hierarchyReader.tree(over: adb, geometry: geometry)
+        state.withLock { $0.discardTouchMap() }
+        return tree
     }
 
     private static func mainGeometry(_ current: State) throws -> AndroidAccessibility.Geometry {
@@ -1470,7 +1500,9 @@ public final class AndroidSession: DeviceSession, AppProcessReporting {
         if let cached, cached.geometry == space, ContinuousClock.now - cached.sampled < .milliseconds(500) {
             return cached.hit(at: point)
         }
-        let map = try await AndroidAgentClient.touchMap(dexURL: dexURL, geometry: space, over: adb)
+        let map = try await hierarchyReader.withUiAutomation {
+            try await AndroidAgentClient.touchMap(dexURL: dexURL, geometry: space, over: adb)
+        }
         try Task.checkCancellation()
         try state.withLock { current in
             guard current.touchRevision == revision, try Self.mainGeometry(current) == space else { throw changed }

@@ -49,5 +49,10 @@ Packages/TetherViewProbe/Probe/build/
 # The on-device Android mirroring agent, built by Scripts/build-android-agent.sh.
 Packages/TetherAndroid/Agent/build/
 
+# Fixture apps, generated projects and results of Tools/AutomationBench
+Tools/AutomationBench/build/
+Tools/AutomationBench/results/
+Tools/AutomationBench/**/__pycache__/
+
 Fleet/Web/node_modules/
 Fleet/Web/dist/

@@ -199,6 +199,15 @@ public protocol DeviceSession: AnyObject, Sendable {
     /// rechecking an unchanged screen. Observations and waits use `uiTree()`.
     func uiTreeForTarget() async throws -> UIElement
 
+    /// How long ago the last `uiTree()` asked the app for its elements, after any wait for a touch
+    /// to take effect. A display that has been still for longer shows what that read found.
+    /// Nil when the session does not keep track.
+    var uiTreeAge: Duration? { get }
+
+    /// What the app in front lists itself, without web pages and other processes' windows, to find
+    /// an element that a live hit test then has to confirm. Nil when a full read is needed.
+    func nativeTapTree() async throws -> UIElement?
+
     /// The frontmost accessible element at a point in native display space, if available.
     func accessibilityHitTest(at point: CGPoint) async throws -> UIElement?
 
@@ -540,6 +549,10 @@ extension DeviceSession {
         throw DeviceError.unsupported("reading the UI tree")
     }
 
+    public func nativeTapTree() async throws -> UIElement? { nil }
+
+    public var uiTreeAge: Duration? { nil }
+
     public func accessibilityHit(at point: CGPoint) async throws -> UIElement? {
         throw DeviceError.unsupported("accessibility hit testing")
     }
@@ -658,7 +671,8 @@ extension DeviceSession {
 
     public func invalidate() async {}
 
-    private func holdTouch(at point: CGPoint, for duration: Duration) async throws {
+    /// Shared down/up sequence for backends with their own tap timing.
+    public func holdTouch(at point: CGPoint, for duration: Duration) async throws {
         try await sendTouch(.began, at: point)
         do {
             try await Task.sleep(for: duration)

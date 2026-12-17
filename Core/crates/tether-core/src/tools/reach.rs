@@ -296,12 +296,32 @@ async fn confirm_point(
     }
 }
 
+/// What is known about an element holding still when its touch point is looked for.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Rest {
+    /// It is somewhere else than it was, or still moving: no touch may follow.
+    Moving,
+    /// It is where an earlier read had it. A second look at the screen has to agree.
+    Unmoved,
+    /// Live checks a moment apart, just now, already found it in the same place.
+    Proven,
+}
+
+impl Rest {
+    /// For an element whose rest the second look has to confirm.
+    pub(super) fn confirmed(unmoved: bool) -> Self {
+        if unmoved { Self::Unmoved } else { Self::Moving }
+    }
+}
+
+/// The point to touch, and whether hit tests confirmed it. A device without hit tests gets
+/// `fallback`.
 pub(super) async fn touch(
     session: &dyn DeviceSession,
     element: &UiElement,
     clip: Rect,
     fallback: Point,
-    at_rest: bool,
+    rest: Rest,
 ) -> Result<(Point, bool), ToolFailure> {
     let timed_out =
         |_| ToolFailure::Failed("Touch verification timed out. No touch was sent.".into());
@@ -314,7 +334,10 @@ pub(super) async fn touch(
     match outcome {
         None => Ok((fallback, false)),
         Some(_) if !element.is_enabled => Err(ToolFailure::Failed(DISABLED.into())),
-        Some(Outcome::Reachable { point, .. }) if at_rest => {
+        Some(Outcome::Reachable { point, .. }) if rest == Rest::Proven => {
+            Ok((Point::new(point[0], point[1]), true))
+        }
+        Some(Outcome::Reachable { point, .. }) if rest == Rest::Unmoved => {
             let checked = unless_cancelled(tokio::time::timeout(
                 Duration::from_secs(6),
                 confirm_point(session, element, point),

@@ -109,6 +109,10 @@ Swift ([`TetherIdentity`](../Packages/TetherCore/Sources/TetherCore/Tether.swift
 
 - **[`DeviceBackend`](../Packages/TetherCore/Sources/TetherCore/DeviceBackend.swift)** manages one device family (`SimulatorBackend`, `PhysicalDeviceBackend`, `AndroidBackend`, `AndroidPhysicalBackend`, or `FakeBackend` for `--demo`). It reports `availability()`, streams `deviceChanges()`, boots or shuts down devices, manages lifecycle actions, and opens a `DeviceSession`.
 - **[`DeviceRegistry`](../Packages/TetherCore/Sources/TetherCore/DeviceRegistry.swift)** (Swift `actor`) merges all backends into one `deviceUpdates()` stream. It keeps **one shared `DeviceSession` per booted device**. The Mac window, browser stream, recorder, and MCP tools all use that session. When a device stops or changes control mode, the registry closes the session and sends `sessionClosings()` so active streams open a new one.
+  Inventory queries run across backends concurrently, in the background during daemon setup.
+  Overlapping callers share the current scan. Each backend retains its last good list on error.
+  A failed Apple lock check leaves the state unknown and suppresses repeated listing probes for
+  five seconds. A transport change or disconnect clears it. Direct checks still retry.
 - **[`DeviceSession`](../Packages/TetherCore/Sources/TetherCore/DeviceSession.swift)** connects to one booted device. `DeviceCapabilities` lists what the device supports (mirror, touch, keys, buttons, Digital Crown, UI tree, fold, snapshots, camera, proxy route). The session gives access to `display`, `activeDisplayUpdates()`, orientation and posture updates, input calls, `uiTree()`, apps, logs, settings, and location.
 - **[`DeviceDisplay` and `DisplayFrame`](../Packages/TetherCore/Sources/TetherCore/Display.swift)** move video without pixel copies. Each `DisplayFrame` holds a GPU-backed `IOSurface` and a monotonic `sequence: UInt64`. `frames()` uses a [`Broadcaster`](../Packages/TetherCore/Sources/TetherCore/Broadcaster.swift) with `delivery: .latestOnly` and `replaysLatest: true`. Slow consumers skip old frames and never block capture. Foldables also keep a `standInFrame` to show while a newly opened display is still dark.
 
@@ -131,6 +135,50 @@ Every backend sends frames and takes coordinates in **display points, top-left o
 - **Display capture ([`TSBDisplay.m`](../Packages/TetherSimulator/Sources/TetherSimulatorBridge/TSBDisplay.m), [`SimulatorDisplay.swift`](../Packages/TetherSimulator/Sources/TetherSimulator/SimulatorDisplay.swift))**: Tether finds class-0 display ports on `SimDevice.io.ioPorts` and registers `SimScreen` callbacks (or legacy damage and surface callbacks on older runtimes). CoreSimulator writes into the same `IOSurface` in place. Tether checks `IOSurfaceGetSeed(surface)` so an idle screen emits zero frames.
 - **iPhone Duo foldables**: CoreSimulator exposes two screens: `"primary"` (screenID 1, cover) and `"primary-1"` (screenID 3, inner). Because backlight flags do not always update on fold, `TSBSurfaceShowsContent` samples a 48×48 pixel grid to find the lit screen.
 - **Input ([`TSBHID.m`](../Packages/TetherSimulator/Sources/TetherSimulatorBridge/TSBHID.m))**: On CoreSimulator ≥ 1155.4 (Xcode 27+), Tether talks over XPC directly to guest `dtuhidd` services (`digitizer`, `scroll`, `vendordefined`). It sends Indigo keys and buttons, Digital Crown scroll, per-screenID touches, and vendor-defined hinge reports (`usagePage 0xFF61`, `usage 0x5B`). On older runtimes, it uses `SimDeviceLegacyHIDClient` (adapted from `idb`).
+- A Simulator tap can use a known button location to guide a new native lookup. The current
+  layout and the recipient under the finger have to agree. A label still needs a full read
+  to rule out duplicates. For a known identifier with an expected new value or label, Tether
+  can confirm a change with two matching live hit tests. It reads the full tree for a snapshot
+  or diff, missing or ambiguous targets, and web content. After a
+  touch, `TouchFollower` compares the picture with the touched control left out, since a
+  highlight can fade there long after the rest is final. A read starts once the picture has
+  rested briefly and is repeated if the picture changed under it. It counts when something
+  around the control has changed, or when nothing has for 300 ms (500 ms if the control did not
+  draw either), because a switch or a new page can take that long to appear. A screen that never
+  rests is read after 800 ms.
+  A web page can draw a change before its elements say so. When a read after a touch finds the
+  same elements as before although the picture around the control changed, it is repeated once
+  the page has had time to catch up.
+- **Returning the screen after an action**: A condition in `wait_for` can hold while its page is
+  still sliding in. `return_ui` and `return_diff` then read again until the display has been still
+  since before the read, or two reads agree, for at most a second. If the condition no longer
+  holds by then, the result says so.
+- **Finding a reference again**: A reference names an element of an earlier read and is never
+  tapped where that read had it. When the display has rested, Tether lists the app's own elements,
+  finds the one the reference belongs to and hit-tests its center. If that does not prove where
+  the element is, for example on a web page or under a keyboard, it reads the whole screen.
+- **Navigation and pages that are starting**:
+  Overlapping pages or a leaf sampled at two nearby positions during
+  navigation also trigger a bounded retry. The tree keeps genuinely repeated controls.
+  When grid points are silent while WebContent starts in that simulator, the host retries
+  for up to two seconds and scans again after the first remote response. Use a condition
+  for content loaded asynchronously, including later changes to an existing page.
+  When the system clock changes, its own reference expires. Other controls keep their references only if the usual identity
+  checks pass. This exception requires a clock supplied by SpringBoard in the status bar.
+  Set `TETHER_SIM_FAST_TAPS=0` in the host process to disable the targeted checks.
+- **Reading the screen ([`TSBAccessibility.m`](../Packages/TetherSimulator/Sources/TetherSimulatorBridge/TSBAccessibility.m))**:
+  One read walks the frontmost app's elements and then hit-tests a grid of points for what that
+  walk does not list: the status bar, web pages and whatever another process draws. That is
+  several hundred questions, each a round trip through CoreSimulator. So a small program,
+  [`TetherAccessibilityReader`](../Packages/TetherSimulator/Sources/TetherSimulator/SimulatorAccessibilityHelper.swift),
+  runs inside the simulator through `simctl spawn`, asks the same questions there and returns the
+  answers together ([`TSBAXReader.m`](../Packages/TetherSimulator/Sources/TetherSimulatorBridge/TSBAXReader.m)).
+  It also says where the elements of the status bar and of a web page are, so a few hit tests find
+  them instead of a fine grid. What is on screen is still what a hit test answers: an element that
+  does not answer is not listed, and where a page answers with something its own elements do not
+  include, the grid is searched as before. The program keeps nothing between reads, is built on
+  first use and ends after five minutes without a question. While it starts, and whenever it fails,
+  reads go through CoreSimulator. `TETHER_SIM_AX_READER=0` in the host process turns it off.
 - **Simulator helpers**:
   - **[`TetherSimCamera.dylib`](../Packages/TetherSimulator/SimCamera/README.md)**: `simctl launch` injects this library into target apps. `SimulatorCameraFeed` writes portrait BGRA frames (image, video, test pattern, or Mac camera) into `<device data>/tmp/dev.tether.camera/frames.tcf` behind a 4096-byte sequence-locked header. The library hooks AVFoundation so the app sees live front and back cameras.
   - **[`TetherDuoAngleWatcher`](../Packages/TetherSimulator/DuoAngleWatcher/README.md)**: Runs inside the simulator through `simctl spawn`. It reads CoreMotion `CMAngleManager` and prints `angle <degrees>` on changes ≥ 0.5°.
@@ -159,6 +207,18 @@ Every backend sends frames and takes coordinates in **display points, top-left o
 - **On-device agent ([`Main.java`](../Packages/TetherAndroid/Agent/src/dev/tether/agent/Main.java), [`AndroidAgentClient.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/Agent/AndroidAgentClient.swift), [`H264Decoder.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/Display/H264Decoder.swift))**: Real Android devices and emulators without gRPC also use this agent. Tether pushes `TetherAndroidAgent.dex` to `/data/local/tmp/tether-agent.dex` (cached by SHA-256) and starts it with `app_process`. It accepts two `localabstract:` streams over ADB:
   1. **Video**: `VirtualDisplay` feeds Android `MediaCodec` H.264 (≤ 1920 px long edge, 8 Mbps, 60 fps, Annex-B). On macOS, `H264AnnexB` converts NAL units to AVCC. VideoToolbox `VTDecompressionSession` decodes directly into `IOSurface`s and reconfigures on rotation or fold.
   2. **Control**: Binary multi-touch, key, text, and wake commands go through `InputManager`. One-shot CLI modes also set volume (`IAudioService`) and paste Unicode text (`IClipboard` and `KEYCODE_PASTE`).
+- On a non-foldable Android 13 or newer emulator, [the UI reader](../Packages/TetherAndroid/Sources/TetherAndroid/Agent/AndroidHierarchyReader.swift)
+  keeps an adb stream open while the agent is reading the screen. Each request clears the
+  accessibility cache and walks the active window again. After touch-up the next fast read
+  gives the app at least 50 ms to respond. If the display is streaming, it also waits for a
+  new frame, up to 120 ms total. This adds no delay between consecutive input events. For
+  delayed updates use a condition on the expected state. Web views need two complete walks
+  with matching layouts. The reader releases UiAutomation after 1.8 seconds without a read
+  and has its own expiry timer if the host disappears. It also yields to Tether's lock
+  screen check, which runs a separate dump. Android allows a single UiAutomation connection.
+  If another tool owns it, finish that session and retry. For clients that need
+  the original per-call dump, set `TETHER_ANDROID_UI_READER=0` in the host process. Physical
+  devices, older emulators and installations without the dex file use the per-call dump.
 - **Fallback**: Without gRPC or the agent, [`AndroidSession.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/AndroidSession.swift) falls back to `AdbPollingDisplay` (`adb screencap` and `adb input`).
 
 ---
@@ -297,6 +357,16 @@ Every `tools/call` in [`Core/crates/tether-core/src/tools/`](../Core/crates/teth
 - **Temporary simulators**: Tether tracks each temporary simulator by connection `Owner` and deletes it when that connection closes.
 
 ---
+
+### Where the time of a call goes
+
+With `TETHER_TRACE_FILE` set to a path, the process that runs the tools appends one JSON object per
+line and stage ([`trace.rs`](../Core/crates/tether-core/src/trace.rs)):
+`{"stage": "hit_testing", "start_ns": 1, "end_ns": 2, "detail": {}}`, in nanoseconds of the Mac's
+uptime clock. `tool_call` holds a whole call and names its tool; inside it are `input_dispatch`,
+`waiting`, `ui_discovery` and `serialization`, and inside one discovery of a simulator's screen
+`accessibility_traversal` and `hit_testing`. Stages nest, so their times must not be added up. No
+text from the screen is written.
 
 ## 7. Supporting subsystems
 

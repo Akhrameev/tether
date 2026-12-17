@@ -7,29 +7,152 @@ import TetherSimulatorBridge
 @testable import TetherSimulator
 
 struct TouchResponseTests {
-    @Test func waitsForTheFirstFrameThenForAQuietInterval() {
-        let start = ContinuousClock.now
+    private let start = ContinuousClock.now
+    private func after(_ milliseconds: Int) -> ContinuousClock.Instant { start + .milliseconds(milliseconds) }
+
+    @Test func aScreenshotWaitsForAFrameThenForARest() {
         var response = TouchResponse(ended: start)
-        #expect(response.delay(at: start) > .zero)
-        #expect(response.delay(at: start + .milliseconds(180)) == .zero)
-        #expect(response.delay(at: start + .milliseconds(180), forScreenshot: true) > .zero)
-        #expect(response.delay(at: start + TouchResponse.timeout, forScreenshot: true) == .zero)
-        response.lastFrame = start + .milliseconds(25)
-        #expect(response.delay(at: start + .milliseconds(50)) == .milliseconds(35))
-        response.lastFrame = start + .milliseconds(80)
-        #expect(response.delay(at: start + .milliseconds(85)) == .milliseconds(55))
-        #expect(response.delay(at: start + .milliseconds(140)) == .zero)
-        #expect(response.delay(at: start + .milliseconds(140), forScreenshot: true) > .zero)
+        #expect(response.delayOfScreenshot(at: after(180)) > .zero)
+        #expect(response.delayOfScreenshot(at: after(400)) == .zero)
+        response.lastFrame = after(80)
+        #expect(response.delayOfScreenshot(at: after(140)) == .milliseconds(60))
+        #expect(response.delayOfScreenshot(at: after(200)) == .zero)
+        response.lastFrame = after(395)
+        #expect(response.delayOfScreenshot(at: after(395)) == .milliseconds(5))
+        #expect(response.delayOfScreenshot(at: after(400)) == .zero)
     }
 
-    @Test func aContinuousAnimationCannotHoldAReadIndefinitely() {
-        let start = ContinuousClock.now
-        var response = TouchResponse(ended: start, lastFrame: start + .milliseconds(245))
-        #expect(response.delay(at: start + .milliseconds(245)) == .milliseconds(5))
-        #expect(response.delay(at: start + .milliseconds(250)) == .zero)
-        response.lastFrame = start + .milliseconds(395)
-        #expect(response.delay(at: start + .milliseconds(395), forScreenshot: true) == .milliseconds(5))
-        #expect(response.delay(at: start + .milliseconds(400), forScreenshot: true) == .zero)
+    /// A button fades for half a second after the label next to it has changed.
+    @Test func aFadingControlDoesNotHoldUpWhatItChanged() {
+        var follower = TouchFollower(ended: start, leavesControlOut: true, since: start - .seconds(1))
+        follower.sample(7, lastFrame: nil, at: after(2))
+        #expect(!follower.settled(at: after(90)), "nothing has happened yet")
+        follower.sample(8, lastFrame: after(60), at: after(60))
+        #expect(follower.answered)
+        #expect(!follower.rested(at: after(80), for: TouchResponse.restBeforeRead))
+        for frame in stride(from: 76, through: 140, by: 16) { follower.sample(8, lastFrame: after(frame), at: after(frame)) }
+        #expect(follower.rested(at: after(85), for: TouchResponse.restBeforeRead))
+        #expect(!follower.settled(at: after(139)))
+        #expect(follower.settled(at: after(140)))
+    }
+
+    /// A row highlights at once and its page begins to open 170 ms later.
+    @Test func aHighlightAloneIsNotTheEffectOfATouch() {
+        var follower = TouchFollower(ended: start, leavesControlOut: true, since: start - .seconds(1))
+        follower.sample(7, lastFrame: nil, at: after(2))
+        follower.sample(7, lastFrame: after(20), at: after(20))
+        #expect(!follower.settled(at: after(299)))
+        #expect(follower.settled(at: after(300)))
+        follower.sample(9, lastFrame: after(170), at: after(170))
+        #expect(!follower.settled(at: after(249)))
+        #expect(follower.settled(at: after(250)))
+    }
+
+    @Test func aScreenThatHasNotChangedGetsLongerToStart() {
+        var follower = TouchFollower(ended: start, leavesControlOut: true, since: start - .seconds(1))
+        follower.sample(7, lastFrame: nil, at: after(2))
+        #expect(!follower.settled(at: after(499)))
+        #expect(follower.settled(at: after(500)))
+    }
+
+    /// The app should answer the touch, not questions about a screen that is about to change.
+    @Test func aReadWaitsForTheEffectOrTheEndOfTheSilence() {
+        var follower = TouchFollower(ended: start, leavesControlOut: true, since: start - .seconds(1))
+        follower.sample(7, lastFrame: nil, at: after(2))
+        #expect(follower.rested(at: after(10), for: TouchResponse.restBeforeRead))
+        #expect(!follower.readable(at: after(10), for: TouchResponse.restBeforeRead))
+        #expect(follower.readable(at: after(350), for: TouchResponse.restBeforeRead))
+        follower.sample(8, lastFrame: after(60), at: after(60))
+        #expect(!follower.readable(at: after(80), for: TouchResponse.restBeforeRead))
+        #expect(follower.readable(at: after(85), for: TouchResponse.restBeforeRead))
+    }
+
+    /// The next call after a tap goes on from what the last one saw.
+    @Test func aLaterReadKnowsWhatTheEarlierOneSaw() {
+        var follower = TouchFollower(ended: start, leavesControlOut: true, answered: true, version: 8, since: after(60))
+        follower.sample(8, lastFrame: after(200), at: after(200))
+        #expect(follower.settled(at: after(200)))
+        follower.sample(9, lastFrame: after(210), at: after(210))
+        #expect(!follower.settled(at: after(210)))
+    }
+
+    /// Without a control to leave out, its highlight cannot be told from the effect.
+    @Test func framesOfAnUnknownControlAreNotItsEffect() {
+        var follower = TouchFollower(ended: start, leavesControlOut: false, since: start)
+        follower.sample(1, lastFrame: nil, at: after(2))
+        follower.sample(2, lastFrame: after(30), at: after(30))
+        #expect(!follower.answered)
+        #expect(!follower.settled(at: after(150)))
+        #expect(follower.settled(at: after(300)))
+    }
+
+    @Test func aFrameBeingDrawnIsAChange() {
+        var follower = TouchFollower(ended: start, leavesControlOut: false, since: start - .seconds(1))
+        follower.sample(3, lastFrame: nil, at: after(2))
+        follower.sample(nil, lastFrame: nil, at: after(200))
+        #expect(follower.version != 3)
+        #expect(!follower.rested(at: after(210), for: TouchResponse.restBeforeRead))
+        follower.sample(3, lastFrame: nil, at: after(220))
+        #expect(!follower.rested(at: after(230), for: TouchResponse.restBeforeRead))
+    }
+
+    @Test func aPictureHashSeesAnySinglePixelAndItsPlace() {
+        func hash(_ bytes: [UInt8]) -> SIMD8<UInt64> {
+            var hash = PictureHash()
+            bytes.withUnsafeBytes { hash.combine($0.baseAddress!, count: $0.count) }
+            return hash.value
+        }
+        let blank = [UInt8](repeating: 0, count: 300)
+        var seen: Set = [hash(blank)]
+        for index in blank.indices {
+            var bytes = blank
+            bytes[index] = 1
+            #expect(seen.insert(hash(bytes)).inserted, "byte \(index)")
+        }
+    }
+
+    @Test func aNewWebProcessOnlyNeedsPollingUntilItAnswers() {
+        var page = AccessibilitySnapshot(
+            root: UIElement(role: "Application", frame: .zero),
+            truncated: false, applicationWasEmpty: false, applicationFrame: .zero, hasRemoteContent: false)
+        #expect(!page.awaitingWebContent)
+        page.webContentStarting = true
+        #expect(page.awaitingWebContent)
+        let patience = page.webContentPatience
+        page.webContentPending = true
+        #expect(page.webContentPatience > patience)
+        page.hasRemoteContent = true
+        #expect(!page.awaitingWebContent)
+    }
+
+    @Test func statusStripCoversTheWholeTopRowOnly() throws {
+        let surface = try #require(IOSurface(properties: [
+            .width: 120, .height: 200, .bytesPerElement: 4, .pixelFormat: UInt32(0x4247_5241),
+        ]))
+        func version(_ scale: CGFloat = 2) -> UInt64 {
+            SimulatorDisplay.statusStripVersion(surface: surface, scale: scale)
+        }
+        func flip(_ x: Int, _ y: Int) {
+            surface.lock(options: [], seed: nil)
+            let pixel = surface.baseAddress + y * surface.bytesPerRow + x * 4
+            pixel.storeBytes(of: ~pixel.load(as: UInt32.self), as: UInt32.self)
+            surface.unlock(options: [], seed: nil)
+        }
+        let first = version()
+        #expect(first != 0)
+        #expect(version(0) == 0)
+        #expect(version(4) == 0)
+        flip(0, 120)
+        #expect(version() == first)
+        let fractional = version(2.001)
+        flip(0, 120)
+        #expect(version(2.001) != fractional)
+        for (x, y) in [(0, 0), (119, 119), (50, 32)] {
+            flip(x, y)
+            #expect(version() != first)
+            flip(x, y)
+        }
+        #expect(version() == first)
     }
 
     @Test func touchesInvalidateThePlanBeforeTheNextFrame() throws {
@@ -66,7 +189,7 @@ struct TouchResponseTests {
             surface.unlock(options: [], seed: nil)
         }
         let first = version()
-        #expect(first != 0)
+        #expect(first >> 63 == 1)
         flip(50, 60)
         #expect(version() == first)
         for (x, y) in [(30, 50), (70, 50), (52, 40), (52, 80), (0, 0), (119, 199)] {
@@ -131,6 +254,39 @@ struct HitTestPlacementTests {
 }
 
 struct ContainerMergeTests {
+    @Test func aNavigationPushCanExposeTwoPagesAtOnce() {
+        let size = CGSize(width: 402, height: 874)
+        let screen = CGRect(origin: .zero, size: size)
+        func page(_ x: CGFloat, _ label: String) -> UIElement {
+            let rect = CGRect(x: x, y: 62, width: 402, height: 812)
+            return UIElement(role: "Group", frame: rect, children: [
+                UIElement(role: "Button", label: label, frame: CGRect(x: x + 50, y: 350, width: 180, height: 44))
+            ])
+        }
+        let current = page(0, "Next")
+        let old = page(-121, "Previous")
+        var root = UIElement(role: "Application", frame: screen, children: [old, current])
+        #expect(AccessibilityConversion.hasOverlappingPages(root, size: size))
+        root.children = [current, page(-402, "Offscreen")]
+        #expect(!AccessibilityConversion.hasOverlappingPages(root, size: size))
+        root.children = [current, UIElement(role: "WebView", frame: screen, children: [old.children[0]])]
+        #expect(!AccessibilityConversion.hasOverlappingPages(root, size: size))
+    }
+
+    @Test func aLeafInTwoNearbyPositionsDuringNavigationNeedsAnotherRead() {
+        func button(_ x: CGFloat, id: String? = "close") -> UIElement {
+            UIElement(role: "Button", label: "Close", identifier: id, frame: CGRect(x: x, y: 66, width: 87, height: 36))
+        }
+        func moving(_ children: [UIElement]) -> Bool {
+            AccessibilityConversion.hasMovingCopies(UIElement(role: "Application", frame: .zero, children: children))
+        }
+        #expect(moving([button(292.8), button(294.5)]))
+        #expect(moving([button(25, id: nil), button(29, id: nil)]))
+        #expect(!moving([button(16), button(295)]))
+        #expect(!moving([button(25), button(25)]))
+        #expect(!moving([button(25), button(26, id: "other")]))
+    }
+
     @Test func segmentsGoInsideTheirChildlessTabGroup() {
         let tabs = UIElement(role: "TabGroup", frame: CGRect(x: 32, y: 501, width: 338, height: 31))
         let form = UIElement(role: "Group", frame: CGRect(x: 0, y: 0, width: 402, height: 874), children: [tabs])

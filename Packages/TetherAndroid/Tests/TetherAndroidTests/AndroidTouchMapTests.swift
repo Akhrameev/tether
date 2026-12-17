@@ -70,6 +70,48 @@ struct AndroidTouchMapTests {
         #expect(try map([root, node("one"), node("two")]).hit(at: middle) == nil)
     }
 
+    @Test func namelessDecorationBelongsToTheControlItIsDrawnIn() throws {
+        func plain(_ type: String, parent: Int, order: Int, bounds: String) -> Row {
+            ["parent": parent, "order": order, "attributes": ["class": type, "bounds": bounds]]
+        }
+        // As Compose reports a button: its text, then a node that only says it is a button.
+        let button: [Row] = [
+            root,
+            ["parent": 0, "order": 1, "attributes": [
+                "class": "android.view.View", "resource-id": "save", "clickable": "true", "bounds": "[20,100][180,300]"]],
+            ["parent": 1, "order": 0, "attributes": [
+                "class": "android.widget.TextView", "text": "Save", "bounds": "[60,180][140,220]"]],
+            plain("android.widget.Button", parent: 1, order: 1, bounds: "[20,110][180,290]"),
+        ]
+        let report = try map(button)
+        #expect(report.hit(at: CGPoint(x: 20, y: 70))?.identifier == "save")
+        #expect(report.hit(at: middle)?.label == "Save")
+
+        // The same nameless view drawn over the button, rather than in it, still covers it.
+        let covered = try map(button + [plain("android.view.View", parent: 0, order: 2, bounds: "[0,0][200,400]")])
+        #expect(covered.hit(at: middle)?.label == "page")
+        // So does one in front of another control inside a control.
+        let nested = try map([
+            root, node("card", order: 1, extra: ["clickable": "true"]),
+            node("delete", parent: 1, order: 1, extra: ["clickable": "true"]),
+            plain("android.view.View", parent: 1, order: 2, bounds: "[0,0][200,400]"),
+        ])
+        #expect(nested.hit(at: middle)?.label == "card")
+        // Nor is the gap in a nameless row inside a control a cover.
+        let gap = try map([
+            root, node("row", order: 1, extra: ["clickable": "true"]),
+            plain("android.widget.LinearLayout", parent: 1, order: 1, bounds: "[0,0][200,400]"),
+            node("icon", parent: 2, bounds: "[0,0][40,400]", extra: ["class": "android.widget.ImageView"]),
+        ])
+        #expect(gap.hit(at: middle)?.label == "row")
+        // A slider takes drags and taps without being clickable.
+        let slider = try map([
+            root, node("row", order: 1, extra: ["clickable": "true"]),
+            plain("android.widget.SeekBar", parent: 1, order: 1, bounds: "[0,0][200,400]"),
+        ])
+        #expect(slider.hit(at: middle)?.role == "Slider")
+    }
+
     @Test func aWindowOnlyCoversItsOwnRegions() throws {
         let report = try map([root, node("row")], covers: ["[0,0][200,40]", "[0,300][200,400]"])
         #expect(report.hit(at: CGPoint(x: 10, y: 8))?.role == "Window")

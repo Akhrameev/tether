@@ -206,7 +206,7 @@ final class AndroidAgentClient: Sendable {
         }
     }
 
-    private static func deployIfNeeded(
+    static func deployIfNeeded(
         dexURL: URL, requireTouchMap: Bool = false, requireField: Bool = false, requireKeyboard: Bool = false, over adb: any AdbTransport
     ) async throws {
         let dexData = try Data(contentsOf: dexURL)
@@ -225,9 +225,7 @@ final class AndroidAgentClient: Sendable {
 
     /// Puts UTF-8 text on the clipboard through `IClipboard`, without pasting it.
     static func setClipboard(_ text: String, dexURL: URL, over adb: any AdbTransport) async throws {
-        let dexData = try Data(contentsOf: dexURL)
-        let digest = SHA256.hash(data: dexData).map { String(format: "%02x", $0) }.joined()
-        try await deployIfNeeded(dexData: dexData, sha256: digest, over: adb)
+        try await deployIfNeeded(dexURL: dexURL, over: adb)
         let b64 = Data(text.utf8).base64EncodedString()
         try await adb.check(
             "CLASSPATH=\(remoteDexPath) app_process / dev.tether.agent.Main --set-clipboard \(AndroidParsing.shellQuoted(b64))",
@@ -238,9 +236,7 @@ final class AndroidAgentClient: Sendable {
 
     /// The clipboard's text, read through `IClipboard` as the shell user; nil when it holds none.
     static func clipboardText(dexURL: URL, over adb: any AdbTransport) async throws -> String? {
-        let dexData = try Data(contentsOf: dexURL)
-        let digest = SHA256.hash(data: dexData).map { String(format: "%02x", $0) }.joined()
-        try await deployIfNeeded(dexData: dexData, sha256: digest, over: adb)
+        try await deployIfNeeded(dexURL: dexURL, over: adb)
         let output = try await adb.check(
             "CLASSPATH=\(remoteDexPath) app_process / dev.tether.agent.Main --get-clipboard",
             timeout: .seconds(10),

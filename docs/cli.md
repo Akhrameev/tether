@@ -111,8 +111,14 @@ tether wait-for Receipt --role Button --state enabled
 tether assert enabled Receipt --role Button
 tether tap Receipt --role Button --state enabled
 tether slider Volume --value 75
+tether picker @e2 --value 9 --return-ui
 tether drag @e1 @e2 --hold 600
 ```
+
+`scroll --until` drags without momentum, so each read sees the content at rest. A target the
+tree already places beyond the edge is brought to the middle in one drag, whichever way it lies;
+otherwise the list is paged through with overlap, so no row is skipped. When the content stops
+moving, the command fails and says which end it reached instead of using up `--max-passes`.
 
 `visible` checks the element's position in the visible area, including scroll containers and
 known overlays. `exists` also accepts offscreen nodes. `hidden` accepts a missing or obscured
@@ -125,6 +131,12 @@ moving or it reaches the swipe limit (default 10, maximum 50). Both ends of a dr
 on one live tree. The slider command needs a horizontal slider with a readable percentage or
 normalized value. It checks the result within one percentage point. The Mac and browser inspectors
 offer these actions in **Accessibility → Elements**.
+
+On iOS Simulator, `picker` accepts a current `PickerWheel` ref or selector. It checks the
+wheel before each touch and verifies the final value. Give the exact row text or a leading
+integer. For text rows, add `--direction next` or `--direction previous`. It stops after 12
+changes by default (`--max-steps` accepts 1 to 60). A failed call may have changed the
+selection. Read the wheels again and check the whole time before saving.
 
 ## Gestures, keyboard layouts and replay
 
@@ -157,6 +169,51 @@ input also needs `--save-script-input`. Leave recording off for secrets. Choose 
 replaying and use labels or identifiers that will still be valid. Replay asks for the usual
 approvals and stops at the first failure. Only replay files you trust.
 
+For an interactive client, `tether replay - --stream` keeps one session open. Send one
+complete tool call per line. Each newline commits that step, and the CLI flushes one JSON
+result before reading the next step. The CLI rejects an unfinished line at EOF. Earlier
+steps may have run when a later line fails. Send only trusted, validated actions.
+
+```jsonl
+{"tool":"tap","arguments":{"identifier":"settings","wait_for":{"label":"Account"}}}
+{"tool":"tap","arguments":{"label":"Account","return_ui":true}}
+```
+
+If the steps are known in advance, `tether batch steps.json` accepts an object like this.
+A failed condition stops the batch. The last action must support a JSON screen response.
+The first text block contains the verified final action and UI, followed by earlier results.
+
+```json
+{
+  "steps": [
+    {"tool":"tap","arguments":{"identifier":"settings"},"wait_for":{"label":"Account"}},
+    {"tool":"tap","arguments":{"label":"Account"},"wait_for":{"label":"Account details"}}
+  ],
+  "return_ui": true
+}
+```
+
+A step can also depend on the screen. `when` runs it only if an element condition holds on a
+live read taken right before the step (the same fields as `wait_for`, with `gone`, judged once
+unless it has a `timeout_ms`); otherwise the step is skipped, the result says so, and the batch goes
+on. `repeat_until` runs a step again until its condition holds, at most `max_times` (1 to 20). The
+condition is judged before the first run, so a step whose condition already holds runs zero times.
+After each run the screen is read until it has changed and come to rest; a run that leaves it
+unchanged stops the batch instead of sending the input again. With `return_ui`, a batch whose last
+step was skipped or repeated returns the live screen that decided it, with `"skipped": true` for a
+skipped step.
+
+```json
+{
+  "steps": [
+    {"tool":"tap","arguments":{"label":"Not Now"},"when":{"label":"Not Now","role":"Button"}},
+    {"tool":"tap","arguments":{"label":"Wi-Fi"},"when":{"label":"Wi-Fi","value":"0"}},
+    {"tool":"tap","arguments":{"label":"Next"},"repeat_until":{"label":"Get Started","max_times":5}}
+  ],
+  "return_ui": true
+}
+```
+
 ## Device and simulator controls
 
 | Command | Where and what it changes |
@@ -185,6 +242,24 @@ key=value …` runs any of them by name. The clipboard commands work on Android 
 and iPadOS simulators; [remote.md](remote.md) says when a simulator's clipboard is left alone. Exit statuses tell a failed tool (1) from Tether not running
 (3), from a person declining an approval (4) and from nobody being there to approve (7), so a
 script can stop instead of retrying.
+
+A single MCP call can send input, wait for an expected change and return the screen that
+matched. For example, a tap can wait until the app reports a saved item.
+
+```json
+{"identifier":"save","wait_for":{"identifier":"save","value":"Saved"},"return_ui":true}
+```
+
+Choose a condition that only becomes true **after** the action. A control that was
+already present can match immediately. With asynchronous content such as a web view,
+the display can be quiet while the page is still loading. Use `wait_for` on the new content
+before relying on a returned screen. `return_ui` alone reads the current screen, and
+`settle` checks for a quiet interval.
+
+Use `return_diff` for changes since your last snapshot. A timeout during the post-action
+check means the action was already sent. Inspect the screen before retrying. The
+[tool reference](../Core/crates/tether-cli/skill/tether/reference.md#touch-and-keys) lists
+the actions that accept these options and how to use them in a batch.
 
 On iPhone and iPad simulators, `describe_ui` marks the focused text input with `focused`.
 For native fields with an identifier, `nonSecure` means Tether could also verify the complete

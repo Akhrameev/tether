@@ -50,6 +50,7 @@ pub(crate) struct ScreenSize {
 
 impl Snapshot {
     pub fn text(&self) -> String {
+        let _span = crate::trace::span("serialization");
         let mut lines = vec![format!(
             "Screen {}×{} points, origin top-left.",
             format::number(self.screen.width),
@@ -212,6 +213,7 @@ impl UiDiff {
     }
 
     pub fn text(&self) -> String {
+        let _span = crate::trace::span("serialization");
         let mut lines = vec![format!(
             "+{} added, -{} removed, ~{} changed.",
             self.added.len(),
@@ -237,6 +239,28 @@ pub(crate) struct RefState {
 }
 
 impl RefState {
+    /// Return a location, never old content. The caller has to check it against
+    /// the frontmost live element. Web content can belong to another process.
+    pub(crate) fn tap_hint(&self, query: &crate::ui::ElementQuery) -> Option<(Point, String)> {
+        let tree = self.live.as_ref()?;
+        let matches = crate::ui::matches(query, tree);
+        let [only] = matches.as_slice() else {
+            return None;
+        };
+        if !crate::ui::exact_target(query, only)
+            || !only.children.is_empty()
+            || !matches!(
+                role_key(&only.role).as_str(),
+                "button" | "switch" | "statictext" | "togglebutton"
+            )
+            || !tree.frame.contains(only.center())
+            || crate::ui::contains_web_content(tree)
+        {
+            return None;
+        }
+        Some((only.center(), only.role.clone()))
+    }
+
     pub fn retire(&mut self) {
         self.live = None;
         self.ids.clear();
@@ -343,6 +367,17 @@ impl RefState {
         target.unwrap_or(Err(RefError::Stale))
     }
 
+    /// The element a ref names in a tree that may lack other processes' elements. Nothing is
+    /// retired: such a tree says nothing about what it lacks.
+    pub fn locate<'a>(&self, id: u64, tree: &'a UiElement) -> Option<&'a UiElement> {
+        let mut now = Self {
+            live: self.live.clone(),
+            ids: self.ids.clone(),
+            ..Self::default()
+        };
+        now.resolve(id, tree).ok().map(|target| target.element)
+    }
+
     fn observe(&mut self, tree: &UiElement, after: &Nodes<'_>) {
         let before = self.live.as_ref();
         if before == Some(tree) {
@@ -419,9 +454,23 @@ struct Node<'a> {
 
 impl Node<'_> {
     fn name(&self) -> Option<Name<'_>> {
-        let value = self.value.filter(|_| !self.mutable_value);
+        // Unlabelled time wheels are siblings whose only accessible names are
+        // the selected rows. Retire the ref when its row or column changes.
+        let value = self
+            .value
+            .filter(|_| !self.mutable_value || self.anonymous_wheel());
         (self.label.is_some() || value.is_some() || self.mutable_value)
             .then_some((&self.role, self.label, value))
+    }
+
+    fn anonymous_wheel(&self) -> bool {
+        self.role == "pickerwheel" && self.label.is_none() && self.identifier.is_none()
+    }
+
+    fn system_clock(&self) -> bool {
+        self.role == "statictext"
+            && !self.heading
+            && self.element.traits.iter().any(|s| s == "systemClock")
     }
 
     fn is_content(&self) -> bool {
@@ -602,7 +651,9 @@ impl<'a> Nodes<'a> {
                     return None;
                 };
                 (earlier_names.get(&name) == Some(&Some(old))
-                    && node.identifier == after.items[new].identifier)
+                    && node.identifier == after.items[new].identifier
+                    && (!node.anonymous_wheel()
+                        || node.element.frame == after.items[new].element.frame))
                     .then_some(new)
             })
             .collect();
@@ -695,6 +746,9 @@ impl<'a> Nodes<'a> {
                     && new.name() != old.name()
                     && new.scope == old.scope
                     && new.role == old.role
+                    // A new system time retires the clock's own ref, not the
+                    // rest of the screen. The leaf still participates in diffs.
+                    && !(old.system_clock() && new.system_clock())
                     && (near(
                         position,
                         Point::new(new.element.frame.x, new.element.frame.y),
@@ -992,6 +1046,36 @@ mod tests {
     }
 
     #[test]
+    fn only_verified_system_clock_ticks_leave_other_controls_addressable() {
+        let page = |time, system| {
+            let clock = element("StaticText", time, 20.0);
+            screen(vec![
+                if system {
+                    clock.traits(&["systemClock"])
+                } else {
+                    clock
+                },
+                element("Button", "Change", 95.0).identifier("change"),
+            ])
+        };
+        let mut state = RefState::default();
+        snapshot(&mut state, page("9:41", true));
+        assert!(resolve(&mut state, "@e2", page("9:42", true)).is_ok());
+        assert_eq!(
+            resolve(&mut state, "@e1", page("9:42", true)),
+            Err(RefError::Stale)
+        );
+        for (first, second) in [(true, false), (false, true), (false, false)] {
+            let mut state = RefState::default();
+            snapshot(&mut state, page("9:41", first));
+            assert_eq!(
+                resolve(&mut state, "@e2", page("9:42", second)),
+                Err(RefError::Stale)
+            );
+        }
+    }
+
+    #[test]
     fn a_read_only_record_header_value_change_retires_all_refs() {
         let record = |value| {
             screen(vec![
@@ -1126,6 +1210,19 @@ mod tests {
         let fresh = snapshot(&mut state, ambiguous.clone());
         assert_eq!(refs(&fresh), ["@e2", "@e3"]);
         assert_eq!(resolve(&mut state, "@e2", ambiguous), Err(RefError::Stale));
+    }
+
+    #[test]
+    fn anonymous_picker_refs_require_a_unique_row_in_the_same_column() {
+        let wheel =
+            |x, value| UiElement::new("PickerWheel", Rect::new(x, 60., 50., 180.)).value(value);
+        let page = |hour, minute| screen(vec![wheel(30., hour), wheel(90., minute)]);
+        for changed in [page("8", "00"), page("00", "7"), page("7", "7")] {
+            let mut state = RefState::default();
+            snapshot(&mut state, page("7", "00"));
+            assert!(resolve(&mut state, "@e1", page("7", "00")).is_ok());
+            assert_eq!(resolve(&mut state, "@e1", changed), Err(RefError::Stale));
+        }
     }
 
     #[test]

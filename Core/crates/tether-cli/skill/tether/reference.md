@@ -134,10 +134,13 @@ Tether may offer more tools than this file lists.
   a key that cannot be identified uniquely beside Space has a null rectangle. This works on
   iPhone and iPad simulators and the main display of Android 11+ emulators with the helper.
   Other devices fail the call instead of returning their tree.
-- `settle`: `timeout_ms` (default 3000, max 30000), `format` (`text` | `json`).
-  Returns settled, waited_ms, reason (ax-quiet, frames-quiet or timeout), and a diff from the
-  last ref snapshot or diff. The added and removed lists contain elements with refs. The
-  changed list contains before and after elements for label, value or enabled changes.
+- `settle`: `timeout_ms` (default 3000, max 30000), `format` (`text` | `json`),
+  `allow_changing_text` (default false).
+  Returns settled, waited_ms, reason (ax-quiet, frames-quiet, layout-quiet or timeout), and a
+  diff from the last ref snapshot or diff. Only standalone `settle` with `allow_changing_text` enabled can
+  report layout-quiet while a passive label changes repeatedly and controls stay in place.
+  Data can still be loading. Use `wait_for` to check the expected result. The added and removed lists contain elements with
+  refs. The changed list contains before and after elements for label, value or enabled changes.
   A timeout returns the diff through the last completed UI read.
 - `wait_for`: `label`, `identifier`, `value`, `role`, `state`, `timeout_ms` and `gone`. Combine filters to require an exact match on one node.
 - `assert_ui`: `label`, `identifier`, `value`, `role`, `state` and `predicate`. Checks immediately. Use `visible` (default), `hidden`, `exists` (including offscreen), `absent`, or an element state such as `enabled`, `disabled`, `selected`, `focused`, `checked` or `unchecked`.
@@ -145,14 +148,20 @@ Tether may offer more tools than this file lists.
 
 ## Touch and keys
 
-- For `tap`, use a nested `wait_for` condition. Match the destination or combine
-  `identifier` with the exact new `value`. The condition supports `gone` and `timeout_ms`
-  (default 5000). For example, `{"ref":"@e2","wait_for":{"identifier":"save","value":"Saved"},"return_ui":true}`.
+- The tools `tap`, `double_tap`, `long_press`, `swipe`, `drag`, `pinch`, `scroll`, `type_text`, `fill`,
+  `press_key`, `press_button`, `go_back`, `hide_keyboard`, `set_picker_value` and `launch_app` can check the result
+  in the same call, including in a batch. Use a nested `wait_for` with a condition that
+  distinguishes the destination from the current screen. For example, tap with
+  `{"ref":"@e2","wait_for":{"identifier":"save","value":"Saved"},"return_ui":true}`
+  or type with `{"text":"lake","submit":true,"wait_for":{"label":"Search results"},"return_diff":true}`.
+  Put `gone` or `timeout_ms` (default 5000) inside `wait_for`.
   Choose `return_ui` for a ref snapshot (optionally `interactive_only`), or `return_diff`
-  for changes from the last snapshot or diff. Both use the matching tree, or a fresh read
-  when no condition was given. Format defaults to JSON. Use `settle` separately.
-  A post-tap timeout means input was sent. Check the screen before attempting another tap.
-  For a single unclear button, `intent` replaces the target. Unique exact labels and identifiers
+  for changes from the last snapshot or diff. On a simulator both wait up to about a second for the
+  screen to stop moving, and the condition must still hold then. Without a
+  condition they return a fresh read, which can still show a page loading. Format defaults
+  to JSON. Use `settle` separately. A failed post-action check means input was sent.
+  Inspect the current screen before retrying. A batch stops at the failed step.
+- For an unclear `tap`, `intent` replaces the target. Unique exact labels and identifiers
   resolve locally. The host can enable Jev across all apps on iOS Simulator. When asked
   to choose a button, Jev receives this goal and visible button labels. Keep sensitive data out of both.
   A Fleet device lease disables this external choice. A daemon joined to a hub also keeps Jev
@@ -171,11 +180,16 @@ Tether may offer more tools than this file lists.
 - `long_press`: the same, and `duration_ms`.
 - `swipe`: `from_x`, `from_y`, `to_x`, `to_y`, or `path` (2 to 500 points of `x`,`y`), and `duration_ms`.
 - `drag`: the same path as `swipe` or two elements in `from` and `to`, plus `hold_ms` and `duration_ms`. Element endpoints can be labels, `#identifier`, `@eN` or selector objects.
+- `set_picker_value`: a current iOS Simulator wheel `ref` or selector and
+  a string `value`*. Give the full accessible row or its leading whole number. Set
+  `direction` to `next` or `previous` for text rows. Numbers and AM/PM infer direction.
+  `max_steps` defaults to 12 and accepts 1–60. Use `return_ui` to read all columns again.
+  A failed adjustment can leave the wheel partway to its destination.
 - `set_slider`: a `ref` or selector and numeric `value`* (0–100 percent). It verifies the result on a horizontal slider.
 - `gesture`: `kind`* (`rotate`, `pan`, `transform`, `tap`, `swipe` or `path`). Combine `degrees`, `scale`, `dx` and `dy` with a transform. A path takes `samples` of `{at_ms,points:[{x,y},…]}` with one or two fingers.
 - `fold_timeline`: 2–32 `keyframes`* of `{at_ms,angle}` starting at 0 ms on a device with a controllable hinge.
 - `pinch`: `scale`*, `x`, `y`, `duration_ms`.
-- `scroll`: `direction`* (`up` | `down` | `left` | `right`), `distance` (0 to 1), `until` (target), `inside` (container), `max_passes` (1–50, default 10), `stop_before_lift` (reduce gliding). Use the same selectors as `drag`.
+- `scroll`: `direction`* (`up` | `down` | `left` | `right`), `distance` (0 to 1), `until` (target), `inside` (container), `max_passes` (1–50, default 10), `stop_before_lift` (reduce gliding). Use the same selectors as `drag`. With `until` it drags without momentum: straight to a target the tree already places beyond the edge, even against `direction`, otherwise a page at a time with overlap. It fails as soon as the content stops moving and names the end it reached; `distance` then caps each drag.
 - `type_text`: `text`*, `clear` (replace the focused field; Android emulators need Android 13+
   with the helper), `submit` (hardware Return). Set `layout` for explicit hardware keystrokes. By default a simulator is typed to
   with the US keyboard layout; text it has no key for goes in through the pasteboard, only while
@@ -204,8 +218,19 @@ Tether may offer more tools than this file lists.
   `toggle_mute`, `touch_fingerprint`), `finger` (1 to 10, default 1, for `touch_fingerprint`).
   `touch_fingerprint` works on Android emulators only, and does something only when the device has
   a screen lock and that finger is enrolled (touch it a few times while Settings enrolls one).
-- `batch`: `steps`* (each `tool`*, `arguments`, `include_image`); up to 200 steps;
-  `batch` and `request_user` cannot be steps.
+- `batch`: up to 200 `steps`* with `tool`*, `arguments` and optional `include_image`.
+  Supply `wait_for` on the step or inside its arguments once. It requires an action
+  that supports postconditions. `return_ui` on the batch requests the final action’s
+  snapshot in the first JSON content block. End on an action that supports it.
+  A failed step stops the sequence. Nested batches and `request_user` are unavailable.
+  A step's `when` (the `wait_for` fields and `gone`, plus `timeout_ms`, default 0 to judge once)
+  runs it only if the condition holds on a live read right before it; otherwise it is reported
+  as skipped and the batch goes on. A step's `repeat_until` (the same fields, plus a required
+  `max_times` from 1 to 20) runs an action until its condition holds, judged before the first run
+  and after each run once the screen has changed and come to rest; a run that changes nothing
+  stops the batch. Give `repeat_until` without the step's own `wait_for` or screen options.
+  When the last step was skipped or repeated, `return_ui` returns the live screen that decided it,
+  with `"skipped": true` for a skipped one.
 
 ## Alerts on Apple devices and Android system permission dialogs
 
@@ -485,9 +510,11 @@ folder; its browser page is offered capture only with `tether serve --browser-ne
 | `tether settle [--timeout <ms>] [--json]` | `settle` |
 | `tether watch [--fps n] [--native] [--view-only]` (the live screen for a person at a terminal, who can click, type, pinch, zoom, record, switch devices and open an inspector in it; it needs a tty, so not for agents) | `watch_frame`, repeatedly (`screenshot` against an older Tether), and the person's taps, swipes, pinches, keys, buttons, recordings, device-list actions and inspector actions as their own tools (`list_devices`, `boot_device`, `shutdown_device`, `rename_simulator`, `delete_simulator`, `start_recording`, `stop_recording`, `recording_status`, `list_apps`, `launch_app`, `terminate_app`, `uninstall_app`, `install_app`, `download_app_data`, `read_logs`, `list_crash_reports`, `read_crash_report`, `get_device_settings`, `set_device_setting`, `set_location`, `clear_location`, `set_device_language`, `incoming_call`, `incoming_sms`, `list_emulator_snapshots`, `save_emulator_snapshot`, `load_emulator_snapshot`, `delete_emulator_snapshot`, `send_push_notification`, `set_app_permission`, `list_app_permissions`, `set_status_bar`, `clear_status_bar`, `reset_keychain`, `network_status`, `network_start`, `network_stop`, `network_requests`, `network_request`, `network_clear`, `network_export_har`, `network_set_conditions`, `list_schemes`, `build_and_run`, `build_history`, `accessibility_audit`, `describe_ui`) |
 | `tether tap @eN`, `tether double-tap @eN`, `tether long-press @eN` (each accepts `--settle [--timeout <ms>]`) | `tap`, `double_tap`, `long_press` |
+| `tether picker @e2 --value 9 --return-ui` | `set_picker_value` |
 | `tether assert`, `tether slider`, `tether gesture`, `tether fold --keyframes`, `tether key-sequence` | `assert_ui`, `set_slider`, `gesture`, `fold_timeline`, `press_key` |
 | `tether sim-clone`, `tether sim-erase`, `tether biometric`, `tether radio`, `tether timezone`, `tether split-view` | `clone_simulator`, `erase_simulator`, `simulate_biometric`, `set_radio`, `set_time_zone`, `split_view` |
 | `tether contacts`, `tether photos clear`, `tether notifications`, `tether media-feed` | `list_contacts`, `import_contacts`, `clear_contacts`, `clear_photos`, `list_notifications`, `clear_notifications`, `simulate_media` |
+| `tether replay - --stream` | Stream trusted newline-terminated tool calls on stdin. Each executes immediately after validation. Read one JSON result per line. Earlier calls can already have run if a later line fails. |
 | `tether replay steps.jsonl` | Runs the calls saved with `--save-script steps.jsonl` in order. Arguments are plain text. Avoid storing secrets. |
 | `tether swipe`, `tether drag`, `tether scroll`, `tether pinch` | `swipe`, `drag`, `scroll`, `pinch` |
 | `tether type [--clear]`, `tether fill`, `tether key`, `tether press [--hold ms]`, `tether crown <amount> [--ms]`, `tether system`, `tether rotate <orientation>`, `tether fold <closed\|half-open\|open\|degrees>`, `tether back`, `tether hide-keyboard`, `tether toggle-keyboard` | `type_text`, `fill`, `press_key`, `press_button`, `rotate_crown`, `system_action`, `rotate`, `set_device_setting`, `go_back`, `hide_keyboard`, `toggle_keyboard` |
