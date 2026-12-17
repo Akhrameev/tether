@@ -24,6 +24,9 @@ typedef NS_ERROR_ENUM(TSBErrorDomain, TSBErrorCode) {
     TSBErrorInvalidated = 6,
 };
 
+/// The same Xcode-local executable is used by discovery and loading.
+FOUNDATION_EXPORT NSString *_Nullable TSBSimulatorKitPath(NSString *developerDirectory);
+
 /// Loads CoreSimulator, SimulatorKit and AccessibilityPlatformTranslation with dlopen. Safe to
 /// call repeatedly and from any thread; only the first call does work.
 FOUNDATION_EXPORT BOOL TSBLoadFrameworks(NSString *developerDirectory, NSError **error);
@@ -147,6 +150,8 @@ typedef NS_ENUM(NSInteger, TSBButton) {
     TSBButtonSide,
     /// Apple Watch Ultra Action button.
     TSBButtonAction,
+    /// The key that shows and hides the on-screen keyboard while a hardware one is attached.
+    TSBButtonKeyboard,
 };
 
 typedef NS_ENUM(NSInteger, TSBTouchPhase) {
@@ -277,6 +282,7 @@ NS_SWIFT_SENDABLE
 @property (nonatomic, readonly) BOOL enabled;
 @property (nonatomic, readonly) BOOL selected;
 @property (nonatomic, readonly) BOOL focused;
+@property (nonatomic, readonly) BOOL verifiedFieldText;
 /// Process of the application the element belongs to, or 0.
 @property (nonatomic, readonly) int pid;
 @property (nonatomic, readonly, copy) NSArray<TSBAXNode *> *children;
@@ -317,6 +323,15 @@ NS_SWIFT_SENDABLE
             samplingPlan:(nullable TSBAXSamplingPlan *)samplingPlan
                  recheck:(BOOL)recheck
               completion:(void (NS_SWIFT_SENDABLE ^)(TSBAXNode *_Nullable root, NSArray<TSBAXNode *> *extras, BOOL truncated, NSError *_Nullable error))completion;
+
++ (void)hitTestDevice:(TSBDevice *)device
+            displayID:(unsigned int)displayID
+       interfacePoint:(CGPoint)point
+          nativePoint:(CGPoint (NS_SWIFT_SENDABLE ^)(CGPoint))nativePoint
+              timeout:(NSTimeInterval)timeout
+           completion:(void (NS_SWIFT_SENDABLE ^)(TSBAXNode *_Nullable hit, NSError *_Nullable error))completion
+    NS_SWIFT_NAME(hitTest(_:displayID:interfacePoint:nativePoint:timeout:completion:));
+
 
 + (void)hitTestDevice:(TSBDevice *)device
             displayID:(unsigned int)displayID

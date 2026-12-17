@@ -1,13 +1,16 @@
 // One session with Tether: the WebSocket, the protocol client on top of it, requests and their
 // replies, the ping and feedback timer, and reconnecting when the connection drops.
 
-import { HANDSHAKE_TIMEOUT_MS, loadConfig, openSocket, writeBytes } from './transport.ts';
+import { HANDSHAKE_TIMEOUT_MS, HostUnreachable, loadConfig, openSocket, writeBytes } from './transport.ts';
 import type { HostConfig } from './transport.ts';
+import type { SessionTarget } from './deviceLink.ts';
 import { nowUs } from './protocol.ts';
 import { bench } from './bench.ts';
+import { streamLatency } from './streamLatency.ts';
+import { flowInput } from './flowCapture.ts';
 import type { Credentials, PairedHost } from './credentials.ts';
 import type { ConnectionState, Protocol, RemoteResult, StreamInfo, StreamStatistics, VideoCodec, WasmClient } from '../types.ts';
-import { errorMessage } from '../types.ts';
+import { errorMessage, RemoteRequestError } from '../types.ts';
 
 /** Waits between attempts after a drop, longest last (repeated). */
 const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 30000];
@@ -22,10 +25,28 @@ const MESSAGES = {
   pairingBusy: 'Another device is pairing with Tether right now. Try again in a moment.',
   forgotten: 'Tether no longer knows this browser. Pair it again with a new code from Settings ▸ Remote.',
   revoked: 'This browser was removed from Tether’s paired devices. Pair it again to reconnect.',
-  versions: 'This page and Tether speak different protocol versions. Reload the page; if that does not help, update Tether.',
   lost: 'The connection to Tether was lost.',
   stopped: 'Remote control was turned off in Tether.',
 } as const;
+
+/** Whether a request failed because the connection dropped, so its answer can never come. */
+export const isLost = (error: unknown): boolean => error instanceof Error && error.message === MESSAGES.lost;
+
+/**
+ * What to say when the page and Tether share no protocol version. `pageVersion` is the newest
+ * the page speaks, `host` the range Tether on the Mac speaks. Tether serves the page itself, so
+ * there the cure is a reload, or a newer Tether; under a fleet hub the page is the hub's, so the
+ * message names the side that is behind and who can update it.
+ */
+export function versionsMessage(pageVersion: number, host: { min: number; max: number }, fleetHub: boolean): string {
+  if (!fleetHub) {
+    return 'This page and Tether speak different protocol versions. Reload the page; if that does not help, update Tether.';
+  }
+  if (pageVersion < host.min) {
+    return 'Tether on this Mac is newer than the fleet hub’s copy of this page. Ask whoever runs the hub to update the page it serves.';
+  }
+  return 'Tether on this Mac is too old for the fleet hub’s copy of this page. Update Tether on this Mac.';
+}
 
 type ConnectionMode =
   | { kind: 'pair'; code: string }
@@ -71,12 +92,15 @@ export class Connection {
   #nextRequestId = 1;
   #handshakeTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   #tickTimer: ReturnType<typeof setTimeout> | undefined = undefined;
+  #unansweredPings = 0;
   #retryTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   #retries = 0;
   #missedPongs = 0;
   #silentVideoProbes = 0;
   #receivedPongs = 0;
   #established = false;
+  resumeTarget: SessionTarget | 'invalid' | null = null;
+  #resuming: { ready: () => void; reports: Map<string, unknown> } | null = null;
   #counters: ConnectionCounters = { messages: 0, bytes: 0, receiveUs: 0, receiveMaxUs: 0 };
 
   config: HostConfig | null = null;
@@ -177,11 +201,12 @@ export class Connection {
     const request = this.#configRequest = new AbortController();
     const timeout = setTimeout(() => request.abort(), HANDSHAKE_TIMEOUT_MS);
     try {
-      config = await loadConfig(request.signal);
+      config = await loadConfig(undefined, request.signal);
     } catch (error) {
       if (attempt === this.#attempt) {
         this.#scheduleRetry(error instanceof TypeError
           ? 'Tether is not reachable. Is it running, with browser access on?'
+          : error instanceof HostUnreachable ? sentence(error.message)
           : `Tether is not reachable. ${sentence(errorMessage(error))}`.trim());
       }
       return;
@@ -190,13 +215,24 @@ export class Connection {
       if (this.#configRequest === request) this.#configRequest = null;
     }
     if (attempt !== this.#attempt) return;
-    this.config = config;
-    const version = this.#protocol.protocolVersion();
-    if (version < config.versions.min) {
-      this.#setState('failed', { message: MESSAGES.versions });
+    if (this.config && this.config.fleetMember !== config.fleetMember) {
+      this.#fallbackCode = null;
+      this.#setState('failed', { message: 'The fleet account changed. Open this device again from the fleet.' });
       return;
     }
-    const host = this.#credentials.host(config.hostId);
+    if (!this.config && config.fleetMember) this.#credentials = this.#credentials.forMember(config.fleetMember);
+    this.config = config;
+    const version = this.#protocol.protocolVersion();
+    if (this.resumeTarget && (this.resumeTarget === 'invalid' || !config.fleetHub || Math.min(version, config.versions.max) < 13)) {
+      this.#setState('failed', { message: this.resumeTarget === 'invalid' ? 'Invalid session link. Open Sessions in Fleet.'
+        : 'Update the Mac and Fleet to resume this session safely.' });
+      return;
+    }
+    if (version < config.versions.min) {
+      this.#setState('failed', { message: versionsMessage(version, config.versions, config.fleetHub) });
+      return;
+    }
+    const host = this.#credentials.host(config.storageKey);
     if (pairingCode) {
       this.#open({ kind: 'pair', code: pairingCode });
     } else if (host) {
@@ -274,6 +310,9 @@ export class Connection {
     }
     this.#flush();
     for (const event of events) {
+      if (event.type === 'videoFrame' && streamLatency?.tracks(event.streamId)) {
+        streamLatency.received(event.streamId, event.captureTimeUs, arrivedMs, this.hostTimeToPageMs(event.captureTimeUs));
+      }
       if (bench && event.type === 'videoFrame') {
         bench.frameReceived(event.captureTimeUs, event.data.byteLength, event.keyframe, arrivedMs);
       } else if (bench && event.type === 'foldableModelFrame') {
@@ -289,6 +328,10 @@ export class Connection {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   #handle(event: any): void {
+    if (this.#resuming && (event.type === 'deviceSessions' || event.type === 'sessionLinks')) {
+      this.#resuming.reports.set(event.type, event);
+      return;
+    }
     switch (event.type) {
       case 'videoFrame': {
         const receive = this.#video.get(event.streamId);
@@ -299,25 +342,50 @@ export class Connection {
         break;
       }
       case 'paired':
-        this.#credentials.rememberHost(event);
+        this.#credentials.rememberHost(event, this.config?.storageKey);
         break;
-      case 'established':
-        clearTimeout(this.#handshakeTimer);
-        this.#established = true;
-        this.#receivedPongs = 0;
-        this.protocolVersion = event.version ?? 1;
-        this.#missedPongs = 0;
+      case 'established': {
         this.#fallbackCode = null;
-        this.#credentials.renameHost(event.hostId, event.hostName);
-        this.#setState('connected', { message: `Connected to ${event.hostName}`, hostName: event.hostName });
-        this.send({ type: 'subscribeDevices' });
-        this.#startTicking();
-        this.#emit('established', event);
+        this.#credentials.renameHost(this.config?.storageKey ?? event.hostId, event.hostName);
+        const ready = () => {
+          clearTimeout(this.#handshakeTimer);
+          this.#established = true;
+          this.protocolVersion = event.version ?? 1;
+          this.#receivedPongs = 0;
+          this.#missedPongs = 0;
+          this.#setState('connected', { message: `Connected to ${event.hostName}`, hostName: event.hostName });
+          this.send({ type: 'subscribeDevices' });
+          this.#startTicking();
+          this.#emit('established', { ...event, storageKey: this.config?.storageKey ?? event.hostId });
+        };
+        if (!this.resumeTarget) ready();
+        else if (this.resumeTarget === 'invalid' || !(event.version >= 13)) {
+          this.#teardown();
+          this.#setState('failed', { message: 'This Mac cannot resume this session safely. Return to Fleet.' });
+        } else {
+          this.#mode = null;
+          this.#resuming = { ready, reports: new Map() };
+          this.#client?.send({ type: 'resumeSession', requestId: 0, ...this.resumeTarget });
+          this.#flush();
+        }
         break;
+      }
       case 'rejected':
         this.#rejected(event);
         break;
       case 'reply': {
+        if (this.#resuming && event.requestId === 0) {
+          const pending = this.#resuming;
+          this.#resuming = null;
+          if (event.result?.type !== 'done') {
+            this.#teardown();
+            this.#setState('failed', { message: 'This session has ended or is not yours. Open Sessions in Fleet.' });
+            break;
+          }
+          pending.ready();
+          for (const [type, report] of pending.reports) this.#emit(type, report);
+          break;
+        }
         const request = this.#requests.get(event.requestId);
         this.#requests.delete(event.requestId);
         const result = event.result as RemoteResult;
@@ -336,7 +404,7 @@ export class Connection {
         }
         if (!request) break;
         if (result.type === 'failed') {
-          request.reject(new Error(result.message));
+          request.reject(new RemoteRequestError(result.code, result.message));
         } else {
           request.resolve(result);
         }
@@ -344,7 +412,7 @@ export class Connection {
       }
       case 'goodbye':
         if (event.reason === 'revoked') {
-          if (this.config) this.#credentials.forgetHost(this.config.hostId);
+          if (this.config) this.#credentials.forgetHost(this.config.storageKey);
           this.#teardown();
           this.#setState('needsPairing', { message: MESSAGES.revoked });
         } else if (event.reason === 'serverStopping') {
@@ -353,6 +421,7 @@ export class Connection {
         }
         break;
       case 'pong':
+        this.#unansweredPings = 0;
         this.#missedPongs = 0;
         // A successful handshake followed by another immediate close must still back off.
         if (++this.#receivedPongs === 5) this.#retries = 0;
@@ -367,14 +436,19 @@ export class Connection {
     const pairing = this.#mode?.kind === 'pair';
     this.#teardown();
     switch (event.reason) {
-      case 'versionMismatch':
-        this.#setState('failed', { message: MESSAGES.versions });
+      case 'versionMismatch': {
+        const host = typeof event.minVersion === 'number' && typeof event.maxVersion === 'number'
+          ? { min: event.minVersion, max: event.maxVersion }
+          : this.config?.versions ?? { min: 1, max: 1 };
+        const message = versionsMessage(this.#protocol.protocolVersion(), host, this.config?.fleetHub === true);
+        this.#setState('failed', { message });
         return;
+      }
       case 'notPaired':
       case 'authenticationFailed':
       case 'hostMismatch':
         if (!pairing) {
-          if (this.config) this.#credentials.forgetHost(this.config.hostId);
+          if (this.config) this.#credentials.forgetHost(this.config.storageKey);
           if (this.#fallbackCode) {
             const code = this.#fallbackCode;
             this.#fallbackCode = null;
@@ -449,6 +523,7 @@ export class Connection {
     }
     this.#client?.free();
     this.#client = null;
+    this.#resuming = null;
     this.#mode = null;
     const requests = [...this.#requests.values()];
     this.#requests.clear();
@@ -461,8 +536,14 @@ export class Connection {
     }
   }
 
+  /** Pings sent since the host last answered one, counted at the pace of one a second. */
+  unansweredPings(): number {
+    return this.#unansweredPings;
+  }
+
   #startTicking(): void {
     let tick = 0;
+    this.#unansweredPings = 0;
     let previous = performance.now();
     const run = () => {
       if (!this.#established || !this.#client) return;
@@ -486,6 +567,8 @@ export class Connection {
       previous = now;
       try {
         this.#client.ping(nowUs());
+        // The first few go close together to set the clock, faster than a far host answers.
+        if (tick >= 5) this.#unansweredPings += 1;
         if (tick >= 5) this.#client.sendFeedback();
         this.#flush();
       } catch (error) {
@@ -501,10 +584,24 @@ export class Connection {
 
   // MARK: Messages
 
+  sendMicrophonePacket(microphoneId: number, data: Uint8Array): boolean {
+    if (!this.#established || !this.#client || this.#socket?.readyState !== WebSocket.OPEN
+      || this.protocolVersion < 12 || data.byteLength !== 1920) return false;
+    if (this.#socket.bufferedAmount > 8192) return true;
+    this.#client.send({ type: 'microphonePacket', microphoneId, data });
+    this.#flush();
+    return true;
+  }
+
   send(message: unknown): boolean {
     if (!this.#established || !this.#client) return false;
     this.#client.send(message);
     this.#flush();
+    if ((message as { type?: string })?.type === 'stopStream') this.#emit('streamStopped', message);
+    if (this.#listeners.get('flowInput')?.length) {
+      const input = flowInput(message);
+      if (input) this.#emit('flowInput', input);
+    }
     return true;
   }
 

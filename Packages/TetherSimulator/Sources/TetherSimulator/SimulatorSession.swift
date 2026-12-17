@@ -3,12 +3,13 @@ import Foundation
 import Synchronization
 import TetherCore
 import TetherSimulatorBridge
+import TetherViewProbe
 
 /// An open connection to one booted simulator.
 ///
 /// Safe to use from several tasks at once. Touch, key and button events are handed to the
 /// device's HID client in the order the calls start, through one serial queue in the bridge.
-public final class SimulatorSession: DeviceSession {
+public final class SimulatorSession: DeviceSession, AppProcessReporting {
     public let device: DeviceDescriptor
     public let capabilities: DeviceCapabilities
 
@@ -35,7 +36,7 @@ public final class SimulatorSession: DeviceSession {
     private let strokePacer = Mutex(StrokePacer())
     /// Whether a tree read has succeeded in this session (see `firstReadRetried`).
     private let hasReadTree = Mutex(false)
-    private let lastAXInterface = Mutex<(UInt32, DeviceOrientation)?>(nil)
+    private let treeSpace = Mutex<AccessibilitySpace?>(nil)
     /// The settings support from the last read of the settings (see `SimulatorSettingsSupportCache`).
     private let settingsSupportCache = Mutex(SimulatorSettingsSupportCache())
     private let logChildren = LogChildren()
@@ -45,7 +46,7 @@ public final class SimulatorSession: DeviceSession {
     let crashReportsDirectory: URL
     /// Where the simulator proxy helper and fallback library are built.
     let networkRouteDirectory: URL
-    private var guest: SimulatorGuest { SimulatorGuest(simctl: simctl, udid: device.id.rawValue) }
+    var guest: SimulatorGuest { SimulatorGuest(simctl: simctl, udid: device.id.rawValue) }
 
     init(
         device: DeviceDescriptor, bridgeDevice: TSBDevice, display: SimulatorDisplay?, hid: TSBHIDClient?, orientation: OrientationMonitor?, simctl: Simctl,
@@ -67,8 +68,7 @@ public final class SimulatorSession: DeviceSession {
             $0 == .faceID ? info.supportsFaceID : info.supportsTouchID
         }
 
-        var capabilities: DeviceCapabilities = [.uiTree, .apps, .openURL, .systemActions, .settings, .appData, .diagnosticReports, .logs]
-        if device.platform != .tvOS { capabilities.insert(.location) }
+        var capabilities = SimulatorMapping.inventoryCapabilities(for: device.platform)
         if orientation != nil && device.platform != .tvOS && device.platform != .watchOS { capabilities.insert(.rotation) }
         if display != nil { capabilities.insert(.display) }
         if hid != nil {
@@ -639,13 +639,12 @@ public final class SimulatorSession: DeviceSession {
     /// Types with the hardware keyboard, one keystroke per character, so it works for any text
     /// the US layout can produce, at any length, with newlines and tabs.
     ///
-    /// Text outside the US layout (accents, emoji, CJK) is refused rather than pasted. Pasting
-    /// would mean writing the simulator's pasteboard, and with Xcode 27.2 CoreSimulatorService
-    /// copies a simulator's pasteboard to the Mac's clipboard whenever Simulator.app's "Automatically
-    /// Sync Pasteboard" preference is on (the default), even when Simulator.app is not running:
-    /// text put on an iOS 26.3 simulator's pasteboard appeared on the Mac clipboard. `simctl
-    /// pbcopy` also silently stores nothing on that runtime. Tether never touches the Mac clipboard,
-    /// so it does not paste.
+    /// Direct typing restricts non-US text to opted-in apps. Web opt-in also checks printable ASCII strings.
+    /// Without direct typing, non-US text goes on the pasteboard and is pasted, but
+    /// only while Simulator's "Automatically Sync Pasteboard" preference is off. While it is on
+    /// (the default) CoreSimulatorService copies a simulator's pasteboard to the Mac's clipboard,
+    /// even when Simulator.app is not running, and Tether never touches the Mac clipboard: the
+    /// text is then refused. See `SimulatorPasteboardSync`.
     ///
     /// Before the first text typed into a simulator, AutoFill Passwords is turned off in it (see
     /// `SimulatorGuest.passwordAutoFillKey`). Otherwise the first character typed into a sign-up
@@ -656,15 +655,53 @@ public final class SimulatorSession: DeviceSession {
     /// a field can still be taking that in, and submitting then loses the end of the text.
     public func typeText(_ text: String) async throws {
         guard capabilities.contains(.keyboard) else { throw DeviceError.unsupported("keyboard input") }
-        guard let strokes = USKeyboardLayout.keystrokes(for: text) else {
-            let sample = text.first { USKeyboardLayout.keystroke(for: $0) == nil }.map { " (\"\($0)\")" } ?? ""
-            throw DeviceError.unsupported(
-                "typing characters outside the US keyboard layout\(sample) on a simulator: pasting them would go through the simulator pasteboard, which Xcode syncs to the Mac clipboard")
+        let keys = USKeyboardLayout.keystrokes(for: text)
+        if let policy = directTyping, keys == nil || policy.checksKeyboardText(text) {
+            try checkOpen()
+            try Task.checkCancellation()
+            guard let app = try? await foregroundApp(), let pid = app.processID else {
+                try Task.checkCancellation()
+                throw DeviceError.operationFailed("Focus a field in an app enabled for direct typing on this Mac.")
+            }
+            let web = policy.webBundles.contains(app.bundleID)
+            if policy.allows(app) && (keys == nil || web) {
+                _ = await GuestPreparation.passwordAutoFill.prepare(guest)
+                try checkOpen()
+                try Task.checkCancellation()
+                let outcome = await SimulatorTextInput.insert(text, simulator: device.id.rawValue, bundleID: app.bundleID,
+                                                              processID: pid, web: web)
+                try Task.checkCancellation()
+                return try DirectTyping.confirm(web && outcome == .unsupported ? .unavailable : outcome)
+            }
+            if keys == nil {
+                throw DeviceError.operationFailed("Focus a field in an app enabled for direct typing on this Mac.")
+            }
+        }
+        guard let strokes = keys else {
+            try await typeThroughPasteboard(text)
+            return
         }
         try checkOpen()
         let platform = device.platform
         let turnedOffNow = platform == .iOS || platform == .iPadOS || platform == .visionOS
             ? await GuestPreparation.passwordAutoFill.prepare(guest) : false
+        if platform == .iOS || platform == .iPadOS {
+            try await PasteField.checkTyping(text, focusedField: pasteField) {
+                try self.checkOpen()
+                try await self.type(strokes, checkPasswordSheet: turnedOffNow)
+            }
+        } else {
+            try await type(strokes, checkPasswordSheet: turnedOffNow)
+        }
+    }
+
+    var directTyping: DirectTyping? {
+        guard device.platform == .iOS || device.platform == .iPadOS else { return nil }
+        let environment = ProcessInfo.processInfo.environment
+        return DirectTyping(environment["TETHER_SIMULATOR_TEXT_APPS"], webApps: environment["TETHER_SIMULATOR_WEB_TEXT_APPS"])
+    }
+
+    private func type(_ strokes: [Keystroke], checkPasswordSheet turnedOffNow: Bool) async throws {
         guard turnedOffNow, let first = strokes.first else {
             try await type(strokes)
             return
@@ -712,6 +749,32 @@ public final class SimulatorSession: DeviceSession {
         case .side: try await click(.side, on: hid)
         case .action: try await click(.action, on: hid)
         }
+    }
+
+    private func checkKeyboardReset() throws {
+        try checkOpen()
+        guard device.kind == .simulator, device.state == .booted, device.platform == .iOS || device.platform == .iPadOS,
+              UUID(uuidString: device.id.rawValue) != nil else {
+            throw DeviceError.unsupported("resetting the simulator keyboard language")
+        }
+    }
+
+    public func hasRecentKeyboard() async throws -> Bool {
+        try checkKeyboardReset()
+        return try await guest.hasRecentKeyboard()
+    }
+
+    public func resetRecentKeyboard() async throws {
+        try checkKeyboardReset()
+        try await guest.resetRecentKeyboard()
+    }
+
+    public func toggleKeyboard() async throws {
+        guard let hid, device.platform == .iOS || device.platform == .iPadOS, capabilities.contains(.keyboard) else {
+            throw DeviceError.unsupported("showing and hiding the keyboard")
+        }
+        try checkOpen()
+        try await click(.keyboard, on: hid)
     }
 
     public func holdButton(_ button: HardwareButton, duration: Duration) async throws {
@@ -872,6 +935,42 @@ public final class SimulatorSession: DeviceSession {
         return tree.root
     }
 
+    private struct AccessibilitySpace: Equatable {
+        let displayID: UInt32
+        let size: CGSize
+        let orientation: DeviceOrientation
+        let interface: DeviceOrientation
+    }
+
+    public func accessibilityHit(at point: CGPoint) async throws -> UIElement? {
+        try checkOpen()
+        guard let display = simulatorDisplay else { throw DeviceError.unsupported("accessibility hit testing") }
+        guard let space = treeSpace.withLock({ $0 }), space.displayID == display.accessibilityDisplayID,
+              space.size == display.info.pointSize, space.orientation == orientation,
+              CGRect(origin: .zero, size: space.size).contains(point) else {
+            throw DeviceError.operationFailed("The display changed. Read the UI tree again.")
+        }
+        let bridgeDevice = self.bridgeDevice
+        let location = space.interface.uprightPoint(for: point, in: space.size)
+        let result: UIElement? = try await awaitBridge(timeout: .seconds(3), operation: "checking the touch point") { resume in
+            TSBAccessibility.hitTest(
+                bridgeDevice, displayID: space.displayID, interfacePoint: location,
+                nativePoint: { space.interface.nativePoint(for: $0, in: space.size) }, timeout: 2
+            ) { hit, error in
+                if let error {
+                    resume(.failure(DeviceError.from(error, operation: "checking the touch point")))
+                } else {
+                    resume(.success(hit.map(AccessibilityConversion.element(from:))))
+                }
+            }
+        }
+        try checkOpen()
+        guard simulatorDisplay === display, orientation == space.orientation, treeSpace.withLock({ $0 }) == space else {
+            throw DeviceError.operationFailed("The display changed. Read the UI tree again.")
+        }
+        return result.map { SimulatorOrientation.nativeTree($0, orientation: space.interface, nativeSize: space.size) }
+    }
+
     /// Reads the tree, once more when the session's first read times out. The first question to a
     /// simulator's accessibility service after it boots, or from a process that just started,
     /// can take longer than a read's deadline: the frontmost app (or SpringBoard) loads its
@@ -904,25 +1003,33 @@ public final class SimulatorSession: DeviceSession {
         await GuestPreparation.accessibility.prepare(guest)
     }
 
-    public func accessibilityHitTest(at point: CGPoint) async throws -> UIElement? {
-        try checkOpen()
-        guard let display = simulatorDisplay, let (displayID, orientation) = lastAXInterface.withLock({ $0 }),
-              displayID == display.accessibilityDisplayID else { return nil }
-        let size = display.info.pointSize
-        let location = orientation.uprightPoint(for: point, in: size)
-        let device = bridgeDevice
-        return try await awaitBridge(timeout: .seconds(3), operation: "accessibility hit test") { resume in
-            TSBAccessibility.hitTest(device, displayID: displayID, point: location, timeout: 2) { node, error in
-                if let error {
-                    resume(.failure(DeviceError.from(error, operation: "hit testing the UI")))
-                } else if let node {
-                    let element = AccessibilityConversion.element(from: node)
-                    resume(.success(SimulatorOrientation.nativeTree(element, orientation: orientation, nativeSize: size)))
-                } else {
-                    resume(.success(nil))
+    func pasteField() async -> PasteField? {
+        let display = simulatorDisplay?.accessibilityDisplayID ?? 0
+        return try? await awaitBridge(timeout: .milliseconds(300), operation: "checking paste") { resume in
+            TSBAccessibility.readTree(
+                of: bridgeDevice, displayID: display, timeout: 0.25, maxElements: 500, maxDepth: 60,
+                sampleSize: .zero, samplingPlan: nil, recheck: false
+            ) { root, _, truncated, error in
+                guard let root, !truncated, error == nil else { return resume(.success(nil)) }
+                var scan = PasteField.Scan()
+                var nodes = [root]
+                while let node = nodes.popLast() {
+                    nodes.append(contentsOf: node.children)
+                    guard node.focused else { continue }
+                    scan.focused(display: display, pid: node.pid, identifier: node.identifier, frame: node.frame,
+                                 verified: node.verifiedFieldText, value: node.value, placeholder: node.placeholder)
                 }
+                resume(.success(scan.field))
             }
         }
+    }
+
+    public func accessibilityHitTest(at point: CGPoint) async throws -> UIElement? {
+        // Overlay checks and replay must agree on native coordinates and
+        // reject a display change while the hit test is in flight.
+        try checkOpen()
+        guard simulatorDisplay != nil, treeSpace.withLock({ $0 != nil }) else { return nil }
+        return try await accessibilityHit(at: point)
     }
 
     private func readTree(recheck: Bool = false) async throws -> AccessibilitySnapshot {
@@ -938,7 +1045,8 @@ public final class SimulatorSession: DeviceSession {
         let tree: AccessibilitySnapshot = try await awaitBridge(timeout: timeout + .seconds(4), operation: "the accessibility tree") { resume in
             TSBAccessibility.readTree(of: bridgeDevice, displayID: displayID, timeout: seconds, maxElements: 3000, maxDepth: 60, sampleSize: sampleSize, samplingPlan: plan, recheck: recheck) { root, extras, truncated, error in
                 if let root {
-                    let merged = AccessibilityConversion.merge(extras.map(AccessibilityConversion.element(from:)), into: AccessibilityConversion.element(from: root))
+                    let app = AccessibilityConversion.element(from: root, complete: !truncated)
+                    let merged = AccessibilityConversion.merge(extras.map(AccessibilityConversion.element(from:)), into: app)
                     let empty = root.children.isEmpty && root.label == nil
                     let remote = extras.contains { $0.pid != root.pid && !$0.inStatusBarRegion }
                     resume(.success(AccessibilitySnapshot(
@@ -964,8 +1072,9 @@ public final class SimulatorSession: DeviceSession {
                 // Screen reports them in the panel's own space already.
                 interface = SimulatorOrientation.reaches(snapshot.root, beyond: info.pointSize) ? turn : .portrait
             }
-            lastAXInterface.withLock { $0 = (displayID, interface) }
             snapshot.root = SimulatorOrientation.nativeTree(snapshot.root, orientation: interface, nativeSize: info.pointSize)
+            let space = AccessibilitySpace(displayID: displayID, size: info.pointSize, orientation: orientation, interface: interface)
+            treeSpace.withLock { $0 = space }
             // The contract promises a root that covers the whole display.
             snapshot.root.frame = CGRect(origin: .zero, size: info.pointSize)
         }
@@ -1008,6 +1117,12 @@ public final class SimulatorSession: DeviceSession {
         return SimulatorMapping.runningBundleIDs(fromLaunchctlList: list.standardOutput)
     }
 
+    public func appProcessID(bundleID: String, process: String) async throws -> Int32? {
+        try checkOpen()
+        let list = try await simctl.check(["spawn", device.id.rawValue, "launchctl", "list"], operation: "checking the app process")
+        return try SimulatorMapping.appProcessID(bundleID: bundleID, fromLaunchctlList: list.standardOutput)
+    }
+
     /// The app in front, or nil when the visible elements cannot identify a single app.
     public func foregroundApp() async throws -> AppInfo? {
         try checkOpen()
@@ -1042,8 +1157,18 @@ public final class SimulatorSession: DeviceSession {
         var arguments = ["launch"]
         if options.terminateRunning { arguments.append("--terminate-running-process") }
         arguments += [device.id.rawValue, bundleID] + options.arguments
+        var environment = options.environment
+        if let policy = directTyping, policy.bundles.contains(bundleID),
+           environment[ViewProbeEnvironment.socketDirectory] == nil,
+           policy.allows(SimulatorMapping.appInfo(bundleID: bundleID, properties: try await installedApp(bundleID))) {
+            guard let library = ViewProbeLibrary.locate() else {
+                throw DeviceError.operationFailed("Install the simulator text input library on this Mac before launching the app.")
+            }
+            environment = try SimulatorTextInput.launchEnvironment(
+                simulator: device.id.rawValue, bundleID: bundleID, library: library, merging: environment)
+        }
         let output = try await simctl.check(
-            arguments, environment: SimulatorMapping.launchEnvironment(options.environment), operation: "to launch \(bundleID)")
+            arguments, environment: SimulatorMapping.launchEnvironment(environment), operation: "to launch \(bundleID)")
         return SimulatorMapping.processID(fromLaunchOutput: output.standardOutput)
     }
 
@@ -1080,6 +1205,19 @@ public final class SimulatorSession: DeviceSession {
         if try await rawInstalledApps()[bundleID] != nil {
             throw DeviceError.operationFailed("simctl reported \(bundleID) removed, but \(device.name) still lists it.")
         }
+    }
+
+    public func clearAppData(bundleID: String) async throws {
+        let app = SimulatorMapping.appInfo(bundleID: bundleID, properties: try await installedApp(bundleID))
+        guard let root = bridgeDevice.info().dataPath else { throw DeviceError.operationFailed("Simulator data unavailable.") }
+        let container = try await dataContainer(of: bundleID)
+        let target = try SimulatorAppData(app: app, device: device, dataPath: root, container: container)
+        try await terminateApp(bundleID: bundleID)
+        guard try await dataContainer(of: bundleID) == container else { throw DeviceError.operationFailed("The app container changed.") }
+        try Task.checkCancellation()
+        try checkOpen()
+        try await runBlocking(on: .global(qos: .utility)) { try target.clear() }
+        _ = try await installedApp(bundleID)
     }
 
     /// The icon from the app's bundle on the Mac; nil when it ships none as a loose PNG.
@@ -1271,6 +1409,7 @@ public final class SimulatorSession: DeviceSession {
             return support
         } catch {
             var support = DeviceSettingsSupport.none(reason: "The simulator's settings could not be read: \(error.localizedDescription)")
+            support[.airplaneMode] = .unsupported(reason: SimulatorSettings.noAirplaneModeReason)
             support[.simulatedLocation] = locationReason.map { .unsupported(reason: $0) } ?? .supported
             return support
         }
@@ -1462,6 +1601,10 @@ struct AccessibilitySnapshot: Sendable {
 
 enum AccessibilityConversion {
     static func element(from node: TSBAXNode) -> UIElement {
+        element(from: node, complete: false)
+    }
+
+    static func element(from node: TSBAXNode, complete: Bool) -> UIElement {
         let named = SimulatorMapping.fieldText(label: node.label, value: node.value, placeholder: node.placeholder)
         return UIElement(
             role: SimulatorMapping.role(fromAX: node.role),
@@ -1471,8 +1614,10 @@ enum AccessibilityConversion {
             hint: node.help,
             frame: node.frame,
             isEnabled: node.enabled,
-            traits: SimulatorMapping.traits(subrole: node.subrole, selected: node.selected, focused: node.focused),
-            children: node.children.map(element(from:))
+            traits: SimulatorMapping.traits(
+                subrole: node.subrole, selected: node.selected, focused: node.focused,
+                verifiedFieldText: complete && node.verifiedFieldText),
+            children: node.children.map { element(from: $0, complete: complete) }
         )
     }
 

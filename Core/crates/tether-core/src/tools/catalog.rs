@@ -10,6 +10,8 @@ pub enum Tool {
     ListDevices,
     BootDevice,
     ShutdownDevice,
+    RestartDevice,
+    EraseDevice,
     Screenshot,
     SaveScreenshot,
     WatchFrame,
@@ -47,6 +49,7 @@ pub enum Tool {
     TerminateApp,
     InstallApp,
     UninstallApp,
+    ClearAppData,
     OpenUrl,
     GetForegroundApp,
     DownloadAppData,
@@ -97,13 +100,15 @@ pub enum Tool {
     SimulateMemoryWarning,
     AddMedia,
     PasteText,
+    CopySelection,
+    GetClipboard,
+    SetClipboard,
     GetPasteboard,
     GetCameraFeed,
     ListCameras,
     SimulateBiometric,
     SetRadio,
     SetTimeZone,
-    ClearAppData,
     ListContacts,
     ImportContacts,
     ClearContacts,
@@ -120,6 +125,7 @@ pub enum Tool {
     Rotate,
     GoBack,
     HideKeyboard,
+    ToggleKeyboard,
     CreateSimulator,
     RenameSimulator,
     CloneSimulator,
@@ -149,6 +155,7 @@ pub enum Tool {
     SetUpDeviceControl,
     RemoveDeviceControl,
     StartBrowserPairing,
+    ReleaseDevice,
     ManageBrowserClients,
     RequestReview,
     ListReviews,
@@ -169,10 +176,12 @@ pub struct Annotations {
 }
 
 impl Tool {
-    pub const ALL: [Self; 148] = [
+    pub const ALL: [Self; 155] = [
         Self::ListDevices,
         Self::BootDevice,
         Self::ShutdownDevice,
+        Self::RestartDevice,
+        Self::EraseDevice,
         Self::Screenshot,
         Self::SaveScreenshot,
         Self::WatchFrame,
@@ -210,6 +219,7 @@ impl Tool {
         Self::TerminateApp,
         Self::InstallApp,
         Self::UninstallApp,
+        Self::ClearAppData,
         Self::OpenUrl,
         Self::GetForegroundApp,
         Self::DownloadAppData,
@@ -260,13 +270,15 @@ impl Tool {
         Self::SimulateMemoryWarning,
         Self::AddMedia,
         Self::PasteText,
+        Self::CopySelection,
+        Self::GetClipboard,
+        Self::SetClipboard,
         Self::GetPasteboard,
         Self::GetCameraFeed,
         Self::ListCameras,
         Self::SimulateBiometric,
         Self::SetRadio,
         Self::SetTimeZone,
-        Self::ClearAppData,
         Self::ListContacts,
         Self::ImportContacts,
         Self::ClearContacts,
@@ -283,6 +295,7 @@ impl Tool {
         Self::Rotate,
         Self::GoBack,
         Self::HideKeyboard,
+        Self::ToggleKeyboard,
         Self::CreateSimulator,
         Self::RenameSimulator,
         Self::CloneSimulator,
@@ -312,6 +325,7 @@ impl Tool {
         Self::SetUpDeviceControl,
         Self::RemoveDeviceControl,
         Self::StartBrowserPairing,
+        Self::ReleaseDevice,
         Self::ManageBrowserClients,
         Self::RequestReview,
         Self::ListReviews,
@@ -356,6 +370,12 @@ impl Tool {
                 .iter()
                 .any(|device| device.platform == crate::model::DevicePlatform::WatchOs),
             Self::GetAlert | Self::HandleAlert => devices.iter().any(super::alert::supports),
+            Self::ClearAppData => devices.iter().any(|device| {
+                matches!(
+                    device.kind,
+                    crate::model::DeviceKind::Simulator | crate::model::DeviceKind::Emulator
+                )
+            }),
             _ => true,
         }
     }
@@ -369,6 +389,8 @@ impl Tool {
             Self::ListDevices => "list_devices",
             Self::BootDevice => "boot_device",
             Self::ShutdownDevice => "shutdown_device",
+            Self::RestartDevice => "restart_device",
+            Self::EraseDevice => "erase_device",
             Self::Screenshot => "screenshot",
             Self::SaveScreenshot => "save_screenshot",
             Self::WatchFrame => "watch_frame",
@@ -405,6 +427,7 @@ impl Tool {
             Self::TerminateApp => "terminate_app",
             Self::InstallApp => "install_app",
             Self::UninstallApp => "uninstall_app",
+            Self::ClearAppData => "clear_app_data",
             Self::OpenUrl => "open_url",
             Self::GetForegroundApp => "get_foreground_app",
             Self::DownloadAppData => "download_app_data",
@@ -458,10 +481,12 @@ impl Tool {
             | Self::GetPasteboard
             | Self::GetCameraFeed
             | Self::ListCameras => super::simulator_controls::name(self),
+            Self::CopySelection | Self::GetClipboard | Self::SetClipboard => {
+                super::clipboard::name(self)
+            }
             Self::SimulateBiometric
             | Self::SetRadio
             | Self::SetTimeZone
-            | Self::ClearAppData
             | Self::ListContacts
             | Self::ImportContacts
             | Self::ClearContacts
@@ -474,7 +499,9 @@ impl Tool {
             Self::GetUserDefaults | Self::SetUserDefault | Self::DeleteUserDefault => {
                 super::user_defaults::name(self)
             }
-            Self::Rotate | Self::GoBack | Self::HideKeyboard => super::navigation::name(self),
+            Self::Rotate | Self::GoBack | Self::HideKeyboard | Self::ToggleKeyboard => {
+                super::navigation::name(self)
+            }
             Self::CreateSimulator
             | Self::RenameSimulator
             | Self::CloneSimulator
@@ -506,6 +533,7 @@ impl Tool {
             }
             Self::ManageBrowserClients => "manage_browser_clients",
             Self::StartBrowserPairing => super::browser::name(),
+            Self::ReleaseDevice => "release_device",
             Self::RequestReview
             | Self::ListReviews
             | Self::GetReview
@@ -549,6 +577,7 @@ impl Tool {
                 | Self::TerminateApp
                 | Self::InstallApp
                 | Self::UninstallApp
+                | Self::ClearAppData
                 | Self::OpenUrl
                 | Self::LookinModifyView
                 | Self::NetworkStart
@@ -572,7 +601,6 @@ impl Tool {
                 | Self::SimulateBiometric
                 | Self::SetRadio
                 | Self::SetTimeZone
-                | Self::ClearAppData
                 | Self::ImportContacts
                 | Self::ClearContacts
                 | Self::ClearPhotos
@@ -582,11 +610,14 @@ impl Tool {
                 | Self::IncomingSms
                 | Self::AddMedia
                 | Self::PasteText
+                | Self::CopySelection
+                | Self::SetClipboard
                 | Self::SetUserDefault
                 | Self::DeleteUserDefault
                 | Self::Rotate
                 | Self::GoBack
                 | Self::HideKeyboard
+                | Self::ToggleKeyboard
                 | Self::RenameSimulator
                 | Self::CloneSimulator
                 | Self::EraseSimulator
@@ -626,6 +657,7 @@ impl Tool {
                 | Self::LookinModifyView
                 | Self::NetworkStart
                 | Self::ResetKeychain
+                | Self::EraseDevice
                 | Self::SetCameraFeed
                 | Self::EvaluateWebviewJs
                 | Self::EraseSimulator
@@ -641,6 +673,7 @@ impl Tool {
                 | Self::StartBrowserPairing
                 | Self::ManageBrowserClients
                 | Self::PasteText
+                | Self::GetClipboard
                 | Self::GetPasteboard
         )
     }
@@ -663,8 +696,9 @@ impl Tool {
         matches!(
             self,
             Self::UninstallApp
-                | Self::ResetKeychain
                 | Self::ClearAppData
+                | Self::ResetKeychain
+                | Self::EraseDevice
                 | Self::ClearContacts
                 | Self::ClearPhotos
                 | Self::ClearNotifications
@@ -724,6 +758,8 @@ impl Tool {
             Self::ListDevices => "List devices",
             Self::BootDevice => "Boot device",
             Self::ShutdownDevice => "Shut down device",
+            Self::RestartDevice => "Restart device",
+            Self::EraseDevice => "Erase device",
             Self::Screenshot => "Screenshot",
             Self::SaveScreenshot => "Save screenshot",
             Self::WatchFrame => "Watch frame",
@@ -760,6 +796,7 @@ impl Tool {
             Self::TerminateApp => "Terminate app",
             Self::InstallApp => "Install app",
             Self::UninstallApp => "Uninstall app",
+            Self::ClearAppData => "Clear app data",
             Self::OpenUrl => "Open URL",
             Self::GetForegroundApp => "Get foreground app",
             Self::DownloadAppData => "Download app data",
@@ -813,10 +850,12 @@ impl Tool {
             | Self::GetPasteboard
             | Self::GetCameraFeed
             | Self::ListCameras => super::simulator_controls::title(self),
+            Self::CopySelection | Self::GetClipboard | Self::SetClipboard => {
+                super::clipboard::title(self)
+            }
             Self::SimulateBiometric
             | Self::SetRadio
             | Self::SetTimeZone
-            | Self::ClearAppData
             | Self::ListContacts
             | Self::ImportContacts
             | Self::ClearContacts
@@ -829,7 +868,9 @@ impl Tool {
             Self::GetUserDefaults | Self::SetUserDefault | Self::DeleteUserDefault => {
                 super::user_defaults::title(self)
             }
-            Self::Rotate | Self::GoBack | Self::HideKeyboard => super::navigation::title(self),
+            Self::Rotate | Self::GoBack | Self::HideKeyboard | Self::ToggleKeyboard => {
+                super::navigation::title(self)
+            }
             Self::CreateSimulator
             | Self::RenameSimulator
             | Self::CloneSimulator
@@ -861,6 +902,7 @@ impl Tool {
             }
             Self::ManageBrowserClients => "Manage browser clients",
             Self::StartBrowserPairing => super::browser::title(),
+            Self::ReleaseDevice => "Release device",
             Self::RequestReview
             | Self::ListReviews
             | Self::GetReview
@@ -878,6 +920,12 @@ impl Tool {
                 "Boot a simulator or device and return once it is ready to use. An Android emulator resumes from the state it saved when it shut down; with cold_boot it starts without it, which helps when that state is stuck."
             }
             Self::ShutdownDevice => "Shut down a simulator or device.",
+            Self::RestartDevice => {
+                "Restart a running simulator or Android emulator: shut it down, start it again and return once it is ready to use. Everything running on it closes; installed apps and their data stay. An Android emulator starts without its saved state. Real devices cannot be restarted."
+            }
+            Self::EraseDevice => {
+                "Erase All Content and Settings on a simulator or Android emulator: every app and all the data on it are removed, which cannot be undone. A running one is shut down, erased and started again; a shut-down one stays shut down. Real devices are refused. The user is asked every time."
+            }
             Self::Screenshot => {
                 "Take a screenshot of the device; by default one image pixel is one point, so coordinates read from the image can be passed straight to tap."
             }
@@ -902,13 +950,13 @@ impl Tool {
                 "Wait for the UI to become quiet and return a diff from the last ref snapshot or settle result on this device."
             }
             Self::Tap => {
-                "Tap a point in display points, or the centre of the element with the given ref, label or identifier. Use wait_for with return_ui to verify the result and get fresh refs in one call. Set settle for a quiet UI and diff."
+                "Tap a point in display points, or an element by ref, label or identifier. Checks the touch point where supported. Use wait_for with return_ui to verify the result and get fresh refs in one call. Set settle for a quiet UI and diff."
             }
             Self::DoubleTap => {
-                "Double-tap a point, or the centre of the element with the given ref, label or identifier."
+                "Double-tap a point or an element by ref, label or identifier. Checks the touch point where supported."
             }
             Self::LongPress => {
-                "Press and hold a point, or the centre of the element with the given ref, label or identifier."
+                "Press and hold a point or an element by ref, label or identifier. Checks the touch point where supported."
             }
             Self::Swipe => {
                 "Drag one finger from one point to another, in display points, or along a path of points as one unbroken stroke (to draw a curve)."
@@ -929,13 +977,13 @@ impl Tool {
                 "Scroll the screen or a container (inside), optionally repeating until a target is visible; direction is where the content moves into view, so \"down\" reveals content further down."
             }
             Self::TypeText => {
-                "Type text into the field that currently has keyboard focus, and optionally press Return afterwards. With clear, the field is emptied first (select all, then delete, as fill does), so an empty text with clear just empties the field."
+                "Type text into the field that currently has keyboard focus, and optionally press Return afterwards. With clear, replace its contents (Android emulators require Android 13 or newer); empty text with clear just empties the field."
             }
             Self::Fill => {
                 "Fill several text fields in one call: each field is found by label or identifier, tapped, cleared and typed into; optionally press Return after the last one."
             }
             Self::PressKey => {
-                "Press a hardware keyboard key with optional modifiers, or send a sequence of keys and shortcuts in order. Give either key or sequence."
+                "Press a sequence of keys and shortcuts, or one hardware-keyboard key, with optional modifiers. Use ime_action without modifiers for the focused field's keyboard action, such as Next, Search or Done, on an Android 11+ emulator or a visible iPhone or iPad simulator keyboard. This can submit a form."
             }
             Self::PressButton => {
                 "Press a hardware button such as home, lock, volume up or down, siri or the app switcher; with hold_ms, hold it that long before releasing. To mute an iPhone or iPad simulator, use set_device_setting with volume 0 rather than volume down. On Apple Watch, home presses the Digital Crown, app_switcher double-presses it, side opens Control Center (hold about 2000 ms for the power-off sheet) and action is the Action button of Apple Watch Ultra."
@@ -967,6 +1015,9 @@ impl Tool {
             }
             Self::UninstallApp => {
                 "Remove an app and its data from the device by bundle id, after the user approves."
+            }
+            Self::ClearAppData => {
+                "Stop one user-installed app and permanently clear its private data without uninstalling it. Requires the exact running simulator or emulator ID and approval every time. Simulator Keychain and shared containers are not cleared."
             }
             Self::OpenUrl => {
                 "Open a URL on the device, such as a web page, a deep link or a universal link, after the user approves."
@@ -1057,10 +1108,12 @@ impl Tool {
             | Self::GetPasteboard
             | Self::GetCameraFeed
             | Self::ListCameras => super::simulator_controls::description(self),
+            Self::CopySelection | Self::GetClipboard | Self::SetClipboard => {
+                super::clipboard::description(self)
+            }
             Self::SimulateBiometric
             | Self::SetRadio
             | Self::SetTimeZone
-            | Self::ClearAppData
             | Self::ListContacts
             | Self::ImportContacts
             | Self::ClearContacts
@@ -1073,7 +1126,7 @@ impl Tool {
             Self::GetUserDefaults | Self::SetUserDefault | Self::DeleteUserDefault => {
                 super::user_defaults::description(self)
             }
-            Self::Rotate | Self::GoBack | Self::HideKeyboard => {
+            Self::Rotate | Self::GoBack | Self::HideKeyboard | Self::ToggleKeyboard => {
                 super::navigation::description(self)
             }
             Self::CreateSimulator
@@ -1109,6 +1162,9 @@ impl Tool {
                 "List connected browsers on tether serve, revoke one client by id or all browser pairings, or rotate the private pairing link without disconnecting current clients. Only rotate or disconnect when explicitly requested."
             }
             Self::StartBrowserPairing => super::browser::description(),
+            Self::ReleaseDevice => {
+                "Say you are done with a device, so that a person can use it at once. On this Mac each device is kept for one holder at a time: your calls on a free device keep it for the agents until you release it or stop calling for a few minutes, and a person who wants it meanwhile can only watch or take control from you. Call this when your work on the device is finished. A simulator your calls started is shut down; one that was already running is left running."
+            }
             Self::RequestReview
             | Self::ListReviews
             | Self::GetReview
@@ -1160,6 +1216,7 @@ impl Tool {
                 | Self::GetTetherSettings
                 | Self::ListAppPermissions
                 | Self::GetCameraFeed
+                | Self::GetClipboard
                 | Self::ListCameras
                 | Self::GetUserDefaults
                 | Self::ListAppFiles
@@ -1184,8 +1241,10 @@ impl Tool {
             destructive: Some(matches!(
                 self,
                 Self::UninstallApp
-                    | Self::ShutdownDevice
                     | Self::ClearAppData
+                    | Self::ShutdownDevice
+                    | Self::RestartDevice
+                    | Self::EraseDevice
                     | Self::ClearContacts
                     | Self::ClearPhotos
                     | Self::ClearNotifications
@@ -1205,6 +1264,7 @@ impl Tool {
                 self,
                 Self::BootDevice
                     | Self::ShutdownDevice
+                    | Self::ReleaseDevice
                     | Self::TerminateApp
                     | Self::LookinModifyView
                     | Self::NetworkStart
@@ -1231,6 +1291,7 @@ impl Tool {
                     | Self::StopMirroring
                     | Self::RemoveDeviceFromList
                     | Self::SetTetherSetting
+                    | Self::SetClipboard
             )),
             // Browser pairing lets someone outside this Mac in, through a page anyone with the link
             // and the code can open.
@@ -1377,7 +1438,9 @@ impl Tool {
                 ]),
                 &["device"],
             ),
-            Self::ShutdownDevice => object(props(&[("device", required_device)]), &["device"]),
+            Self::ShutdownDevice | Self::RestartDevice | Self::EraseDevice => {
+                object(props(&[("device", required_device)]), &["device"])
+            }
             Self::Screenshot => object(
                 with_device(props(&[
                     (
@@ -1450,6 +1513,13 @@ impl Tool {
             ),
             Self::DescribeUi => object(
                 with_device(props(&[
+                    (
+                        "keyboard_only",
+                        boolean(
+                            "With format: json alone, return the upright screen and software keyboard bounds, not the UI tree or typed values.",
+                        ),
+                    ),
+                    ("reach", super::reach::schema()),
                     (
                         "refs",
                         boolean(
@@ -1537,6 +1607,18 @@ impl Tool {
             Self::Pinch => object(
                 with_device(props(&[
                     (
+                        "ref",
+                        string("Element ref to centre the pinch on instead of x and y."),
+                    ),
+                    (
+                        "label",
+                        string("Accessibility label instead of coordinates or a ref."),
+                    ),
+                    (
+                        "identifier",
+                        string("Accessibility identifier instead of coordinates or a ref."),
+                    ),
+                    (
                         "x",
                         number(
                             "X of the pinch centre in display points. Default: the screen centre.",
@@ -1588,6 +1670,12 @@ impl Tool {
                     (
                         "distance",
                         number("Fraction of the screen to scroll, 0 to 1. Default 0.5."),
+                    ),
+                    (
+                        "stop_before_lift",
+                        boolean(
+                            "Pause at the end to reduce gliding. A swipe-only backend still flings. Default false.",
+                        ),
                     ),
                 ])),
                 &["direction"],
@@ -1646,7 +1734,7 @@ impl Tool {
                     (
                         "key",
                         string(
-                            "Key name: return, escape, tab, space, delete, up, down, left, right, home, end, pageup, pagedown, or a single character.",
+                            "Key name: ime_action, return, escape, tab, space, delete, up, down, left, right, home, end, pageup, pagedown, or a single character.",
                         ),
                     ),
                     (
@@ -1843,10 +1931,16 @@ impl Tool {
                     ),
                     (
                         "arguments",
-                        array(
-                            string("An argument."),
-                            "Launch arguments passed to the app.",
-                        ),
+                        json!({
+                            "description":"Argument strings, or named launch options without leading dashes. Named options restart the app and become Android intent extras or Apple -key value pairs.",
+                            "oneOf":[
+                                {"type":"array","items":{"type":"string"}},
+                                {"type":"object","additionalProperties":{"oneOf":[
+                                    {"type":"string"},{"type":"integer"},{"type":"boolean"},
+                                    {"type":"array","items":{"type":"string"},"minItems":1}
+                                ]}}
+                            ]
+                        }),
                     ),
                     (
                         "terminate_running",
@@ -1856,6 +1950,19 @@ impl Tool {
                 properties.extend(super::app_actions::launch_input_properties());
                 object(properties, &[])
             }
+            Self::ClearAppData => object(
+                props(&[
+                    (
+                        "device",
+                        string("Exact ID of a running simulator or emulator."),
+                    ),
+                    (
+                        "bundle_id",
+                        string("Exact bundle identifier or Android package name."),
+                    ),
+                ]),
+                &["device", "bundle_id"],
+            ),
             Self::TerminateApp | Self::UninstallApp => object(
                 with_device(props(&[(
                     "bundle_id",
@@ -2027,10 +2134,12 @@ impl Tool {
             | Self::GetPasteboard
             | Self::GetCameraFeed
             | Self::ListCameras => super::simulator_controls::input_schema(self),
+            Self::CopySelection | Self::GetClipboard | Self::SetClipboard => {
+                super::clipboard::input_schema(self)
+            }
             Self::SimulateBiometric
             | Self::SetRadio
             | Self::SetTimeZone
-            | Self::ClearAppData
             | Self::ListContacts
             | Self::ImportContacts
             | Self::ClearContacts
@@ -2043,7 +2152,7 @@ impl Tool {
             Self::GetUserDefaults | Self::SetUserDefault | Self::DeleteUserDefault => {
                 super::user_defaults::input_schema(self)
             }
-            Self::Rotate | Self::GoBack | Self::HideKeyboard => {
+            Self::Rotate | Self::GoBack | Self::HideKeyboard | Self::ToggleKeyboard => {
                 super::navigation::input_schema(self)
             }
             Self::CreateSimulator
@@ -2077,6 +2186,7 @@ impl Tool {
             }
             Self::ManageBrowserClients => super::browser::management_schema(),
             Self::StartBrowserPairing => super::browser::input_schema(),
+            Self::ReleaseDevice => object(props(&[("device", required_device)]), &["device"]),
             Self::DownloadAppData => object(
                 with_device(props(&[
                     ("bundle_id", string("Bundle identifier of the app.")),
@@ -2215,6 +2325,13 @@ impl Tool {
             ),
             Self::ReadLogs => object(
                 with_device(props(&[
+                    (
+                        "format",
+                        choice(
+                            "Output format. JSON preserves subsystem and category (Android tag) separately. Default text.",
+                            &["text", "json"],
+                        ),
+                    ),
                     (
                         "process",
                         string("Only lines from this process name, exactly as the log shows it."),
@@ -2413,12 +2530,13 @@ pub fn instructions() -> &'static str {
      To see an app in another language and region for good, use set_device_language (the whole device changes and get_device_settings shows it; set the old language back afterwards); launch_app with language or locale changes one launch of one app only. \
      To see or change the files an app keeps (a saved document, a cached response, a database), use list_app_files, read_app_file and write_app_file on a simulator or an Android emulator; write_app_file asks the user first and keeps a file it replaces on this Mac. \
      To test an app's camera on a simulator, use set_camera_feed with an image, a video or this Mac's camera and the app's bundle_id; only apps launched that way see it. \
-     To turn a simulator or an Android emulator, use rotate; to fold or unfold a foldable (an iPhone Duo simulator, a foldable Android device), use set_device_setting with posture (closed, half_open or open) or hinge_angle, and look again afterwards, since the screen in use changes; go_back goes back one screen (Android's Back key, the navigation bar's back button or a swipe from the left edge on an iPhone or iPad) and hide_keyboard closes the on-screen keyboard; each says what it did, so check the screen afterwards. launch_app takes an app's name instead of its bundle_id and, on simulators, environment variables for the app; list_apps with running_only shows what is running. create_simulator makes a new simulator (boot_device starts it; list_simulator_models lists the device types and OS versions there are), rename_simulator changes the name a simulator or an emulator is listed under, and delete_simulator removes one with everything in it. On a shut-down Apple simulator, clone_simulator makes a copy with its apps and data, and erase_simulator resets its contents and settings after the user approves. wipe_emulator_data erases a shut-down Android emulator's apps and data, edit_emulator reads or changes its memory, cores, name and boot option, duplicate_emulator copies it, and boot_device with cold_boot starts one without its saved state. To come back to a running Android emulator's state later, save_emulator_snapshot saves it under a name, list_emulator_snapshots lists the saved ones, and load_emulator_snapshot and delete_emulator_snapshot (which ask the person) restore or remove one. \
+     To turn a simulator or an Android emulator, use rotate; to fold or unfold a foldable (an iPhone Duo simulator, a foldable Android device), use set_device_setting with posture (closed, half_open or open) or hinge_angle, and look again afterwards, since the screen in use changes; go_back goes back one screen (Android's Back key, the navigation bar's back button or a swipe from the left edge on an iPhone or iPad), hide_keyboard closes the on-screen keyboard and toggle_keyboard shows or hides it on an iPhone or iPad simulator; each says what it did, so check the screen afterwards. launch_app takes an app's name instead of its bundle_id and, on simulators, environment variables for the app; list_apps with running_only shows what is running. create_simulator makes a new simulator (boot_device starts it; list_simulator_models lists the device types and OS versions there are), clone_simulator copies a stopped Apple simulator and erase_simulator resets one after approval, rename_simulator changes the name a simulator or an emulator is listed under, and delete_simulator removes one with everything in it; restart_device turns a running simulator or emulator off and on again, and erase_device erases every app and all the data on one (it asks the person); wipe_emulator_data erases a shut-down Android emulator's apps and data, edit_emulator reads or changes its memory, cores, name and boot option, duplicate_emulator copies it, and boot_device with cold_boot starts one without its saved state. To come back to a running Android emulator's state later, save_emulator_snapshot saves it under a name, list_emulator_snapshots lists the saved ones, and load_emulator_snapshot and delete_emulator_snapshot (which ask the person) restore or remove one. \
      Tether's window is for the person watching; no tool needs it. When the user asks, select_device shows a device there, start_mirroring and stop_mirroring start and stop its mirror, reconnect_mirroring fixes a frozen one and remove_device_from_list tidies the list; unpair_device makes this Mac stop trusting a real iPhone or iPad, only when the user asks. \
      A real iPhone or iPad mirrors as it is; touching, typing and reading its screen need control set up, which set_up_device_control does (only when the user asks; remove_device_control takes it off): input then goes to the device live, and describe_ui uses live accessibility when available or a signed test runner. \
+     To get text off a device, select it and call copy_selection; set_clipboard puts text on a device's clipboard without pasting it, and get_clipboard reads what is on it (the user is asked). \
      get_tether_settings lists the settings of Tether itself an agent may change and set_tether_setting changes one after the user approves; export_diagnostics writes Tether's scrubbed diagnostics to a zip on this Mac for a bug report, and sends nothing anywhere. \
      When the user wants someone elsewhere to see and control this Mac's devices in a web browser, start_browser_pairing turns browser access on until Tether quits and returns the page's links and a pairing code or reusable session token: give them to that person and do not call it otherwise. \
-     Installing, removing, opening URLs, downloading app data, building, changing views with lookin_modify_view, starting a network capture, resetting the keychain, erasing or deleting a simulator, unpairing a device or setting up control of one (every time), writing an app's files, showing this Mac's camera, changing one of Tether's settings, opening browser pairing and running JavaScript in a web page ask the user first; if they decline, do not retry."
+     Installing, removing, opening URLs, downloading app data, building, changing views with lookin_modify_view, starting a network capture, reading a device's clipboard with get_clipboard, resetting the keychain, erasing or deleting a simulator, unpairing a device or setting up control of one (every time), writing an app's files, showing this Mac's camera, changing one of Tether's settings, opening browser pairing and running JavaScript in a web page ask the user first; if they decline, do not retry."
 }
 
 /// What the instructions add while Tether runs headless (`tether headless`).
@@ -2426,13 +2544,22 @@ pub const HEADLESS_INSTRUCTIONS: &str = "Tether is running headless: it has no w
      At the steps that matter (before and after a change, an error, the end of a task), call screenshot and show the person the image, since it is the only way they see the device. \
      The window tools (select_device and the mirroring tools) are not offered.";
 
-/// The `initialize` instructions, with the headless paragraph when Tether runs headless.
-pub fn instructions_for(headless: bool) -> String {
+/// What the instructions add on a Mac whose remote control keeps one person per device.
+pub const SESSIONS_INSTRUCTIONS: &str = "This Mac keeps each device for one holder at a time, a person or the agents (every agent counts as one). \
+     A call on a free device keeps it for the agents; a call on a device a person holds is refused with a sentence saying so: try again later or use another device, and do not retry in a loop. \
+     When your work on a device is finished, call release_device so a person can use it at once; a device nobody calls for a few minutes is released on its own.";
+
+/// The `initialize` instructions, with the headless paragraph when Tether runs headless and the
+/// sessions paragraph when it keeps one person per device.
+pub fn instructions_for(headless: bool, sessions: bool) -> String {
+    let mut text = instructions().to_owned();
     if headless {
-        format!("{} {HEADLESS_INSTRUCTIONS}", instructions())
-    } else {
-        instructions().to_owned()
+        text = format!("{text} {HEADLESS_INSTRUCTIONS}");
     }
+    if sessions {
+        text = format!("{text} {SESSIONS_INSTRUCTIONS}");
+    }
+    text
 }
 
 /// The key `write_app_file` with `source` is remembered by (`Tool::action_key`).
@@ -2596,8 +2723,8 @@ mod tests {
 
     #[test]
     fn headless_instructions_add_the_screenshot_advice_only_while_headless() {
-        assert_eq!(instructions_for(false), instructions());
-        let headless = instructions_for(true);
+        assert_eq!(instructions_for(false, false), instructions());
+        let headless = instructions_for(true, false);
         assert!(headless.starts_with(instructions()));
         assert!(headless.contains("running headless"));
         assert!(headless.contains("call screenshot and show the person"));
@@ -2614,10 +2741,12 @@ mod tests {
         }
         for erasing in [
             Tool::UninstallApp,
+            Tool::ClearAppData,
             Tool::ResetKeychain,
             Tool::EraseSimulator,
             Tool::DeleteSimulator,
             Tool::WipeEmulatorData,
+            Tool::EraseDevice,
             Tool::LoadEmulatorSnapshot,
             Tool::DeleteEmulatorSnapshot,
             Tool::UnpairDevice,
@@ -2765,7 +2894,7 @@ mod tests {
         let unknown = parse_allow("open_url,fly").unwrap_err();
         assert!(unknown.contains("unknown tool \"fly\""), "{unknown}");
         assert!(
-            unknown.contains("install_app, uninstall_app, open_url"),
+            unknown.contains("install_app, uninstall_app, clear_app_data, open_url"),
             "{unknown}"
         );
         let never = parse_allow("tap").unwrap_err();
@@ -2819,7 +2948,7 @@ mod tests {
         }
         assert_eq!(
             Tool::Tap.description(),
-            "Tap a point in display points, or the centre of the element with the given ref, label or identifier. Use wait_for with return_ui to verify the result and get fresh refs in one call. Set settle for a quiet UI and diff."
+            "Tap a point in display points, or an element by ref, label or identifier. Checks the touch point where supported. Use wait_for with return_ui to verify the result and get fresh refs in one call. Set settle for a quiet UI and diff."
         );
         let tap = Tool::Tap.input_schema();
         assert_eq!(

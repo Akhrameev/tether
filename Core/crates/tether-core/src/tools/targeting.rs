@@ -295,7 +295,10 @@ impl Executor<'_> {
                     .get_mut(device)
                     .ok_or_else(|| fail(RefError::NoSnapshot))?;
                 let id = state.check(reference).map_err(fail)?;
-                state.resolve(id, tree).map_err(fail)
+                state
+                    .resolve(id, tree)
+                    .map(|target| target.element)
+                    .map_err(fail)
             }
             TapTarget::Point(_) => {
                 Err(ToolFailure::Invalid("Expected an element selector.".into()))
@@ -339,6 +342,7 @@ impl Executor<'_> {
         direction: ScrollDirection,
         distance: f64,
         search: &ScrollSearch,
+        stop_before_lift: bool,
     ) -> Result<ToolOutput, ToolFailure> {
         let mut previous = None;
         let mut unchanged = 0;
@@ -366,7 +370,7 @@ impl Executor<'_> {
                             .ok_or_else(|| fail(RefError::NoSnapshot))?;
                         let id = state.check(reference).map_err(fail)?;
                         match state.resolve(id, &tree) {
-                            Ok(e) => contains(scope, e) && in_view(e),
+                            Ok(e) => contains(scope, e.element) && in_view(e.element),
                             Err(RefError::Offscreen) => false,
                             Err(e) => return Err(fail(e)),
                         }
@@ -403,7 +407,12 @@ impl Executor<'_> {
                     "The scroll container is covered.".into(),
                 ));
             }
-            session.swipe(from, to, Duration::from_millis(400)).await?;
+            let duration = Duration::from_millis(400);
+            if stop_before_lift {
+                crate::device::controlled_swipe(session, from, to, duration).await?;
+            } else {
+                session.swipe(from, to, duration).await?;
+            }
             if search.until.is_none() {
                 return Ok(ToolOutput::text(format!(
                     "Scrolled {} inside the container.",

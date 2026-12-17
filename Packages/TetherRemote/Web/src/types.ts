@@ -1,5 +1,7 @@
 
-import { forPeople } from './lib/wording.ts';
+export { errorMessage } from './lib/wording.ts';
+import type { Stall } from './lib/sessionStatus.ts';
+
 export interface Device {
   id: string;
   name: string;
@@ -137,6 +139,9 @@ export interface MirrorView {
   capabilities: DeviceCapabilities | undefined;
   info: StreamInfo | null;
   isModel3D: boolean;
+  softwareDecoding: boolean;
+  /** The browser's H.264 decoder gave up on this screen. */
+  decoderFailed: boolean;
 }
 
 export interface MirrorStatisticsView {
@@ -147,11 +152,22 @@ export interface MirrorStatisticsView {
   latencyP95Ms?: number;
   bitrateMbps: number;
   roundTripMs?: number;
+  /** A fault the page sees for itself; see `lib/sessionStatus.ts`. */
+  stall?: Stall | null;
 }
 
 export interface RemoteTool {
   name: string;
   title: string;
+}
+
+export class RemoteRequestError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
 }
 
 export type RemoteResult =
@@ -184,6 +200,7 @@ export interface Rect extends Size {
 export interface TreeElement {
   path: string;
   children: TreeElement[];
+  secure?: boolean;
   frame?: Rect;
   role?: string;
   label?: string;
@@ -192,6 +209,7 @@ export interface TreeElement {
   hint?: string;
   traits?: string[];
   enabled?: boolean;
+  checked?: boolean;
 }
 
 export interface ElementTree {
@@ -260,6 +278,12 @@ export interface TouchIndicator {
   id: number;
   x: number;
   y: number;
+  /** One of the two fingers of an Option (Alt) pinch, shown whether Show Touches is on or not. */
+  option?: boolean;
+  /** Where Option's fingers would go down: nothing is pressed yet. */
+  hover?: boolean;
+  /** Set once the finger lifted and the mark is fading; a number of its own for each such mark. */
+  lifted?: number;
 }
 
 /** Chooses a point on the mirrored screen while the stage keeps input from the device. */
@@ -293,9 +317,4 @@ export interface StageMessage {
    * With no device, `connect` shows Connect a Device: the title and text under its illustration.
    */
   style?: 'start' | 'busy' | 'warning' | 'connect';
-}
-
-/** An error as the page shows it, with a tool's advice to agents put for a person. */
-export function errorMessage(error: unknown) {
-  return forPeople(error instanceof Error ? error.message : String(error));
 }

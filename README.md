@@ -154,6 +154,21 @@ approve, so a script can stop instead of retrying. `tether tunnel` reaches the s
 another machine. [The `tether` command](docs/cli.md) has more commands, the exit statuses and how
 approvals are asked in a terminal.
 
+[Import existing tests offline](docs/flows.md#import-a-mobile-yaml-suite) or run
+[YAML flows](docs/flows.md) on test devices. [Run a build across a fleet](docs/flows.md#run-on-a-fleet)
+to split the files among simulators or emulators and wait for capacity on busy Macs. On iOS and
+iPadOS 18.5 or later, choose which background services a simulator starts for a run. Changing
+that choice restarts the simulator. With approval, a flow can
+[clear one app's data](docs/flows.md#clearing-one-app) on a simulator or emulator.
+Share reports and a read-only live view through a [self-hosted fleet](docs/fleet.md),
+or [record silent flow videos and replay them by step](docs/fleet.md#play-a-flow-video). You can also let
+[fleet agents](docs/fleet.md#control-a-virtual-device-from-an-agent) control simulators and emulators.
+For manual testing, [share individual USB devices](docs/fleet.md#real-devices) from the Mac app.
+[Capture an agent's actions](docs/flows.md#capture-a-fleet-agents-steps), follow verification
+live and optionally share the verified YAML with watchers.
+For CI on Linux or macOS, [install `tether-fleet`](docs/fleet-cli.md) to upload builds, run flows
+and serve Fleet MCP without installing the Mac host.
+
 ### Mirror and control
 
 - The device's screen in a Mac window, drawn inside its frame, live, or in a terminal with Kitty
@@ -243,8 +258,9 @@ approvals are asked in a terminal.
   that mirrors and controls the Mac's devices, one at a time or in a live grid. It creates and
   manages simulators and emulators, and has the debugging tools beside the mirror: apps, reports,
   network capture, device settings, the accessibility audit, web views, the View Inspector and
-  what agents are doing. It pairs with a code, and opens from another machine over the local
-  network, an SSH forward or a tunnel.
+  what agents are doing. It plays a simulator's or emulator's sound once the Mac turns that on. It
+  pairs with a code, and opens from another machine over the local network, an SSH forward or a
+  tunnel.
 - **A companion iPhone and iPad app** (in [`iOS/`](iOS)) mirrors and controls the Mac's devices
   over the network. Pair with a code, a QR code or a link, or try its demo without a Mac.
 
@@ -326,13 +342,13 @@ authorized.
 
 ## Requirements
 
-- macOS 26 or later, on Apple silicon.
+- macOS 26 or later, on Apple silicon. The standalone host also has an
+  [experimental Intel source build](docs/standalone.md#intel-macs).
 - Xcode, for simulators, Apple Build & Run and real iPhone/iPad control.
 - Android SDK (`platform-tools` for real Android devices; `emulator` and a system image for Android
   emulators), only if you want Android.
 - The companion app needs iOS or iPadOS 26.
-- The browser page prefers H.264 with WebCodecs, and falls back automatically to MJPEG in a
-  browser without it.
+- The browser page prefers H.264 with WebCodecs, then software H.264, then MJPEG.
 
 ## Connecting an agent
 
@@ -405,6 +421,8 @@ machine.
 - [Inspecting views and web pages](docs/inspecting.md): the View Inspector, the Web Inspector and
   visual reviews.
 - [Remote control](docs/remote.md): the browser page and the companion app.
+- [Share simulators with your team](docs/team-simulators.md): set up a fleet, invite teammates,
+  and test a build in a browser.
 - [Tether without the Mac app](docs/standalone.md): the standalone host, CLI and MCP server.
 - [URLSession metrics](Packages/TetherNetworkMetrics/README.md): an app's requests in the Network
   tab without a proxy.
@@ -412,7 +430,7 @@ machine.
 
 ## Building from source
 
-You need Xcode, [Tuist](https://tuist.dev), and Rust from [rustup](https://rustup.rs) with
+For the Mac app on Apple silicon, you need Xcode, [Tuist](https://tuist.dev), and Rust from [rustup](https://rustup.rs) with
 the `aarch64-apple-darwin`, `aarch64-apple-ios`, `aarch64-apple-ios-sim`, and
 `wasm32-unknown-unknown` targets. The browser build also needs Node.js 22.18 or later, npm,
 and the matching `wasm-bindgen-cli`. The build script prints the exact

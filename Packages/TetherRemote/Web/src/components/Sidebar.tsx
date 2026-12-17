@@ -17,15 +17,19 @@ import {
   describeSubtitle,
   deviceStatus,
   inDisplayOrder,
+  startingText,
 } from '../lib/devices.ts';
+import { SHORTCUTS } from '../lib/shortcuts.ts';
 import type { DeviceGroupFilter, DeviceSortOrder } from '../lib/devices.ts';
 import { DEVICE_DRAG_TYPE } from '../lib/canvas.ts';
 import { NO_DEVICES_ROW } from '../lib/selection.ts';
 import { MacFilterField } from '../ui/MacControls.tsx';
-import { MacContextMenu, MacMenu, MacMenuGroup, MacMenuItem, MacMenuRadioGroup, MacMenuSeparator } from '../ui/MacMenu.tsx';
+import { MacContextMenu, MacMenu, MacMenuGroup, MacMenuItem, MacMenuNote, MacMenuRadioGroup, MacMenuSeparator } from '../ui/MacMenu.tsx';
 import { MacTooltip } from '../ui/MacTooltip.tsx';
 import { DeviceGlyph } from './DeviceGlyph.tsx';
 import { Icon } from './Icon.tsx';
+import { useSessionClock, useSessions } from './Sessions.tsx';
+import { sessionLabel } from '../lib/sessions.ts';
 
 /** Simulators listed before "Show N More", matching Mac's `DeviceSidebar.simulatorLimit`. */
 const SIMULATOR_LIMIT = 5;
@@ -89,7 +93,15 @@ export type DeviceAction = {
   onClick: () => void;
   disabled?: boolean;
   destructive?: boolean;
+  /** Why it is switched off: someone else holds the device. */
+  reason?: string;
 } | 'separator';
+
+/** The reason the menu's acting items are off, said once at its top. */
+function heldNote(actions: DeviceAction[]): string | undefined {
+  for (const action of actions) if (action !== 'separator' && action.reason) return action.reason;
+  return undefined;
+}
 
 function DeviceRow({ device, selected, liveId, onSelect, onBoot, actions }: {
   device: Device;
@@ -102,8 +114,13 @@ function DeviceRow({ device, selected, liveId, onSelect, onBoot, actions }: {
   const status = deviceStatus(device, liveId);
   const stateText = device.state === 'unavailable' && device.unavailabilityReason
     ? device.unavailabilityReason
-    : describeState(device);
-  const details = [describeDevice(device), stateText, status === 'live' ? DEVICE_STATUS_LABELS.live : '']
+    : device.state === 'booting' && device.unavailabilityReason?.trim()
+      ? startingText(device)
+      : describeState(device);
+  // Who holds the device, on a Mac that keeps one person per device.
+  const sessions = useSessions();
+  const sessionText = sessionLabel(sessions, device.id, useSessionClock(sessions), device.state !== 'unavailable');
+  const details = [describeDevice(device), stateText, status === 'live' ? DEVICE_STATUS_LABELS.live : '', sessionText]
     .filter(Boolean)
     .join(' · ');
 
@@ -142,6 +159,11 @@ function DeviceRow({ device, selected, liveId, onSelect, onBoot, actions }: {
         >
           {describeSubtitle(device)}
         </span>
+        {sessionText && (
+          <span className="text-[11px] truncate leading-tight text-secondary" data-session-label={device.id}>
+            {sessionText}
+          </span>
+        )}
       </span>
       <span
         className="text-[11px] tabular-nums whitespace-nowrap text-secondary"
@@ -155,6 +177,7 @@ function DeviceRow({ device, selected, liveId, onSelect, onBoot, actions }: {
     <li>
       {actions.length ? (
         <MacContextMenu trigger={row}>
+          {heldNote(actions) && <MacMenuNote>{heldNote(actions)}</MacMenuNote>}
           {actions.map((action, index) => (action === 'separator'
             ? <MacMenuSeparator key={`separator-${index}`} />
             : (
@@ -163,6 +186,7 @@ function DeviceRow({ device, selected, liveId, onSelect, onBoot, actions }: {
                 label={action.label}
                 disabled={action.disabled}
                 destructive={action.destructive}
+                reason={action.reason}
                 onClick={action.onClick}
               />
             )))}
@@ -409,7 +433,7 @@ export function Sidebar({
             onSelect(device.id);
             onBoot(device);
           }} />
-          <MacTooltip label="Hide Sidebar">
+          <MacTooltip label="Hide Sidebar" shortcut={SHORTCUTS.sidebar.symbols}>
             <button
               ref={hideButtonRef}
               id="sidebar-hide"

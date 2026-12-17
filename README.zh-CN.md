@@ -141,6 +141,15 @@ tether headless --device-set /tmp/sims        # 不显示窗口；在终端里�
 可以批准，脚本因此可以停下而不是反复重试。`tether tunnel` 可以从另一台机器使用同样的工具。
 [`tether` 命令](docs/cli.md)介绍了更多命令、退出状态码，以及在终端中如何请求批准。
 
+可以[离线导入现有测试](docs/flows.md#import-a-mobile-yaml-suite)，也可以在测试设备上运行 [YAML 流程](docs/flows.md)。获得批准后，流程可以在模拟器上[清除单个应用的数据](docs/flows.md#clearing-one-app)。
+可以[在集群中并行测试同一个构建](docs/flows.md#run-on-a-fleet)，将流程分配给多台模拟器，并在 Mac 繁忙时等待可用资源。
+在 iOS 和 iPadOS 18.5 或更高版本上，可以为每次运行选择模拟器启动的后台服务。更改选择会重启模拟器。
+还可以通过[自托管的设备集群](docs/fleet.md)与团队共享报告和只读实时画面，或[录制无声的流程视频并按步骤回放](docs/fleet.md#play-a-flow-video)。
+你也可以允许[集群中的智能体](docs/fleet.md#control-a-virtual-device-from-an-agent)控制 iOS 模拟器和 Android 模拟器。
+手动测试时，可以从 Mac 应用中[逐台共享通过 USB 连接的真机](docs/fleet.md#real-devices)。
+还可以[记录智能体的操作](docs/flows.md#capture-a-fleet-agents-steps)，实时查看验证过程，并选择是否与观看者共享已通过验证的 YAML 文件。
+在 Linux 或 macOS 的 CI 环境中，[安装 `tether-fleet`](docs/fleet-cli.md) 即可上传构建、运行流程并提供集群 MCP 服务，无需安装 Mac 主机程序。
+
 ### 镜像与操控
 
 - 设备的屏幕实时显示在 Mac 窗口里，并绘制在设备外框之中；
@@ -213,7 +222,8 @@ tether headless --device-set /tmp/sims        # 不显示窗口；在终端里�
 
 - **浏览器页面，无需安装任何东西**：Settings ▸ Remote ▸ Open in Browser 打开一个页面，可镜像并操控 Mac 上的
   设备，一次一台，或排成实时网格。它能创建和管理模拟器与 Android 模拟器，镜像旁边还有调试工具：应用、报告、
-  网络抓取、设备设置、无障碍检查、网页视图、View Inspector，以及智能体正在做什么。它用配对码配对，可以从另一台
+  网络抓取、设备设置、无障碍检查、网页视图、View Inspector，以及智能体正在做什么。在 Mac 上开启后，它还能播放
+  模拟器或 Android 模拟器的声音。它用配对码配对，可以从另一台
   机器通过本地网络、SSH 转发或隧道打开。
 - **配套的 iPhone 和 iPad 应用**（位于 [`iOS/`](iOS)）通过网络镜像并操控 Mac 上的设备。用配对码、二维码或
   链接配对。
