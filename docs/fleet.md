@@ -1115,7 +1115,11 @@ with `connect_device` and `capture: true` before launching a library build. `cap
 `--allow-clear-state` and returns YAML only after an approved replay succeeds.
 
 Always call `disconnect_device` when done. The Mac also releases the hold on connection loss,
-token revocation or five minutes without a request. A browser user can take control from an
+token revocation or five minutes without a request. While it holds the device, the Mac checks
+every three seconds that the hold is still the agent's. A busy Mac, compiling while it serves
+devices, keeps the hold while those checks are slow: it ends the hold when a check refuses it,
+or when one goes unanswered for up to 20 seconds. A read waits for its check before the screen's
+contents leave the Mac. A browser user can take control from an
 agent, but agents cannot take over a person's or another agent's device. Normal load, start
 and cleanup rules apply: a device started during the session may shut down on release. After
 a dropped connection, reconnect explicitly and inspect the screen before retrying any input.
@@ -1210,7 +1214,8 @@ data already delivered to a viewer.
 The **screen is not redacted**, including notifications and typed text. Unlike
 `--allow-screenshots`, `--share-live` does not give the model an image tool. The hub requests
 reduced [Watch frames](flows.md#sharing-a-live-run) from the Mac only while someone is watching, up to five times per second
-between device operations. The picture can pause during a long operation or approval.
+between device operations. The picture can pause during a long operation or approval, and
+while a busy Mac is slow to confirm that it still holds the device.
 The **Agent Activity** pane shows direct actions and expandable `run_flow` steps. It shows
 character counts, not typed text, key values, selectors or app IDs. Blue marks indicate touches
 and swipes. The hub saves no video or run report.
