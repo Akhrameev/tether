@@ -461,9 +461,12 @@ actor RecordingEngine {
         if writer.status == .writing {
             input.markAsFinished()
             var end = endTime ?? lastWritten ?? .zero
-            if configuration.writeIndex, let lastWritten {
-                // A sample at the session's end is discarded, so leave it one media tick.
-                end = max(end, lastWritten + .microseconds(1))
+            if let lastWritten {
+                // The last picture lasts until the session ends, and the writer discards a picture
+                // that would last no time at all, or too little for the file to keep it: stopping a
+                // moment after the first picture would leave a movie without frames. So the last
+                // picture lasts at least one frame interval, as the picture of a still screen does.
+                end = max(end, lastWritten + minimumInterval)
             }
             writer.endSession(atSourceTime: Self.cmTime(end))
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
