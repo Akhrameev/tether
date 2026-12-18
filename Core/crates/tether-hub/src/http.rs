@@ -117,6 +117,37 @@ fn error(shared: &Shared, status: StatusCode, sentence: &str) -> Response<Body> 
     json_response(shared, status, json!({ "error": sentence }))
 }
 
+/// Whether a person's browser is opening this address, which wants a page it can read; programs
+/// that ask for `*/*` or `application/json` keep the JSON.
+fn wants_page(method: &Method, headers: &HeaderMap) -> bool {
+    matches!(*method, Method::GET | Method::HEAD)
+        && header_text(headers, &header::ACCEPT).is_some_and(|accept| {
+            accept.split(',').any(|kind| {
+                kind.split(';')
+                    .next()
+                    .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("text/html"))
+            })
+        })
+}
+
+/// Says that an address has nothing to open: a page for a browser, JSON for everything else.
+fn missing(
+    shared: &Shared,
+    method: &Method,
+    headers: &HeaderMap,
+    what: page::Missing,
+) -> Response<Body> {
+    if wants_page(method, headers) {
+        return secure(shared, page::missing(what));
+    }
+    let sentence = match what {
+        page::Missing::Mac => "There is no Mac by that name in this fleet.",
+        page::Missing::Page => "Nothing here.",
+        page::Missing::Reserved => "This Mac is reserved for automation.",
+    };
+    error(shared, what.status(), sentence)
+}
+
 fn header_text<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
     let mut values = headers.get_all(name).iter();
     let value = values.next()?;
@@ -283,7 +314,7 @@ pub async fn handle(
             | "/dashboard/THIRD-PARTY-LICENSES.txt",
         ) => match shared.page.as_ref().and_then(|page| page.file(&path[1..])) {
             Some(file) => secure(&shared, static_file(request.headers(), file)),
-            None => error(&shared, StatusCode::NOT_FOUND, "Nothing here."),
+            None => missing(&shared, &method, request.headers(), page::Missing::Page),
         },
         (Method::GET | Method::HEAD, "/account.js") => secure(&shared, page::account_script()),
         (Method::GET | Method::HEAD, "/fleet.js") => secure(&shared, page::script()),
@@ -340,7 +371,9 @@ pub async fn handle(
             let rest = &path["/h/".len()..];
             match rest.split_once('/') {
                 // `/h/` names no Mac; redirected, it would only become `/h//`.
-                None if rest.is_empty() => error(&shared, StatusCode::NOT_FOUND, "Nothing here."),
+                None if rest.is_empty() => {
+                    missing(&shared, &method, request.headers(), page::Missing::Page)
+                }
                 None => {
                     // `/h/<id>`: the page's relative addresses need the trailing slash.
                     let query = request
@@ -362,7 +395,7 @@ pub async fn handle(
             }
         }
         (Method::GET | Method::HEAD, _) | (Method::POST, _) => {
-            error(&shared, StatusCode::NOT_FOUND, "Nothing here.")
+            missing(&shared, &method, request.headers(), page::Missing::Page)
         }
         _ => error(
             &shared,
@@ -962,17 +995,19 @@ async fn mac_address(
         return secure(shared, page::not_member());
     };
     if !shared.knows_host(id) {
-        return error(
+        return missing(
             shared,
-            StatusCode::NOT_FOUND,
-            "There is no Mac by that name in this fleet.",
+            request.method(),
+            request.headers(),
+            page::Missing::Mac,
         );
     }
     if shared.browser_disabled(id) {
-        return error(
+        return missing(
             shared,
-            StatusCode::FORBIDDEN,
-            "This Mac is reserved for automation.",
+            request.method(),
+            request.headers(),
+            page::Missing::Reserved,
         );
     }
     let method = request.method().clone();
@@ -997,19 +1032,19 @@ async fn mac_address(
     if let Some(reference) = below.strip_prefix("downloads/") {
         return download(shared, &method, id, reference, &member).await;
     }
-    page_file(shared, request.headers(), below)
+    page_file(shared, &method, request.headers(), below)
 }
 
 /// A file of the hub's copy of the page, or a 404 that never reaches the Mac.
-fn page_file(shared: &Shared, headers: &HeaderMap, below: &str) -> Response<Body> {
+fn page_file(shared: &Shared, method: &Method, headers: &HeaderMap, below: &str) -> Response<Body> {
     let Some(page) = &shared.page else {
         if below.is_empty() || below == "index.html" {
             return secure(shared, page::without_page());
         }
-        return error(shared, StatusCode::NOT_FOUND, "Nothing here.");
+        return missing(shared, method, headers, page::Missing::Page);
     };
     let Some(file) = page.file(below) else {
-        return error(shared, StatusCode::NOT_FOUND, "Nothing here.");
+        return missing(shared, method, headers, page::Missing::Page);
     };
     let mut response = static_file(headers, file);
     let host = header_text(headers, &header::HOST).unwrap_or_default();
