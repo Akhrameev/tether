@@ -326,7 +326,10 @@ struct RecordingEdgeCaseTests {
             #expect(await waitUntil { await recorder.activeRecordings().isEmpty })
             let url = try await recorder.stopRecording(deviceID: session.device.id)
             #expect(url == recording.url)
-            #expect(try await inspectMovie(at: url).frameCount >= 1)
+            let movie = try await inspectMovie(at: url)
+            #expect(movie.frameCount >= 1)
+            // The picture that was on screen before the failure lasts until the recording ended.
+            #expect(movie.duration >= 0.1)
         }
     }
 
