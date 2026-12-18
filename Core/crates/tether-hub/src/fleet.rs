@@ -487,12 +487,25 @@ impl CircuitWait<'_> {
     }
 }
 
+/// What a Mac is told when the hub ends its connection for good: it was removed, its token
+/// expired, or the hub no longer knows its token. Each fits a WebSocket close frame (123 bytes).
+pub(crate) const MAC_REMOVED: &str = "This Mac was removed from the fleet. You can stop its link to the hub; to rejoin, it needs a new token from the hub.";
+pub(crate) const MAC_TOKEN_EXPIRED: &str = "This Mac's token expired. You can stop its link to the hub; to rejoin, it needs a new token from the hub.";
+pub(crate) const MAC_TOKEN_REFUSED: &str = "The hub no longer accepts this token. You can stop this Mac's link to the hub; to rejoin, it needs a new token.";
+
+/// How long the hub waits before it tries again to save sessions it could not save.
+const SESSIONS_RETRY_SECONDS: i64 = 15;
+
 #[cfg(test)]
 mod circuit_tests;
+#[cfg(test)]
+mod close_reason_tests;
 #[cfg(test)]
 mod control_wait_tests;
 mod pools;
 mod queue;
+#[cfg(test)]
+mod session_save_tests;
 
 impl Drop for CircuitWait<'_> {
     fn drop(&mut self) {
@@ -575,6 +588,12 @@ pub struct Shared {
     pub build_reads: crate::shares::Shares,
     pub inspections: tokio::sync::Semaphore,
     pub sign_ins: crate::accounts::SignIns,
+    /// Log lines about requests anyone can send, at most one of each kind a minute.
+    pub(crate) notices: crate::notices::Notices,
+    /// Whether the last save of the members' sessions failed.
+    sessions_unsaved: std::sync::atomic::AtomicBool,
+    /// When to try saving the sessions again after a failure, in seconds since 1970.
+    sessions_retry_at: std::sync::atomic::AtomicI64,
     pub state: StateDir,
     /// The database: load history and when each Mac was last seen.
     pub history: History,
@@ -708,6 +727,9 @@ impl Shared {
             disconnect_grace: tokio::sync::watch::Sender::new(fleet.team.disconnect_grace()),
             watches: Default::default(),
             sign_ins: crate::accounts::SignIns::default(),
+            notices: crate::notices::Notices::default(),
+            sessions_unsaved: Default::default(),
+            sessions_retry_at: Default::default(),
             uploads: crate::uploads::Uploads::default(),
             build_reads: crate::shares::Shares::new(BUILD_READS_EACH, BUILD_READS),
             inspections: tokio::sync::Semaphore::new(4),
@@ -782,7 +804,7 @@ impl Shared {
                 log(&format!("Mac {id} was removed; disconnecting it"));
                 *lock(&host.close) = Some((
                     tether_hub_link::protocol::CLOSE_TOKEN_REVOKED,
-                    "This Mac was removed from the fleet.".into(),
+                    MAC_REMOVED.into(),
                 ));
                 host.cancel.cancel();
             }
@@ -1843,9 +1865,9 @@ impl Shared {
             for (id, host) in lock(&self.hosts).iter() {
                 if !host_current(&registry.fleet, id, &host.token_hash) {
                     let reason = if registry.fleet.team.host_allowed(&host.token_hash) {
-                        "This Mac was removed from the fleet."
+                        MAC_REMOVED
                     } else {
-                        "This Mac's token expired."
+                        MAC_TOKEN_EXPIRED
                     };
                     *lock(&host.close) = Some((
                         tether_hub_link::protocol::CLOSE_TOKEN_REVOKED,
@@ -1873,7 +1895,11 @@ impl Shared {
             });
             before != sessions.len()
         };
-        if expired {
+        // Sessions that could not be saved are saved as soon as the folder takes writes again,
+        // not only at the next sign-in: the hub may be restarted before one comes.
+        let retry = self.sessions_unsaved.load(Ordering::Relaxed)
+            && now() >= self.sessions_retry_at.load(Ordering::Relaxed);
+        if expired || retry {
             self.save_sessions();
         }
     }
@@ -2075,8 +2101,24 @@ impl Shared {
 
     fn save_sessions(&self) {
         let sessions = lock(&self.sessions);
-        if let Err(error) = self.persist_sessions(sessions.iter()) {
-            log(&format!("could not save sessions: {error}"));
+        match self.persist_sessions(sessions.iter()) {
+            Ok(()) => {
+                if self.sessions_unsaved.swap(false, Ordering::Relaxed) {
+                    log(
+                        "saved the members' sessions again: sign-ins from now on survive a restart",
+                    );
+                }
+            }
+            Err(error) => {
+                self.sessions_retry_at
+                    .store(now() + SESSIONS_RETRY_SECONDS, Ordering::Relaxed);
+                self.sessions_unsaved.store(true, Ordering::Relaxed);
+                self.notices.log(crate::notices::Kind::Sessions, || {
+                    format!(
+                        "could not save the members' sessions: {error} Until they can be saved, people who sign in stay signed in only while the hub runs, and must sign in again after a restart."
+                    )
+                });
+            }
         }
     }
 

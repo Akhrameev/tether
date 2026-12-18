@@ -407,9 +407,12 @@ async fn serves_its_own_page_whatever_the_mac_sends() {
         .await;
     assert_eq!(post.status, StatusCode::METHOD_NOT_ALLOWED);
     // A WebSocket address asked without a WebSocket.
-    assert_eq!(
-        fleet.get("/h/studio-mac/ws", &cookie).await.status,
-        StatusCode::UPGRADE_REQUIRED
+    let plain = fleet.get("/h/studio-mac/ws", &cookie).await;
+    assert_eq!(plain.status, StatusCode::UPGRADE_REQUIRED);
+    assert!(
+        plain.text().contains("pass WebSocket upgrades on"),
+        "{}",
+        plain.text()
     );
     assert_eq!(page.count(), before, "the Mac saw a request");
 
@@ -899,7 +902,10 @@ async fn refuses_strangers_bad_tokens_and_what_was_removed() {
     })
     .await
     {
-        LinkStatus::Rejected { reason, .. } => assert!(reason.contains("removed"), "{reason}"),
+        LinkStatus::Rejected { reason, .. } => assert_eq!(
+            reason,
+            "This Mac was removed from the fleet. You can stop its link to the hub; to rejoin, it needs a new token from the hub."
+        ),
         _ => unreachable!(),
     }
     connector.stop().await;
@@ -938,6 +944,10 @@ async fn refuses_other_origins_and_host_names() {
         )
         .await;
     assert_eq!(join.status, StatusCode::FORBIDDEN);
+    // The answer names the origin the hub takes and the one it was given.
+    let said = join.json()["error"].as_str().unwrap().to_owned();
+    assert!(said.contains(&fleet.origin()), "{said}");
+    assert!(said.contains("“https://evil.example.com”"), "{said}");
     let pairing = fleet
         .send(
             "POST",
@@ -947,6 +957,9 @@ async fn refuses_other_origins_and_host_names() {
         )
         .await;
     assert_eq!(pairing.status, StatusCode::FORBIDDEN);
+    let said = pairing.json()["error"].as_str().unwrap().to_owned();
+    assert!(said.contains("had no Origin header"), "{said}");
+    assert!(said.contains("proxy"), "{said}");
 
     // A name the hub does not serve under (DNS rebinding) gets nothing.
     for host in ["evil.example.com", "evil.example.com:80", "192.0.2.4"] {
@@ -963,7 +976,24 @@ async fn refuses_other_origins_and_host_names() {
             .send("GET", "/", &[("host", host)], Bytes::new())
             .await;
         assert_eq!(answer.status, StatusCode::MISDIRECTED_REQUEST, "{host}");
+        // It says which host it received, which it answers to, and what to change.
+        let said = answer.json()["error"].as_str().unwrap().to_owned();
+        assert!(said.contains(&format!("not to “{host}”")), "{said}");
+        assert!(
+            said.contains("localhost, 127.0.0.1 and [::1] only"),
+            "{said}"
+        );
+        assert!(said.contains("--public-origin"), "{said}");
     }
+    // What a client sent reaches the answer bounded, and the answer stays JSON.
+    let long = format!("{}.example.com", "a".repeat(400));
+    let answer = fleet
+        .send("GET", "/", &[("host", &long)], Bytes::new())
+        .await;
+    assert_eq!(answer.status, StatusCode::MISDIRECTED_REQUEST);
+    let said = answer.json()["error"].as_str().unwrap().to_owned();
+    assert!(said.len() < 600, "{said}");
+    assert!(!said.contains(&long), "{said}");
     // Any loopback name works, as for the Mac's own page.
     let local = fleet
         .send(
@@ -1850,6 +1880,97 @@ async fn counts_an_upgraded_socket_against_the_connection_limit() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     fleet.stop().await;
+}
+
+#[tokio::test]
+async fn commands_name_the_state_folder_they_cannot_use_and_status_reads_a_read_only_one() {
+    use std::os::unix::fs::PermissionsExt;
+    use tether_hub::command::{Command, Settings, run};
+    let folder = scratch("read-only-state");
+    let settings = Settings {
+        state_dir: Some(folder.clone()),
+        ..Default::default()
+    };
+    let config = tether_hub::HubConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        state_dir: folder.clone(),
+        public_origin: None,
+        trusted_proxies: Default::default(),
+        web_root: None,
+        session_grace: tether_hub_link::sessions::DEFAULT_GRACE,
+        load_limit: Some(tether_hub_link::protocol::DEFAULT_LOAD_LIMIT_PERCENT),
+        agent_devices: None,
+    };
+    run(
+        &Command::HostAdd("Build Mac".into()),
+        &settings,
+        "tether-hub",
+        &mut Vec::new(),
+    )
+    .await
+    .unwrap();
+    // A hub that ran and stopped leaves its database behind.
+    tether_hub::Hub::start(config.clone())
+        .await
+        .unwrap()
+        .shutdown()
+        .await;
+
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let added = run(
+        &Command::HostAdd("Test Mac".into()),
+        &settings,
+        "tether-hub",
+        &mut Vec::new(),
+    )
+    .await;
+    let mut out = Vec::new();
+    let status = run(
+        &Command::Status { json: false },
+        &settings,
+        "tether-hub",
+        &mut out,
+    )
+    .await;
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let error = added.unwrap_err();
+    assert!(
+        error.starts_with(&format!(
+            "Could not write hub.json in the state folder {}: ",
+            folder.display()
+        )),
+        "{error}"
+    );
+    assert!(error.contains("The hub needs to write there"), "{error}");
+    status.unwrap();
+    assert!(String::from_utf8(out).unwrap().contains("build-mac"));
+
+    // A database from a newer hub: serve and status say the same.
+    let database = folder.join("hub.sqlite3");
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .pragma_update(None, "user_version", 99)
+        .unwrap();
+    let serving = tether_hub::Hub::start(config)
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    let reading = run(
+        &Command::Status { json: false },
+        &settings,
+        "tether-hub",
+        &mut Vec::new(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(serving, reading);
+    assert!(
+        serving.contains(&database.display().to_string()),
+        "{serving}"
+    );
+    assert!(serving.contains("newer version of the hub"), "{serving}");
+    let _ = std::fs::remove_dir_all(folder);
 }
 
 #[tokio::test]
