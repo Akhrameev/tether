@@ -43,7 +43,7 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::Role;
 
-use crate::fleet::{CircuitError, Member, SESSION_LIFETIME, Shared};
+use crate::fleet::{ACCOUNT_SESSIONS, CircuitError, JoinRefused, Member, SESSION_LIFETIME, Shared};
 use crate::{ConnectionPermit, accounts, control, page};
 
 mod devices;
@@ -494,15 +494,30 @@ async fn read_json_limit(request: Request<Incoming>, limit: usize) -> Option<ser
 }
 
 async fn join(shared: &Shared, request: Request<Incoming>) -> Response<Body> {
+    let previous = session_cookie(shared, request.headers());
     let secret = read_json(request)
         .await
         .and_then(|body| body.get("secret")?.as_str().map(str::to_owned));
-    let Some((cookie, name)) = secret.and_then(|secret| shared.join(&secret)) else {
-        return error(
-            shared,
-            StatusCode::FORBIDDEN,
-            "This invite link is not valid (any more). Ask whoever runs the hub for a new one.",
-        );
+    let joined = match secret {
+        Some(secret) => shared.join(&secret, previous.as_deref()),
+        None => Err(JoinRefused::Invalid),
+    };
+    let (cookie, name) = match joined {
+        Ok(joined) => joined,
+        Err(JoinRefused::Invalid) => {
+            return error(
+                shared,
+                StatusCode::FORBIDDEN,
+                "This invite link is not valid (any more). Ask whoever runs the hub for a new one.",
+            );
+        }
+        Err(JoinRefused::Full) => {
+            return error(
+                shared,
+                StatusCode::CONFLICT,
+                "This invite link is already open in as many browsers as it may be. Ask whoever runs the hub for a new one.",
+            );
+        }
     };
     crate::log(&format!("a member joined with the invite for {name}"));
     let mut response = json_response(shared, StatusCode::OK, json!({ "member": name }));
@@ -594,11 +609,14 @@ async fn change_account(
     peer: &proxy::Peer<'_>,
 ) -> Response<Body> {
     let local = local_setup(shared, &request, peer);
-    let client = peer.client_ip(request.headers());
+    let client = peer.client(request.headers());
+    if client == accounts::Client::Unknown {
+        shared.sign_ins.warn_unknown_client(peer.address());
+    }
     let previous = session_cookie(shared, request.headers());
     let Some(action) = read_json(request)
         .await
-        .and_then(|body| serde_json::from_value(body).ok())
+        .and_then(|body| serde_json::from_value::<accounts::Action>(body).ok())
     else {
         return error(
             shared,
@@ -606,13 +624,26 @@ async fn change_account(
             "Check the fields and try again.",
         );
     };
-    let Ok(permit) = shared.sign_ins.slots.clone().try_acquire_owned() else {
+    let turn = if action.needs_member() {
+        // Refused here, so that requests without a session never wait in the members' queue.
+        if previous
+            .as_deref()
+            .and_then(|cookie| shared.member(cookie))
+            .is_none()
+        {
+            return account_error(shared, accounts::Error::SignedOut);
+        }
+        shared.sign_ins.member_turn().await
+    } else {
+        shared.sign_ins.stranger_turn(client).await
+    };
+    let Some(turn) = turn else {
         return account_error(shared, accounts::Error::Busy(1));
     };
     let cookie = previous.clone();
     let worker = shared.clone();
     let result = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+        let _turn = turn;
         accounts::apply(&worker, action, cookie.as_deref(), local, client)
     })
     .await;
@@ -621,7 +652,7 @@ async fn change_account(
             if let Some(cookie) = previous {
                 shared.leave(&cookie);
             }
-            let cookie = shared.open_session(key, accounts::LIFETIME);
+            let cookie = shared.open_session(key, accounts::LIFETIME, ACCOUNT_SESSIONS);
             let mut response = json_response(shared, StatusCode::OK, json!({}));
             response.headers_mut().insert(
                 header::SET_COOKIE,

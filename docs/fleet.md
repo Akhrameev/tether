@@ -127,7 +127,9 @@ tether hub serve --join
 - It joins this Mac as `tether serve --hub` does, and says so in one sentence: **every member of
   the fleet can then pair a browser with this Mac without anyone at the Mac approving.**
 - It prints the hub's address. If there are no accounts or shared invitations yet, it also makes
-  one shared invitation and prints the join link once.
+  one shared invitation and prints the join link once. Like every
+  [shared invitation](#shared-invitations-without-accounts), it can be open in up to 100
+  browsers at once.
 - Other Macs join it with `tether serve --hub`, once the hub is reachable from them (behind an
   HTTPS proxy, with `--listen` and `--public-origin`): the output says how.
 - Control-C stops this Mac's link first and the hub last, so members see the Mac leave before the
@@ -364,10 +366,29 @@ then remove them. They don't change an existing administrator's password.
 **Creating the first administrator disables shared join links and signs out their members.**
 Open `/account` to sign in. The browser opens **Builds** after sign-in; choose **Devices** to go
 straight to a device. A page of the hub that sent you to sign in, such as a device's page, opens
-again instead. An account session lasts seven days. Repeated failed sign-ins for an address from
-the same network peer cause a progressively longer wait. The hub answers with HTTP
-429 and a `Retry-After` value in seconds. Behind a proxy, the peer is the proxy unless you
-[configure trusted proxies](fleet-proxy.md).
+again instead. An account session lasts seven days, and an account keeps its 20 newest
+sessions: signing in on one more browser signs out the oldest. After five failed sign-ins for an
+account from the same network peer, each further try waits progressively longer, up to 15
+minutes. An IPv6 peer counts by its /64 network, and by its /48 as well, which allows 20 failed
+sign-ins for an account before the waits start. The hub answers with HTTP 429 and a
+`Retry-After` value in seconds. Trying other accounts never shortens a wait: the hub keeps the
+full record of up to 64 accounts for a peer and the failures and waits of the rest, up to
+200,000 records for all peers together, and it never drops a record that still waits. Should all
+of those wait at once, which would take some 800 password checks a second kept up for half an
+hour, anyone who tries an account the hub has no record for is refused until the first wait
+ends. Short of that, a new account is never refused because others wait. When many sign-ins
+arrive at once, each waits up to five seconds for its turn, and one peer, or one IPv6 /48, gets
+at most two of the four turns that check passwords. One of the four is kept for peers with no
+failed sign-in in the last 15 minutes, so peers that keep failing cannot keep out someone whose
+peer has not, however many addresses they use. Signing in takes a peer off that record only when
+all its failures were at the account signed in to, so an account of one's own does not buy the
+kept turn back between guesses at someone else's. Someone who brings a new IPv4 address or IPv6 /48 for about
+every two wrong passwords can still make everyone's sign-in wait, or be refused, for as long as
+they keep that up. Changes by signed-in members have turns of their own. A wrong sign-in takes
+as long whether or not the account exists. Behind a proxy, the peer is the proxy unless you
+[configure trusted proxies](fleet-proxy.md) and the proxy sends `X-Forwarded-For`; until then,
+everyone behind it counts as one peer, and five wrong passwords from any of them make an account
+wait for all of them.
 
 - **Administrators** manage the workspace and members under **Settings → Team**. Invite a person
   with their email and role, then send them the one-time link privately. It expires in seven days.
@@ -400,9 +421,14 @@ tether-hub invite add "Design team"
 ```
 
 It prints a join link once, `https://fleet.example.com/join#<secret>`. Whoever opens it joins the
-fleet in that browser for 30 days. The secret stays in the part of the address after `#`, which
-browsers do not send; the page posts it to the hub and removes it from the address bar.
-`tether-hub invite remove "Design team"` signs out everyone who joined with that link.
+fleet in that browser for 30 days. One link can be open in up to 100 browsers at once; opening it
+again in a browser that has joined replaces that browser's session. With all 100 places taken,
+the hub refuses another browser (HTTP 409) rather than sign anyone out, until someone signs out
+or a session ends. Anyone who has the link can take its free places, so share it as you would a
+password. The secret stays in the part of the address after `#`, which browsers do not send;
+the page posts it to the hub and removes it from the address bar.
+`tether-hub invite remove "Design team"` signs out everyone who joined with that link; add a new
+invitation to start again with a new link.
 
 Changes made with `host` and `invite` apply to a running hub without a restart.
 
