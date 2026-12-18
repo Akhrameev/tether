@@ -40,7 +40,7 @@ and discusses the results. One Mac can run both the hub and the devices.
 
 This setup runs the hub and an iOS simulator on one Mac. Use a dedicated test environment.
 Every fleet member can pair with the Mac without someone at the Mac approving the pairing.
-Use only data you can share with the team and the [hub operator](fleet.md#what-the-hub-can-and-cannot-see).
+Use only data you can share with the team and the [hub operator](fleet-security.md#what-the-hub-can-and-cannot-see).
 
 ### Prepare the Mac
 
@@ -135,6 +135,9 @@ Administrators, developers, and QA members can upload builds. Use a build from a
 | Sign-in works, but the device won't connect. | Check that the Mac is online and the proxy forwards WebSocket upgrades. If the hub reports a missing browser page, rebuild with `make standalone` and restart the hub. |
 | All matching devices are busy. | Choose another OS version or wait for a teammate to end their session. If the Mac is at capacity, check its [load limits](fleet-sessions.md#when-a-mac-is-full). |
 | You can't install a build. | Check that the device has started and matches the build's platform. If the review is **Done**, ask a developer or QA member to reopen it. |
+
+[Troubleshoot a fleet](fleet-troubleshooting.md) covers the hub's own messages, Macs that do not
+connect, sign-in, devices and CI.
 
 To keep the hub running after you close the terminal, [start it at login](fleet-operations.md#start-at-login).
 To expand the fleet, [connect another Mac](fleet-macs.md#adding-macs) or

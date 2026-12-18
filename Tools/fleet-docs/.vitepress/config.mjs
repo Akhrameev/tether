@@ -25,9 +25,12 @@ const groups = [
   ]],
   ['Operate', [
     ['fleet-operations.md', 'Operate a fleet'],
+    ['fleet-troubleshooting.md', 'Troubleshooting'],
   ]],
   ['Reference', [
     ['fleet.md', 'How a fleet works'],
+    ['fleet-configuration.md', 'Configuration reference'],
+    ['fleet-security.md', 'Security'],
     ['remote.md', 'Remote control'],
   ]],
 ]
