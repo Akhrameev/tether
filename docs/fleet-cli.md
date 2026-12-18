@@ -295,11 +295,13 @@ ID, not version numbers. A completed review still needs reopening before a test 
 ## Run and inspect tests
 
 In the test job, supply a **device control** token. To publish reports, set a separate write
-token in `TETHER_HUB_RUN_TOKEN`. Use `--no-record` to disable automatic reporting. The run
-still produces local results if the hub cannot store the report: it says why on standard error
-and in the summary, keeps its exit code, and sets the JSON report's `reporting` field (see
-[reporting](flows.md#run-on-a-fleet)). For local validation use
-`flow check` without `--hub`.
+token in `TETHER_HUB_RUN_TOKEN`. Use `--no-record` to disable automatic reporting. Without the
+token the run is not recorded, and before it starts the command says so on standard error (one
+line that names `TETHER_HUB_RUN_TOKEN`; `--no-record` leaves it out); standard output and the
+exit code do not change. The run still produces local results if the hub cannot store the
+report: it says why on standard error and in the summary, keeps its exit code, and sets the
+JSON report's `reporting` field (see [reporting](flows.md#run-on-a-fleet)). For local
+validation use `flow check` without `--hub`.
 
 ```sh
 tether-fleet flow check ./flows --json
@@ -1073,7 +1075,10 @@ Pass a view-only token in the client's private environment. This starts a stdio 
 HTTP listener. It exposes read-only reports by default. Use a device token and `--allow-devices`
 only with permission. Reading local flow files, requesting installs or app data clears, live
 sharing and screenshots have separate switches. See [Fleet MCP](fleet.md#control-a-virtual-device-from-an-agent)
-and `tether-fleet mcp --help`. Do not add `--json` to the MCP command.
+and `tether-fleet mcp --help`. Do not add `--json` to the MCP command. With `--allow-devices`
+the command asks the hub once at the start whether the token may control devices; if the hub
+refuses the token, the same sentence as for `devices list` goes to standard error, which an MCP
+client usually shows in its server log.
 
 For [flow authoring](flows.md#author-a-flow-from-an-agent), `--allow-devices` offers the
 `author_flow` prompt. Add `--allow-save-flows` only in a trusted project to allow local
