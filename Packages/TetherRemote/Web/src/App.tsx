@@ -157,8 +157,8 @@ import { canToggleKeyboard, toggleKeyboard } from './lib/keyboardToggle.ts';
 import { ACTING_SHORTCUTS, keyboardPlace, shortcutAvailable, shortcutFor, shortcutVerdict } from './lib/shortcuts.ts';
 import type { ShortcutAction } from './lib/shortcuts.ts';
 import { AgentSetupDialog } from './components/AgentSetupDialog.tsx';
-import { pageSessions, SessionBar, SessionLayer, useEndedHere, useSessionCleanup, useSessionClock, useSessions } from './components/Sessions.tsx';
-import { heldCover, heldReason, mayShow, shownDevices } from './lib/sessions.ts';
+import { pageSessions, SessionBar, SessionLayer, useEndedHere, useEndedStreams, useSessionCleanup, useSessionClock, useSessions } from './components/Sessions.tsx';
+import { endedStays, heldCover, heldReason, mayShow, shownDevices, streamStep } from './lib/sessions.ts';
 import type {
   AccessibilitySeverity,
   ConnectionState,
@@ -677,17 +677,22 @@ function RemoteApp() {
     const input = mainInputRef.current;
     if (!connection || !mirror || !input) return;
     const device = list.find((entry) => entry.id === chosenId) ?? null;
-    if (gridActiveRef.current || canvasActiveRef.current || !device || device.state !== 'booted' || !connection.isConnected
-      || device.id === stoppedMirrorIdRef.current
+    const step = streamStep({
+      wanted: device?.id ?? null,
       // Being restarted or erased: the page says so in place of the picture, so there is none to
       // show behind that, or to touch.
-      || cyclesRef.current.has(device.id)
-      || !mayShow(pageSessions.book.session(device.id))) {
-      if (mirror.deviceId !== null) {
-        input.cancelAll();
-        mirror.stop();
-      }
-    } else if (mirror.deviceId !== device.id) {
+      streamable: !gridActiveRef.current && !canvasActiveRef.current && device?.state === 'booted'
+        && connection.isConnected && device.id !== stoppedMirrorIdRef.current && !cyclesRef.current.has(device.id),
+      session: device ? pageSessions.book.session(device.id) : undefined,
+      shown: mirror.deviceId,
+      status: mirror.status,
+      lost: mirror.endedByConnection,
+      kept: pageSessions.keepsSessions,
+    });
+    if (step === 'stop') {
+      input.cancelAll();
+      mirror.stop();
+    } else if (step === 'start' && device) {
       input.cancelAll();
       mirror.show(device.id, device);
     }
@@ -883,6 +888,8 @@ function RemoteApp() {
         stage,
         canvas,
         codecPreference: streamCodecRef.current,
+        keepsEnded: () => pageSessions.keepsSessions,
+        onEnded: (deviceId, reason) => pageSessions.streamEnded(deviceId, reason),
         modelCanvas: modelCanvasRef.current,
         modelOverlay: modelOverlayRef.current,
         frame: {
@@ -970,7 +977,12 @@ function RemoteApp() {
           }
         }),
         connection.on('established', async (event: { version?: number }) => {
-          if (mirror.status === 'ended') mirror.stop();
+          // A picture the connection cut starts again; one that ended for another reason, with the
+          // person's session, waits for them (see `endedStays`).
+          const kept = pageSessions.keepsSessions;
+          if (mirror.status === 'ended' && !endedStays({ kept, status: mirror.status, lost: mirror.endedByConnection })) {
+            mirror.stop();
+          }
           devicesArrived = false;
           const session = ++toolsSession;
           setOfferedTools([]);
@@ -1119,6 +1131,7 @@ function RemoteApp() {
   // host which devices it shows (`lib/sessions.ts`).
   const sessionsSnapshot = useSessions();
   const sessionNow = useSessionClock(sessionsSnapshot);
+  const endedStreams = useEndedStreams();
   useEffect(() => syncMirror(), [sessionsSnapshot, syncMirror]);
   useEffect(() => {
     pageSessions.show(shownDevices({
@@ -1126,8 +1139,8 @@ function RemoteApp() {
       selectedId: selectedDevice?.id ?? null,
       canvasIds: canvas.members.map((member) => member.id),
       gridIds: devices.map((device) => device.id),
-    }, sessionsSnapshot));
-  }, [gridActive, canvasActive, selectedDevice, canvas.members, devices, sessionsSnapshot]);
+    }, sessionsSnapshot, endedStreams));
+  }, [gridActive, canvasActive, selectedDevice, canvas.members, devices, sessionsSnapshot, endedStreams]);
 
   const canShakeSelected = Boolean(selectedDevice && canShake(selectedDevice)) && toolNameSet.has('system_action');
   const canTouchFingerprintSelected =
