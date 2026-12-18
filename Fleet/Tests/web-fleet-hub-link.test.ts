@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { HUB_DOWN_HINT, hubControlHints } from '../Web/src/hubHooks.ts';
 import {
   CHECK_TIMEOUT_MS, HubUnreachable, RECOVERY_CHECK_MS, SILENCE_MS, hubReachable, installHubLink, isNoAnswerMessage, noAnswerMessage, onHubRecovered,
   type HubScope,
@@ -186,4 +187,69 @@ test('only the hub’s own sentences are cleared when it is back', () => {
   assert.equal(isNoAnswerMessage('Studio Mac did not answer.'), false);
   assert.equal(isNoAnswerMessage(''), false);
   assert.equal(isNoAnswerMessage(null), false);
+});
+
+/** A page whose tab can be hidden and shown, as the browser does with `visibilitychange`. */
+function tab(scope: HubScope) {
+  const listeners = new Set<() => void>();
+  const document = {
+    hidden: false,
+    addEventListener: (_: 'visibilitychange', listener: () => void) => { listeners.add(listener); },
+    removeEventListener: (_: 'visibilitychange', listener: () => void) => { listeners.delete(listener); },
+  };
+  scope.document = document;
+  return {
+    listeners,
+    show: async () => { document.hidden = false; for (const listener of [...listeners]) listener(); await new Promise(resolve => setImmediate(resolve)); },
+    hide: () => { document.hidden = true; for (const listener of [...listeners]) listener(); },
+  };
+}
+
+test('a hidden tab stops asking whether the hub is back, and asks once at once when it is shown', async t => {
+  const { scope, requests, timers, advance, up } = page();
+  const view = tab(scope);
+  const stop = installHubLink(scope);
+  let recovered = 0;
+  t.after(onHubRecovered(() => { recovered += 1; }));
+  up.value = false;
+  await assert.rejects(scope.fetch('/api/fleet'));
+  assert.equal(hubReachable.getSnapshot(), false);
+
+  view.hide();
+  requests.length = 0;
+  for (let round = 0; round < 3; round++) await advance(RECOVERY_CHECK_MS);
+  assert.deepEqual(requests, [], 'nothing is asked while the tab is hidden');
+  assert.equal(timers.size, 0, 'and nothing is waiting to ask');
+
+  up.value = true;
+  await view.show();
+  assert.deepEqual(requests, ['GET /healthz'], 'shown again, it asks once, without waiting for a timer');
+  assert.equal(hubReachable.getSnapshot(), true, 'so the notice is not older than the tab’s absence');
+  assert.equal(recovered, 1);
+  assert.equal(timers.size, 0);
+
+  stop();
+  assert.equal(view.listeners.size, 0, 'undoing the link leaves no listener behind');
+});
+
+test('a tab shown again after the hub went away says so at once, and goes on checking while it is visible', async t => {
+  const { scope, requests, timers, advance, up } = page();
+  const view = tab(scope);
+  t.after(installHubLink(scope));
+  view.hide();
+  up.value = false;
+  await view.show();
+  assert.deepEqual(requests, ['GET /healthz']);
+  assert.equal(hubReachable.getSnapshot(), false, 'a stale “connected” is corrected when the tab is shown');
+  assert.equal(timers.size, 1, 'and it checks again on its own while it is visible');
+  await advance(RECOVERY_CHECK_MS);
+  assert.deepEqual(requests, ['GET /healthz', 'GET /healthz']);
+});
+
+test('a button that needs the hub shows one explanation while the hub is down: why it is off, not its own tooltip too', () => {
+  const down = hubControlHints(true, false, 'Mark as favorite');
+  assert.deepEqual(down, { off: true, title: HUB_DOWN_HINT, tooltip: false });
+  assert.deepEqual(hubControlHints(true, true, 'Mark as favorite'), { off: false, title: 'Mark as favorite', tooltip: true });
+  assert.deepEqual(hubControlHints(false, false, 'Mark as favorite'), { off: false, title: 'Mark as favorite', tooltip: true }, 'a button that does not need the hub is not off');
+  assert.deepEqual(hubControlHints(undefined, false), { off: false, title: undefined, tooltip: true });
 });
