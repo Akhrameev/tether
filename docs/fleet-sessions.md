@@ -247,7 +247,11 @@ for browser permissions and the additional simulator setup.
 ### Members and the hub
 
 - **Who a member is.** When the browser needs a pairing, the hub asks the Mac for one on the
-  member's behalf. The Mac keeps an opaque member identifier and display name with the pairing.
+  member's behalf. The Mac opens a code only for a member the hub names and lists in the members
+  it sent last, refuses a request that names nobody, and keeps an opaque member identifier and
+  display name with the pairing. It keeps such a pairing in memory only: it ends when the Mac
+  leaves the hub or `tether serve` stops, and the fleet page pairs the browser again the next
+  time the member opens a device on that Mac.
   An individual account has its own browser keys, separate from other accounts on the same
   browser. Without accounts, everyone using one shared invitation is the same person to the Mac.
 - **The Mac trusts the hub** about who its members are: it cannot check that the browser behind
@@ -255,7 +259,8 @@ for browser permissions and the additional simulator setup.
   it, since the hub already decides who may reach the Mac at all.
 - **Removing an invite** ends the sessions of everyone who joined with it at once: the hub tells
   each Mac which members it still has whenever the fleet changes, and a Mac ends the sessions of
-  members no longer listed.
+  members no longer listed, forgets their pairings and disconnects their browsers. A member who
+  is let in again pairs anew the next time they open a device on that Mac.
 - **One grace period per fleet.** The hub sends its grace period (`--session-grace`) to each Mac
   when the Mac connects, and the Mac uses it instead of its own option. A Mac that is not joined
   uses `tether serve --session-grace`.
