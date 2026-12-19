@@ -108,8 +108,12 @@ Tether may offer more tools than this file lists.
   fingerprint, why there are no tailnet links when the Mac is on no tailnet, an SSH forward
   command, the code, when it expires and how many tries
   it takes. A tether serve link is reusable until the server stops or five attempts fail. A Mac app code pairs one browser and lasts 60 minutes by default. Calling again while it has time left
-  returns the same code, and the call is refused while another pairing code (such as one for the
-  iPhone app) is open. Only when the person asks for someone elsewhere to watch or drive a device.
+  returns the same code. The Mac app refuses the call while another of its own pairing codes (such
+  as one for the iPhone app) is open. The Mac app and tether serve both refuse it while a code a
+  fleet hub opened for a member in the last 20 seconds is unused, and replace one older than that.
+  The refusal holds the next code for the Mac for 20 seconds, so calling again every few seconds
+  opens one within about 20 seconds, even while hub members keep asking.
+  Only when the person asks for someone elsewhere to watch or drive a device.
 
 ## Looking
 
@@ -996,7 +1000,12 @@ On a Mac nobody sits at (a build machine, a CI runner) running Tether.app, a wor
    the certificate fingerprint on the browser's warning page against the printed one), and the
    browser pairs. A Mac app code lasts 60 minutes by default and pairs one browser. Running the
    command again before then prints the same code, and afterwards opens a new one. While another
-   pairing code is open (the iPhone app's pairing sheet), it is refused and that code stays.
+   of the Mac app's pairing codes is open (the iPhone app's pairing sheet), it is refused and that
+   code stays. On the Mac app and on `tether serve` alike, it is also refused while a code a
+   fleet hub opened for a member in the last 20 seconds is unused; a member's code older than
+   that is replaced. A refusal holds the next code for the Mac for 20 seconds, so running the
+   command again every few seconds opens one within about 20 seconds, even while hub members
+   keep asking.
 
 Without `--allow start_browser_pairing`, the person at the Mac is asked every time (a notification
 or the headless terminal). `tether remote browser` never starts Tether: it exits 3 when Tether is
