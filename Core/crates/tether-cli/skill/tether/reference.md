@@ -269,11 +269,13 @@ Tether may offer more tools than this file lists.
   tap or fill whose element is missing or disabled stops the run before it. A failed command
   (a wait that times out is one) stops the run with an error, and nothing is sent again. The
   result has one line per command that ran, the line it stopped at, and the screen with refs as
-  text, static text included. Use gone only for something known to disappear (a spinner, a
+  text, static text included. When the run came to a page and left it again, the result also
+  tells what that page showed then, without refs, before the screen it ends on. Use gone only for something known to disappear (a spinner, a
   sheet).
 - `run_goal`: `goal`* (what to do, in words; say what to report back, and name what a slow step
   ends on: the model may wait only for what the goal or a screen names), `app` (launched first),
-  `max_steps` (the most replies the model may write, 1 to 40, default 15), `device`. Listed only
+  `max_steps` (the most replies the model may write, 1 to 40, default 15), `save` (an absolute
+  path to write the commands of a goal that ends done to), `device`. Listed only
   when the person turned it on (Settings ▸ Agents in the app or on the browser page of
   `tether serve`, or `tether serve --run-goal`) and only for
   Claude Code, Codex and Gemini in Antigravity. Tether reads the screen and asks a small, fast
@@ -285,9 +287,14 @@ Tether may offer more tools than this file lists.
   failed or the model wrote nothing that could run twice), declined (the person declined an
   action) or model_error (the model's program failed or went quiet; nothing is sent again),
   then the answer, every command that ran by reply, and the screen with refs. Only done and handoff
-  are successes. Codex and Gemini should use it for a goal across screens they have not seen and
+  are successes. After done the result ends its log with the commands that ran as one text for
+  `run_steps`: the launch first, refs written as identifiers or labels, and a wait for the new
+  page wherever the model went on from a page a command had just opened. Give that text to
+  `run_steps` to do the same steps again without the model (it stops where a screen differs;
+  call `run_goal` again from there); it repeats the actions, not the answer: read that from its result, which tells each page the run passed and the screen it ends on. Codex and Gemini should use it for a goal across screens they have not seen and
   `run_steps` for actions they know; Claude Code drives the tools itself. The text of every screen
-  the model works on goes to that agent's vendor.
+  the model works on goes to that agent's vendor, and each reply counts against the person's plan
+  under that vendor's terms, so turning it on is the person's choice.
 
 ## Alerts on Apple devices and Android system permission dialogs
 
@@ -597,7 +604,7 @@ folder; its browser page is offered capture only with `tether serve --browser-ne
 | `tether builds [--scheme s] [--project p] [--since 7d] [--result r] [--limit n]` | `build_history` |
 | `tether batch <file.json \| ->` | `batch` |
 | `tether steps <file \| ->`, `tether steps --text <commands>` | `run_steps` |
-| `tether goal <goal> [--app a] [--max-steps n] [--agent claude-code\|codex\|antigravity]` | `run_goal` |
+| `tether goal <goal> [--app a] [--max-steps n] [--save file] [--agent claude-code\|codex\|antigravity]` | `run_goal` |
 | `tether ask <message> [--reason r]` | `request_user` |
 | `tether review request <message>`, `tether review [list] [--open-only] [--limit n]`, `tether review show [<id>] [--no-images]`, `tether review resolve <review-id> <note> <summary> [--needs-user] [--no-capture]`, `tether review save [--request-id id] [--outcome o] [--prompt p] [--title t] [--notes json]` | `request_review`, `list_reviews`, `get_review`, `resolve_note`, `save_review` |
 | `tether save-screenshot [file \| folder]` (kept on the Mac running Tether) | `save_screenshot` |

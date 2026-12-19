@@ -122,9 +122,34 @@ tether serve
   <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="一段录屏：Tether 的主窗口正在镜像一台运行示例订房应用的 iPhone 模拟器。智能体通过 tether 命令以文本形式读取登录界面，填写邮箱和密码，点按 Sign in，然后等待小屋的详情页出现。每一次调用都显示在镜像旁的 Agent 标签页中，镜像上方的横幅标明该智能体的名称。">
 </p>
 
-如需在自己的 Mac 上测量点击并确认结果的耗时，请参阅[点击计时测试夹具](Tools/TapTiming/README.md)（基线数据及 p95、
-Android 结果见 [Tools/TapTiming/README.md](Tools/TapTiming/README.md#recorded-baseline-revision-49ed3e1a) 与
-[PR #5](https://github.com/ldakhoa/tether/pull/5)）。
+#### 点击并确认结果需要多久？
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="Tools/TapTiming/tap-times-zh-CN-light.svg">
+    <img src="Tools/TapTiming/tap-times-zh-CN-dark.svg" width="900" alt="确认一次点击的中位耗时，按测试划分。ID 点击并确认新标签：Tether MCP (3018d1d3) 162.5 毫秒，WebDriverAgent 17.3.2 366.4 毫秒（慢 2.3 倍），Appium 4.1.0 375.4 毫秒（慢 2.3 倍），XcodeBuildMCP 2.7.0 1,758.3 毫秒（慢 10.8 倍）。元素引用点击并读取新界面：Tether MCP (3018d1d3) 227.9 毫秒，WebDriverAgent 17.3.2 417.8 毫秒（慢 1.8 倍），Appium 4.1.0 418.8 毫秒（慢 1.8 倍），XcodeBuildMCP 2.7.0 1,427.5 毫秒（慢 6.3 倍）。坐标点击并读取新界面：Tether MCP (3018d1d3) 215.9 毫秒，WebDriverAgent 17.3.2 427.6 毫秒（慢 2.0 倍），Appium 4.1.0 439.3 毫秒（慢 2.0 倍）。">
+  </picture>
+</p>
+
+每条为在 M5 Pro 上使用 iOS 27.0 的 iPhone 17 模拟器预热后 20 次点击的**中位耗时（毫秒）**，
+条后的倍数是该客户端与同一测试中 Tether 的耗时之比。应用记录下点击、且返回结果显示新标签时，
+才算一次确认的点击。ID 测试只确认新标签，另外两项测试读取完整界面。WebDriverAgent 和 Appium
+的空闲和动画等待时间设为零；使用默认等待设置时，每次点击要多花 268 到 282 毫秒。XcodeBuildMCP
+不能按标识符查找元素，因此它的 ID 测试时间包含一次界面读取；按元素引用点击时它使用按住 40 毫秒的
+`touch`，它也不支持按坐标点击。计时不包括会话启动和模型推理。
+
+Tether 的每次点击会按住 60 毫秒（开关需要这样才能响应），点击元素前还会向设备确认该点位上是哪个
+元素。为获取新的元素引用而先读取界面，会让一次点击多花约 80 毫秒。Tether 在一处较慢：在 Android 15
+模拟器上读取“设置”应用的界面需要 22.7 毫秒，Appium 为 19.8 毫秒。在 Android 上，通过元素引用点击并
+读取新界面需要 798.0 毫秒，没有其他客户端测得这一项。
+
+连续点击六次，每次都确认，最后读取完整界面，每种方式各测六轮：Tether 一次批处理为 **1.24 秒**，
+CLI 流式回放为 **1.23 秒**，WebDriverAgent 为 **2.26 秒**，Appium 为 **2.30 秒**，XcodeBuildMCP
+为 **8.54 秒**。嵌套视图和 WebKit 可能需要更多时间。[复现测试](Tools/TapTiming/README.md)，
+或在[基准测试](docs/benchmarks.md#one-confirmed-tap)（英文）中查看全部数字和 p95。
+
+智能体完成整个任务（包括模型思考）所需的时间见[智能体任务耗时](docs/benchmarks.md#agent-task-timings)（英文）：
+三种智能体在改进前后、使用 `run_steps` 以及使用 `run_goal` 时的对比，并附有并排运行的录屏。
 
 ### `tether` 命令
 

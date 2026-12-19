@@ -16,6 +16,11 @@
 //!   current screen, or is disabled.
 //!
 //! A command that fails stops the run with its error, and nothing is sent again.
+//!
+//! A run that a `wait`, a `launch` or a `back` carries across pages may come to a page and leave
+//! it again. Its caller never saw that page, so the result tells what it showed when the run left
+//! it, before the screen the run ends on. The page the run starts on is the one its commands
+//! were written from, and is not told again.
 
 use std::sync::Mutex;
 
@@ -85,6 +90,18 @@ pub(crate) struct StepRun<'a> {
     stop: Option<Stop>,
     /// Set when the person declined a command's approval.
     declined: bool,
+    /// The commands that ran, as another run can be given them: a ref, which names an element
+    /// of one snapshot only, is written as that element's identifier or label. `None` once a
+    /// command named an element by a ref that nothing else can stand for.
+    replay: Option<Vec<Command>>,
+    /// Whether the last command that ran left its page, and then an element of the page it
+    /// opened that the page before did not have, when one can be named: what a `wait` before
+    /// the next command would name.
+    left_page: Option<Option<Target>>,
+    /// Whether the run has left the page it started on.
+    arrived: bool,
+    /// The pages the run came to and left: the line that left each, and what it showed then.
+    passed: Vec<(usize, String)>,
 }
 
 /// A finished run, in parts, for a caller that reports it in its own words (`run_goal`).
@@ -103,6 +120,37 @@ pub(crate) struct Finished {
     /// The screen now, as a tree and as text with refs.
     pub screen: Option<UiElement>,
     pub screen_text: String,
+    /// The commands that ran, written so that another run can be given them (a ref as the
+    /// identifier or label of its element), or `None` when one of them cannot be.
+    pub replay: Option<Vec<Command>>,
+    /// Set when the last command that ran left its page: an element only the new page has, to
+    /// wait for before the commands of that page, when one can be named.
+    pub left_page: Option<Option<Target>>,
+    /// The pages the run came to and left: the line that left each, and what it showed then,
+    /// without refs.
+    pub passed: Vec<(usize, String)>,
+}
+
+impl Finished {
+    /// What `run_steps` returns: [`Finished::text`], with the pages the run came to and left
+    /// told between the commands and the screen it ends on.
+    fn text_with_pages(&self) -> String {
+        if self.passed.is_empty() {
+            return self.text.clone();
+        }
+        let mut text = self.report.join("\n");
+        if let Some(stop) = &self.stop {
+            text.push_str(&format!("\n{stop}"));
+        }
+        for (line, page) in &self.passed {
+            text.push_str(&format!(
+                "\n\nPage left by line {line}, as it was then (no refs: it is gone):\n{page}"
+            ));
+        }
+        text.push_str("\n\n");
+        text.push_str(&self.screen_text);
+        text.trim_start().to_owned()
+    }
 }
 
 impl<'a> StepRun<'a> {
@@ -155,6 +203,10 @@ impl<'a> StepRun<'a> {
             report: Vec::new(),
             stop: None,
             declined: false,
+            replay: Some(Vec::new()),
+            left_page: None,
+            arrived: false,
+            passed: Vec::new(),
         }
     }
 
@@ -192,6 +244,11 @@ impl<'a> StepRun<'a> {
                 }
             }
         }
+        // Written now: the refs are those of the screen the commands act on.
+        let portable: Option<Vec<Command>> = group
+            .iter()
+            .map(|line| self.portable(&line.command))
+            .collect();
         let numbers = span(group);
         let written = group
             .iter()
@@ -263,17 +320,40 @@ impl<'a> StepRun<'a> {
             _ => self.read_screen(true).await?,
         };
         let last = group.last().expect("a group has a line").number;
-        if let Some(before) = &self.screen
-            && !matches!(first.command, Command::Launch(_) | Command::Back)
-            && !names_the_next_page(&first.command)
-        {
+        let change = self.screen.as_ref().and_then(|before| {
             let scrolled = matches!(first.command, Command::Scroll { .. });
             let page = |tree| Page {
                 tree,
                 keyboard_top: navigation::keyboard_top(tree),
             };
-            self.moved = page_change(page(before), page(&tree), scrolled).map(|why| (last, why));
+            page_change(page(before), page(&tree), scrolled)
+        });
+        if change.is_some() {
+            // The caller wrote the commands from the first page; a later one it never saw.
+            if self.arrived
+                && let Some(before) = &self.screen
+            {
+                self.passed.push((last, ax_refs::page_text(before)));
+            }
+            self.arrived = true;
         }
+        // A `launch`, a `back` and a `wait` say themselves that another page follows.
+        if !matches!(first.command, Command::Launch(_) | Command::Back)
+            && !names_the_next_page(&first.command)
+        {
+            self.moved = change.map(|why| (last, why));
+        }
+        self.left_page = match (&self.moved, &self.screen) {
+            (Some(_), Some(before)) => Some(landmark(&tree, before)),
+            _ => None,
+        };
+        self.replay = match (self.replay.take(), portable) {
+            (Some(mut replay), Some(commands)) => {
+                replay.extend(commands);
+                Some(replay)
+            }
+            _ => None,
+        };
         self.screen = Some(tree);
         self.screen_text = Some(text);
         Ok(Flow::Continue)
@@ -290,13 +370,13 @@ impl<'a> StepRun<'a> {
         self.lines_run
     }
 
-    /// The result of the run: a line per command that ran, the stop line if it stopped, and the
-    /// screen now. `not_run` are the commands the caller did not hand over because the run
+    /// The result of the run: a line per command that ran, the stop line if it stopped, what
+    /// each page the run came to and left showed, and the screen now. `not_run` are the commands the caller did not hand over because the run
     /// stopped.
     pub(crate) async fn finish(self, not_run: &[Line]) -> Result<ToolOutput, ToolFailure> {
         let finished = self.conclude(not_run).await?;
         Ok(ToolOutput {
-            content: vec![Content::Text(finished.text)],
+            content: vec![Content::Text(finished.text_with_pages())],
             summary: Some(finished.summary),
             is_error: finished.failed,
         })
@@ -350,6 +430,9 @@ impl<'a> StepRun<'a> {
             stop: stop_line,
             screen: self.screen,
             screen_text,
+            replay: self.replay,
+            left_page: self.left_page,
+            passed: self.passed,
         })
     }
 
@@ -533,6 +616,44 @@ impl<'a> StepRun<'a> {
         ParsedCall::parse(tool, &arguments, &self.tools.host.paths.home)
     }
 
+    /// `command` as a later run can be given it: a ref becomes the identifier, or failing that
+    /// the label, that names the same element alone on the current screen.
+    fn portable(&self, command: &Command) -> Option<Command> {
+        let lasting = |target: &Target| match target {
+            Target::Ref(reference) => self.ref_as_target(reference),
+            other => Some(other.clone()),
+        };
+        Some(match command {
+            Command::Tap(target) => Command::Tap(lasting(target)?),
+            Command::Fill(target, text) => Command::Fill(lasting(target)?, text.clone()),
+            Command::Scroll {
+                direction,
+                until: Some(target),
+            } => Command::Scroll {
+                direction: *direction,
+                until: Some(lasting(target)?),
+            },
+            Command::Wait {
+                target,
+                value,
+                gone,
+            } => Command::Wait {
+                target: lasting(target)?,
+                value: value.clone(),
+                gone: *gone,
+            },
+            other => other.clone(),
+        })
+    }
+
+    fn ref_as_target(&self, reference: &str) -> Option<Target> {
+        let screen = self.screen.as_ref()?;
+        let refs = ax_refs::lock(&self.tools.host.ax_refs);
+        let state = refs.get(&self.device.id)?;
+        let element = state.locate(state.check(reference).ok()?, screen)?;
+        name_alone(element, screen)
+    }
+
     /// `wait_for` takes no ref: the identifier, or failing that the label, of the element the
     /// ref names on the current screen.
     fn ref_as_query(&self, reference: &str) -> Result<(&'static str, String), ToolFailure> {
@@ -561,6 +682,80 @@ impl<'a> StepRun<'a> {
 /// still runs only when its element is on that screen.
 fn names_the_next_page(command: &Command) -> bool {
     matches!(command, Command::Wait { gone: false, .. })
+}
+
+/// The elements `target` names in `screen`. A ref names an element of one snapshot, so none
+/// here.
+fn named<'a>(target: &Target, screen: &'a UiElement) -> Vec<&'a UiElement> {
+    match target {
+        Target::Identifier(identifier) => {
+            ui::matches(&ElementQuery::Identifier(identifier.clone()), screen)
+        }
+        Target::Label(label) => ui::matches(&ElementQuery::Label(label.clone()), screen),
+        Target::Ref(_) => Vec::new(),
+    }
+}
+
+/// Whether `target` names one element in view on `screen` and no other, and is read back as
+/// itself when written in a command (an identifier with a space in it is not).
+fn names_one(target: &Target, screen: &UiElement) -> bool {
+    let in_view = named(target, screen)
+        .into_iter()
+        .filter(|found| screen.frame.contains(found.center()))
+        .count();
+    let command = Command::Tap(target.clone());
+    in_view == 1 && super::super::step_text::parse_line(&command.to_string()) == Ok(Some(command))
+}
+
+fn text_of(value: &Option<String>) -> Option<String> {
+    value.clone().filter(|text| !text.trim().is_empty())
+}
+
+/// The identifier, or failing that the label, that names `element` and nothing else in view on
+/// `screen`.
+fn name_alone(element: &UiElement, screen: &UiElement) -> Option<Target> {
+    let fits = |target: &Target| names_one(target, screen);
+    text_of(&element.identifier)
+        .map(Target::Identifier)
+        .filter(&fits)
+        .or_else(|| text_of(&element.label).map(Target::Label).filter(&fits))
+}
+
+/// The most characters of a title that [`landmark`] takes for a page's name.
+const LONGEST_TITLE: usize = 40;
+
+/// What names the page `screen` is and that `before`, the page left for it, did not have: its
+/// title (of at most [`LONGEST_TITLE`] characters), failing that an element in view with an identifier, failing that a button or heading
+/// in view whose label holds no digit (a label with one is more often data than a name).
+fn landmark(screen: &UiElement, before: &UiElement) -> Option<Target> {
+    let fits = |target: &Target| names_one(target, screen) && named(target, before).is_empty();
+    // The shortest first: a heading a paragraph long is text, and changes sooner than a name.
+    let mut titles = ax_refs::new_titles(before, screen);
+    titles.retain(|title| title.chars().count() <= LONGEST_TITLE);
+    titles.sort_by_key(|title| title.chars().count());
+    let title = titles.into_iter().map(Target::Label).find(&fits);
+    if title.is_some() {
+        return title;
+    }
+    let in_view: Vec<&UiElement> = screen
+        .flattened()
+        .into_iter()
+        .filter(|element| screen.frame.contains(element.center()))
+        .collect();
+    let identifier = in_view
+        .iter()
+        .filter_map(|element| text_of(&element.identifier))
+        .map(Target::Identifier)
+        .find(&fits);
+    identifier.or_else(|| {
+        in_view
+            .iter()
+            .filter(|element| matches!(ui::role_key(&element.role).as_str(), "button" | "heading"))
+            .filter_map(|element| text_of(&element.label))
+            .filter(|label| !label.chars().any(|c| c.is_ascii_digit()))
+            .map(Target::Label)
+            .find(&fits)
+    })
 }
 
 fn target_field(target: &Target) -> (&'static str, &str) {

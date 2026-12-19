@@ -257,6 +257,11 @@ fill #cardholder "Someone Example"'
 Add `wait` only when the next screen takes time to appear, and `wait <target> gone` only for
 something known to disappear, such as a spinner or a sheet.
 
+A run that crosses pages this way may come to a page and leave it again. The result then also
+tells what that page showed when the run left it (its elements, without refs, because nothing
+can act on them any more), between the commands and the screen the run ends on, so a value on
+a page along the way can still be read. The page the run starts on is not told again.
+
 ### Handing a goal to a model
 
 `tether goal` (the `run_goal` tool) takes a goal in words instead of commands. Tether reads the
@@ -275,6 +280,26 @@ The result starts with a status (`done`, `handoff`, `step_limit`, `failed`, `dec
 take more than five minutes. The model's `wait` commands run only for something the goal names or
 a screen has shown it, so name in the goal what a slow step ends on ("until Paid shows").
 
+A goal that ends `done` also returns the commands that reached it as one text for `tether steps`,
+and `--save <file>` writes that text to a file, so the same steps can be done again without a
+model:
+
+```sh
+tether goal "Sign in as someone@example.com with password example-password and open Trips" \
+  --app com.example.app --save flows/sign-in.steps
+tether steps flows/sign-in.steps
+```
+
+The file holds the commands as they ran, whatever they typed included, with the app's launch
+first and a `wait` for the new page's title (or another element only it has) wherever the model
+went on from a page a command had just opened, to another app included. A ref is written as its
+element's identifier or label. `tether steps` stops, without an error, where a screen is not
+what it was that time; hand the goal to the model again from there. It repeats the actions,
+not the answer: read what the model reported from the result of `tether steps`, which tells
+what each page the run passed showed and returns the screen it ends on. Nothing is written for a
+goal that ended another way, or when a command named its element by a ref that no identifier or
+label stands for.
+
 It is off until the person turns it on: in the Mac app, Settings ▸ Agents ▸ Goals ▸ "Let Agents
 Hand Goals to a Model"; with `tether serve`, the same switch in the paired browser page's Settings ▸
 Agents, or `tether serve --run-goal` to start with it on. Both list Claude Code, Codex and
@@ -285,11 +310,17 @@ signed in with, as a plain text model with no tools, no MCP servers and none of 
 settings, in an empty folder. The text of each screen the model works on goes to that agent's
 vendor as part of the person's use of it.
 
+That use is the person's own. Each reply of the model counts against the limits of their plan
+with that vendor, and the vendor's terms for its program decide whether another tool may run it
+this way. The terms differ from one vendor to the next and change, and Tether cannot check them:
+read the ones for the agents you use before turning the setting on. `run_steps` and
+`tether steps` start no model and no vendor program, so none of this applies to them.
+
 | Agent | Program | Model |
 | --- | --- | --- |
 | Claude Code | `claude` | Haiku, medium effort |
 | Codex | `codex` | Codex's small model, medium effort |
-| Gemini in Antigravity | `antigravity` | Gemini's small, fast model |
+| Gemini in Antigravity | `agy` (or `antigravity`, as some installs name it) | Gemini's small, fast model |
 
 An MCP client is recognised by the name it gives when it connects, and any other agent is not
 offered the tool. `tether goal` uses Claude Code's model when Claude Code runs it; from Codex or
@@ -304,7 +335,7 @@ and is read again for every goal:
 ```json
 {
   "codex": {"model": "a-model-name", "effort": "low"},
-  "antigravity": {"program": "/Users/someone/bin/antigravity"}
+  "antigravity": {"program": "/Users/someone/bin/agy"}
 }
 ```
 

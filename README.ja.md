@@ -136,10 +136,39 @@ tether serve
   <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="サンプルの宿泊予約アプリを実行している iPhone シミュレータをミラーリングしている Tether のメインウインドウの録画。エージェントが tether コマンドを通じてサインイン画面をテキストとして読み取り、メールアドレスとパスワードを入力して Sign in をタップし、キャビンの詳細画面が表示されるのを待ちます。各呼び出しはミラーの隣の Agent タブに表示され、ミラー上のバナーにはエージェントの名前が示されます。">
 </p>
 
-手元の Mac でタップ確認までの所要時間を測定するには、[タップ計測フィクスチャ](Tools/TapTiming/README.md)を参照して
-ください（ベースラインの測定値と p95・Android の結果は
-[Tools/TapTiming/README.md](Tools/TapTiming/README.md#recorded-baseline-revision-49ed3e1a) および
-[PR #5](https://github.com/ldakhoa/tether/pull/5) にまとめています）。
+#### タップして結果を確認するまでの時間
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="Tools/TapTiming/tap-times-ja-light.svg">
+    <img src="Tools/TapTiming/tap-times-ja-dark.svg" width="900" alt="確認済みタップ 1 回の所要時間の中央値（テスト別）。ID 指定とラベル確認：Tether MCP (3018d1d3) 162.5 ミリ秒、WebDriverAgent 17.3.2 366.4 ミリ秒（2.3 倍遅い）、Appium 4.1.0 375.4 ミリ秒（2.3 倍遅い）、XcodeBuildMCP 2.7.0 1,758.3 ミリ秒（10.8 倍遅い）。参照指定と画面取得：Tether MCP (3018d1d3) 227.9 ミリ秒、WebDriverAgent 17.3.2 417.8 ミリ秒（1.8 倍遅い）、Appium 4.1.0 418.8 ミリ秒（1.8 倍遅い）、XcodeBuildMCP 2.7.0 1,427.5 ミリ秒（6.3 倍遅い）。座標指定と画面取得：Tether MCP (3018d1d3) 215.9 ミリ秒、WebDriverAgent 17.3.2 427.6 ミリ秒（2.0 倍遅い）、Appium 4.1.0 439.3 ミリ秒（2.0 倍遅い）。">
+  </picture>
+</p>
+
+各バーは M5 Pro 上の iPhone 17 シミュレータ（iOS 27.0）でウォームアップ後に 20 回タップした
+**中央値（ミリ秒）**で、バーの後ろの倍率は同じテストでの Tether との所要時間の比です。アプリが
+タップを記録し、応答に新しいラベルが含まれたときに、確認済みのタップとして数えます。ID 指定では
+新しいラベルだけを確認し、ほかの 2 項目では画面全体を取得します。WebDriverAgent と Appium は
+アイドル待ちとアニメーション待ちをゼロにしました。既定の待機設定では、タップ 1 回に 268〜282
+ミリ秒多くかかりました。XcodeBuildMCP は識別子で要素を探せないため、ID 指定の時間には画面の取得が
+1 回含まれます。参照指定では 40 ミリ秒押し続ける `touch` を使い、座標を指定したタップはできません。
+セッションの開始とモデルの推論は含みません。
+
+Tether のタップは 60 ミリ秒押し続け（スイッチが反応するために必要です）、要素をタップする前に
+その位置に何があるかをデバイスに確認します。新しい参照を得るために先に画面を取得すると、タップ
+1 回あたり約 80 ミリ秒増えます。Tether が遅いのは 1 か所です。Android 15 エミュレータで「設定」
+アプリの画面を取得するのに 22.7 ミリ秒かかり、Appium は 19.8 ミリ秒でした。Android で参照を使った
+タップから画面取得までは 798.0 ミリ秒で、ほかのクライアントはこの項目を測定していません。
+
+6 回のタップをそれぞれ確認し、最後に画面全体を取得しました。各 6 試行の中央値は、Tether の
+バッチ 1 回で **1.24 秒**、CLI のストリーミング再生で **1.23 秒**、WebDriverAgent で **2.26 秒**、
+Appium で **2.30 秒**、XcodeBuildMCP で **8.54 秒**でした。入れ子のビューや WebKit ではさらに
+時間がかかることがあります。[テストの再現方法](Tools/TapTiming/README.md)と、p95 を含むすべての
+数値は[ベンチマーク](docs/benchmarks.md#one-confirmed-tap)（英語）をご覧ください。
+
+モデルの思考時間を含め、エージェントがタスク全体を終えるまでの時間は
+[エージェントのタスク所要時間](docs/benchmarks.md#agent-task-timings)（英語）にまとめています。3 種類のエージェントについて、
+改善の前後、`run_steps` を使った場合、`run_goal` を使った場合を比較し、並べて実行した録画も載せています。
 
 ### `tether` コマンド
 

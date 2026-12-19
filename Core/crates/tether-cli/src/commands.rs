@@ -3380,6 +3380,8 @@ fn run_goal(p: &Parsed) -> Built {
         }
         args.insert("max_steps".into(), json!(steps));
     }
+    let save = p.value("save").map(absolute);
+    set_text(&mut args, "save", save.as_deref());
     plan("run_goal", args)
 }
 
@@ -5451,7 +5453,7 @@ Ids are the numbers tree prints; leave out the # in a shell, where it starts a c
             "The commands themselves, one per line, instead of a file.",
         )],
         max_positionals: 1,
-        notes: "Commands: tap <target>, fill <target> \"<text>\", type \"<text>\", back, hide_keyboard, scroll <down|up|left|right> [until <target>], wait <target> [value \"<text>\"] [gone], alert <accept|dismiss|\"label\">, launch \"<app>\". A target is #identifier, @eN or a \"label\". Every line is read before any runs. The run stops when a command leaves the page, or the next tap or fill finds its element missing or disabled; a failed command stops it. Prints a line per command and the screen with refs.",
+        notes: "Commands: tap <target>, fill <target> \"<text>\", type \"<text>\", back, hide_keyboard, scroll <down|up|left|right> [until <target>], wait <target> [value \"<text>\"] [gone], alert <accept|dismiss|\"label\">, launch \"<app>\". A target is #identifier, @eN or a \"label\". Every line is read before any runs. The run stops when a command leaves the page, or the next tap or fill finds its element missing or disabled; a failed command stops it. Prints a line per command, what any page the run came to and left showed, and the screen it ends on with refs.",
         example: "tether steps --text 'fill #email \"someone@example.com\"\ntap \"Sign In\"'\n  tether steps login.txt",
         build: run_steps,
     },
@@ -5459,13 +5461,18 @@ Ids are the numbers tree prints; leave out the # in a shell, where it starts a c
         name: "goal",
         group: Group::Touch,
         summary: "Hand a goal in words to a small model that drives the device toward it.",
-        usage: "<goal> [--app <app>] [--max-steps <n>] [--agent <agent>]",
+        usage: "<goal> [--app <app>] [--max-steps <n>] [--save <file>] [--agent <agent>]",
         options: &[
             Opt::value("app", "app", "Launch this app (bundle id or name) first."),
             Opt::value(
                 "max-steps",
                 "n",
                 "The most replies the model may write, 1 to 40. Default 15.",
+            ),
+            Opt::value(
+                "save",
+                "file",
+                "Write the commands that reached the goal to this file, for tether steps to run again without the model.",
             ),
             Opt::value(
                 "agent",
@@ -8185,6 +8192,16 @@ mod tests {
             &["goal", "Open Trips", "--agent", "codex"],
             "run_goal",
             json!({"goal": "Open Trips"}),
+        );
+        maps(
+            &[
+                "goal",
+                "Open Trips",
+                "--save",
+                "/Users/someone/flows/trips.steps",
+            ],
+            "run_goal",
+            json!({"goal": "Open Trips", "save": "/Users/someone/flows/trips.steps"}),
         );
         assert!(refused("goal", &[]).starts_with("missing goal"));
         assert!(refused("goal", &["Open", "--max-steps", "41"]).contains("between 1 and 40"));

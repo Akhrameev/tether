@@ -134,10 +134,38 @@ See [Standalone CLI and browser UI without the Mac app](#standalone-cli-and-brow
   <img src="App/Screenshots/agent-sign-in.webp" width="900" alt="A recording of Tether's main window mirroring an iPhone simulator that runs a sample cabin-booking app. An agent working through the tether command reads the sign-in screen as text, fills in the email and password, taps Sign in and waits for the cabin's listing. Each call appears in the Agent tab beside the mirror, and a banner over the mirror names the agent.">
 </p>
 
-To measure confirmed tap latency on your own Mac, see the
-[tap timing fixture](Tools/TapTiming/README.md) (recorded baseline measurements and p95/Android
-results are in [Tools/TapTiming/README.md](Tools/TapTiming/README.md#recorded-baseline-revision-49ed3e1a)
-and [PR #5](https://github.com/ldakhoa/tether/pull/5)).
+#### How long does a confirmed tap take?
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="Tools/TapTiming/tap-times-light.svg">
+    <img src="Tools/TapTiming/tap-times-dark.svg" width="900" alt="Median time of a confirmed tap, by test. ID + new label: Tether MCP (3018d1d3) 162.5 ms, WebDriverAgent 17.3.2 366.4 ms (2.3× slower), Appium 4.1.0 375.4 ms (2.3× slower), XcodeBuildMCP 2.7.0 1,758.3 ms (10.8× slower). Ref + updated screen: Tether MCP (3018d1d3) 227.9 ms, WebDriverAgent 17.3.2 417.8 ms (1.8× slower), Appium 4.1.0 418.8 ms (1.8× slower), XcodeBuildMCP 2.7.0 1,427.5 ms (6.3× slower). Coordinates + updated screen: Tether MCP (3018d1d3) 215.9 ms, WebDriverAgent 17.3.2 427.6 ms (2.0× slower), Appium 4.1.0 439.3 ms (2.0× slower).">
+  </picture>
+</p>
+
+Each bar shows the **median in ms** of 20 warm taps on a flat UIKit screen, on an iPhone 17
+Simulator, iOS 27.0, M5 Pro, and the note after it compares the client with Tether in the same test.
+A tap counts once the app has recorded it and the answer shows the new label. The ID test checks
+just the label; the other tests request the whole screen. WebDriverAgent and Appium used zero idle
+and animation waits; with their default waits, each tap took 268 to 282 ms longer. XcodeBuildMCP has
+no lookup by identifier, so its ID time includes a read of the screen. On a ref it used `touch` with
+a 40 ms hold, and it has no tap at a point. Timings exclude session setup and model inference.
+
+A tap in Tether holds the finger for 60 ms, which a switch needs, and asks the device what lies
+under the point before it touches an element. Reading the screen first for a fresh ref adds about
+80 ms to a tap. Tether is slower in one place: on an Android 15 emulator, reading the Settings app
+took 22.7 ms against 19.8 ms in Appium. On Android, a ref tap with the updated screen took
+798.0 ms, and no other client was timed on it.
+
+Six taps in a row, each one confirmed and the whole screen read after the last, took **1.24 s** in
+one Tether batch, **1.23 s** with streaming CLI replay, **2.26 s** in WebDriverAgent, **2.30 s** in
+Appium and **8.54 s** in XcodeBuildMCP (six runs each). Nested views and WebKit can require more
+work. [Reproduce the test](Tools/TapTiming/README.md), or see every number with its p95 in
+[Benchmarks](docs/benchmarks.md#one-confirmed-tap).
+
+How long a whole task takes an agent, with the model's thinking, is in
+[Agent task timings](docs/benchmarks.md#agent-task-timings): three agents before and after, with
+`run_steps` and with `run_goal`, and a recording of the runs side by side.
 
 ### The `tether` command
 
@@ -451,6 +479,9 @@ machine.
   pipelines, MCP server, Tether Fleet and build flow.
 - [The `tether` command](docs/cli.md): more commands, exit statuses, approvals in a terminal and
   use from another machine.
+- [Benchmarks](docs/benchmarks.md): one confirmed tap against WebDriverAgent, Appium and
+  XcodeBuildMCP, and how long whole tasks take three agents, before and after, with `run_steps`
+  and with `run_goal`.
 - [Devices: what works where](docs/devices.md): the full table, real devices, managing simulators
   and emulators, and iPhone Duo.
 - [Inspecting views and web pages](docs/inspecting.md): the View Inspector, the Web Inspector and
