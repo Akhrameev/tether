@@ -75,7 +75,7 @@ rust() {
 
 middleware() {
     need node "install Node.js 20.19 or later" || return 1
-    node --test Tools/tether-middleware/test/
+    (cd Tools/tether-middleware && node --test)
 }
 
 run "Nothing private in the tracked files" nothing_private
