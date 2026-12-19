@@ -98,6 +98,50 @@ requests. Set `TETHER_TEST_IOS` and `TETHER_TEST_ANDROID_API` to select installe
 that a dedicated guest stays alive with worker heartbeats and exits when they stop.
 Each check cleans up only the simulator or emulator it creates.
 
+## Layout
+
+- `App/`: the macOS app (SwiftUI, Swift 6 with complete strict concurrency, macOS 26). `Sources/`,
+  `Tests/` (the app's unit and snapshot tests), `Scripts/` (`snapshot.sh` renders one window of the
+  demo app to a PNG, `screenshots.sh` retakes the whole set), `DemoScreens/` (pictures of the
+  Lakeside sample app, `Tools/LakesideDemo`, that the demo's devices show, and the accessibility
+  elements on them), `Screenshots/` (demo-mode images, whose devices all show Lakeside, and
+  `agent-sign-in.webp`, the recording `Tools/LakesideDemo/record.sh` makes of a simulator
+  created for it; `README.md` shows them and the landing page shows crops of them).
+- `Packages/`: Swift packages the app links, one per concern: `TetherCore` (device model, sessions,
+  identity), `TetherSimulator`, `TetherAndroid`, `TetherPhysical` (real devices and the input
+  driver), `TetherAgent` (the bridge to the Rust core), `TetherInspector` (the inspector column),
+  `TetherWebInspector`, `TetherTheme`, `TetherRecording`, `TetherRemote`, `TetherDiagnostics`,
+  `TetherPrompts`, `TetherLookin`, `TetherViewInspector` (the View Inspector window, over
+  `TetherLookin`, `TetherViewProbe` or a device's accessibility elements), `TetherViewProbe` (the
+  library inserted into a simulator app relaunched for inspection, built by
+  `Scripts/build-view-probe.sh`, and its client).
+- `Core/`: the Rust workspace. `tether-core` (tools, approvals, MCP logic), `tether-mcp`,
+  `tether-cli` (the `tether` command and its agent skill), `tether-ffi` (UniFFI bindings for
+  `TetherAgent`), `tether-remote` and `tether-remote-ffi` (the protocol shared with the iOS app),
+  `tether-net` (the HTTP and HTTPS capture proxy), `tether-hub` (the self-hosted fleet hub, which
+  builds for Linux too and must not depend on `tether-core`) and `tether-hub-link` (its protocol
+  and the Mac's connector), `uniffi-bindgen-swift` (writes the bindings at build time).
+  `Core/README.md` says how the pieces fit.
+- `iOS/`: the iOS companion app (`TetherMobile`), with its own Tuist project and UI tests.
+- `docs/`: the guides `README.md` links to, one per area (`cli.md`, `devices.md`,
+  `inspecting.md`, `remote.md`, `standalone.md`), and `fleet.md` with its `fleet-*.md` pages for
+  the fleet hub.
+- `Tools/`: `make-icon.swift` draws the app icon (the iOS variant goes to `Design/AppIcon/`);
+  `AutomationBench` checks and times the MCP server on many kinds of apps, against each app's own
+  event log, and `TapTiming` does one confirmed tap;
+  `objc-probe` dumps the private framework classes Tether drives, to check after an Xcode update;
+  `tether-distribution` packages the standalone CLI and browser page for Homebrew and npm;
+  `tether-middleware` mounts the browser page on a development server.
+- `Project.swift`, `Tuist.swift`: the Tuist project. Generated `.xcodeproj`/`.xcworkspace` files are
+  not committed.
+- `Makefile`: the commands for building, running and checking (`make` lists them), over the
+  scripts below.
+- `Scripts/`: build, release and resource-limiting helpers (how they are used is in
+  [CLAUDE.md](CLAUDE.md#building-and-checking)). `Scripts/lib/` holds what the build scripts share.
+
+The landing page is not here: it has its own repository, `tether-site` (static HTML, CSS and
+JavaScript with no build step and no third-party requests).
+
 ## Sending a change
 
 Open a pull request against `main`. Before you do:

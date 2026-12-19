@@ -10,47 +10,15 @@ the current state, open work and the rules for this machine.
 
 ## Layout
 
-- `App/`: the macOS app (SwiftUI, Swift 6 with complete strict concurrency, macOS 26). `Sources/`,
-  `Tests/` (the app's unit and snapshot tests), `Scripts/` (`snapshot.sh` renders one window of the
-  demo app to a PNG, `screenshots.sh` retakes the whole set), `DemoScreens/` (pictures of the
-  Lakeside sample app, `Tools/LakesideDemo`, that the demo's devices show, and the accessibility
-  elements on them), `Screenshots/` (demo-mode images, whose devices all show Lakeside, and
-  `agent-sign-in.webp`, the recording `Tools/LakesideDemo/record.sh` makes of a simulator
-  created for it; `README.md` shows them and the landing page shows crops of them).
-- `Packages/`: Swift packages the app links, one per concern: `TetherCore` (device model, sessions,
-  identity), `TetherSimulator`, `TetherAndroid`, `TetherPhysical` (real devices and the input
-  driver), `TetherAgent` (the bridge to the Rust core), `TetherInspector` (the inspector column),
-  `TetherWebInspector`, `TetherTheme`, `TetherRecording`, `TetherRemote`, `TetherDiagnostics`,
-  `TetherPrompts`, `TetherLookin`, `TetherViewInspector` (the View Inspector window, over
-  `TetherLookin`, `TetherViewProbe` or a device's accessibility elements), `TetherViewProbe` (the
-  library inserted into a simulator app relaunched for inspection, built by
-  `Scripts/build-view-probe.sh`, and its client).
-- `Core/`: the Rust workspace. `tether-core` (tools, approvals, MCP logic), `tether-mcp`,
-  `tether-cli` (the `tether` command and its agent skill), `tether-ffi` (UniFFI bindings for
-  `TetherAgent`), `tether-remote` and `tether-remote-ffi` (the protocol shared with the iOS app),
-  `tether-net` (the HTTP and HTTPS capture proxy), `tether-hub` (the self-hosted fleet hub, which
-  builds for Linux too and must not depend on `tether-core`) and `tether-hub-link` (its protocol
-  and the Mac's connector), `uniffi-bindgen-swift` (writes the bindings at build time).
-  `Core/README.md` says how the pieces fit.
-- `iOS/`: the iOS companion app (`TetherMobile`), with its own Tuist project and UI tests.
-- `docs/`: the guides `README.md` links to, one per area (`cli.md`, `devices.md`,
-  `inspecting.md`, `remote.md`, `standalone.md`), and `fleet.md` with its `fleet-*.md` pages for
-  the fleet hub.
-- `Tools/`: `make-icon.swift` draws the app icon (the iOS variant goes to `Design/AppIcon/`);
-  `AutomationBench` checks and times the MCP server on many kinds of apps, against each app's own
-  event log, and `TapTiming` does one confirmed tap;
-  `objc-probe` dumps the private framework classes Tether drives, to check after an Xcode update;
-  `tether-distribution` packages the standalone CLI and browser page for Homebrew and npm;
-  `tether-middleware` mounts the browser page on a development server.
-- `Project.swift`, `Tuist.swift`: the Tuist project. Generated `.xcodeproj`/`.xcworkspace` files are
-  not committed.
-- `Makefile`: the commands for building, running and checking (`make` lists them), over the
-  scripts below.
-- `Scripts/`: build, release and resource-limiting helpers (see below). `Scripts/lib/` holds what
-  the build scripts share.
+[CONTRIBUTING.md](CONTRIBUTING.md#layout) says what each folder, package and crate holds. What the
+tree does not show:
 
-The landing page is not here: it has its own repository, `tether-site` (static HTML, CSS and
-JavaScript with no build step and no third-party requests).
+- Generated `.xcodeproj`/`.xcworkspace` files are not committed; `make generate` writes them.
+- `tether-hub`, the fleet hub, builds for Linux too and must not depend on `tether-core`.
+- The landing page has its own repository, `tether-site` (static HTML, CSS and JavaScript with no
+  build step and no third-party requests).
+- Every device pictured in `App/Screenshots/` and `App/DemoScreens/` shows Lakeside, the sample
+  app in `Tools/LakesideDemo`, never a real device.
 
 ## Building and checking
 
@@ -59,7 +27,7 @@ a Mac of your own the wrappers cost nothing.
 
 - Wrap every build and test run in `Scripts/heavy.sh` (one at a time, low priority). Cap jobs at
   8 (`-j 8`, `-jobs 8`) and never use `swift test --parallel`. Do not wrap anything long-running
-  (the app, a server, a log stream).
+  (the app, a server, a log stream): it would hold the lock and stop everyone else.
 - Boot simulators only through `Scripts/with-simulator.sh <udid>[,<udid>...] <command>`. It accepts
   only devices named `TetherTest-...`; create your own and delete only the UDIDs you created. Take
   the simulator slot first, then `heavy.sh`. A session runs alone; with `--shared` first, two run
