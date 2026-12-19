@@ -57,7 +57,7 @@ Scripts/heavy.sh xcodebuild -jobs 8 -workspace Tether.xcworkspace -scheme Tether
 
 `Scripts/check.sh` is the part of those checks that needs neither Xcode nor a device: nothing
 private in the tracked files, the Rust workspace and the development server middleware. CI runs it
-on every pull request.
+on every pull request, and a cloud Claude session cannot finish until it passes.
 
 Build the bindings (`build-core.sh`, `build-remote-core.sh`) before `tuist generate` in a clean
 checkout. Check test counts against what you expect: a pass with fewer tests than before usually
@@ -84,6 +84,26 @@ means something was not rebuilt.
   actions.
 - Never write the Mac clipboard or a simulator's pasteboard (the simulator syncs it to the Mac).
 - Never touch simulators, emulators or devices you did not create.
+
+## What Claude Code refuses
+
+An instruction can be forgotten in a long session, so `.claude/settings.json` turns the rules
+that must never be broken into refusals:
+
+- Commands that throw away uncommitted work (`git reset --hard`, `git checkout -- <path>`,
+  `git restore`, `git clean`, `git stash drop`): the checkout is shared, and another session's
+  uncommitted work cannot be brought back. To unstage a path, use `git reset -- <path>`.
+- Staging everything (`git add -A`, `git add .`, `git add -u`, `git commit -a`), which would
+  commit another session's work. Name the paths.
+- `pbcopy` and `xcrun simctl pbcopy`, which write the clipboard of the person at the Mac.
+- `xcrun simctl boot`, and `erase`, `delete` or `shutdown` with `all`: simulators are booted
+  through `Scripts/with-simulator.sh`, and other people's are left alone.
+- A build or test that is not wrapped in `Scripts/heavy.sh` (`.claude/hooks/require-heavy.pl`).
+- Edits to `.claude/settings.json`, `.claude/hooks/` and `Scripts/check.sh`, because they decide
+  what passes. The owner changes those.
+
+The refusals match the text of a command, so they catch a slip and not every way of doing the
+same thing. The rule still holds for a command they miss.
 
 ## Writing code
 

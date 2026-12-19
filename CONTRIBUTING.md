@@ -139,6 +139,9 @@ Each check cleans up only the simulator or emulator it creates.
 - `Scripts/`: build, release and resource-limiting helpers (how they are used is in
   [CLAUDE.md](CLAUDE.md#building-and-checking)), and `check.sh`, the checks CI runs on every pull
   request. `Scripts/lib/` holds what the build scripts share.
+- `.claude/`: Claude Code's settings for this repository (what it refuses, and its hooks) and the
+  `verify` skill, which runs a change the way someone would use it. `REVIEW.md` tells a reviewer,
+  human or Claude, what matters most here.
 
 The landing page is not here: it has its own repository, `tether-site` (static HTML, CSS and
 JavaScript with no build step and no third-party requests).
