@@ -112,10 +112,11 @@ See [Standalone CLI and browser UI without the Mac app](#standalone-cli-and-brow
   taps by label or identifier instead of guessing pixels, and waits for elements instead of sleeping
   (`wait_for`). Exact labels and identifiers resolve locally; on standalone Macs, an optional
   [Jev tap router](Core/README.md#tap-routing) (off by default) can match a single intent to a
-  visible button on iOS simulators. An agent fills forms, runs a batch of steps, builds and runs a
-  project, reads logs and crash reports, captures network traffic, inspects web views and live UIKit
-  views, feeds an image, a video or a Mac camera to a simulator's camera, folds an iPhone Duo, and
-  sets location, language and device settings. The
+  visible button on iOS simulators. An agent fills forms, runs a batch of steps, hands a goal in
+  words to a small model of its own once you allow it in Settings or on the browser page, builds
+  and runs a project, reads logs and crash reports, captures network traffic, inspects web views
+  and live UIKit views, feeds an image, a video or a Mac camera to a simulator's camera, folds an
+  iPhone Duo, and sets location, language and device settings. The
   [tool reference](Core/crates/tether-cli/skill/tether/reference.md) lists every tool.
 - **You stay in charge.** The server is off until you turn it on, and it listens on a Unix socket
   on your Mac, not on the network. Installing or removing an app, deleting a simulator, opening a
@@ -415,7 +416,8 @@ sheet swallows typed passwords.
 Without the Mac app, point the agent at the standalone `tether-mcp` instead; see
 [Tether without the Mac app](docs/standalone.md#4-connect-an-mcp-agent-without-tetherapp). Tether
 is also in the MCP Registry and installs as a Claude Code plugin
-(`claude plugin install tether --marketplace ldakhoa/tether`); both run the npm package, see
+(`claude plugin install tether --marketplace ldakhoa/tether`), which adds an agent that drives a
+device on a small, fast model; both run the npm package, see
 [the plugin directories and the MCP Registry](docs/standalone.md#from-the-plugin-directories-and-the-mcp-registry).
 
 ## Standalone CLI and browser UI without the Mac app

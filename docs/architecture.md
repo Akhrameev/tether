@@ -115,8 +115,10 @@ Swift ([`TetherIdentity`](../Packages/TetherCore/Sources/TetherCore/Tether.swift
 - **[`DeviceRegistry`](../Packages/TetherCore/Sources/TetherCore/DeviceRegistry.swift)** (Swift `actor`) merges all backends into one `deviceUpdates()` stream. It keeps **one shared `DeviceSession` per booted device**. The Mac window, browser stream, recorder, and MCP tools all use that session. When a device stops or changes control mode, the registry closes the session and sends `sessionClosings()` so active streams open a new one.
   Inventory queries run across backends concurrently, in the background during daemon setup.
   Overlapping callers share the current scan. Each backend retains its last good list on error.
-  A failed Apple lock check leaves the state unknown and suppresses repeated listing probes for
-  five seconds. A transport change or disconnect clears it. Direct checks still retry.
+  A listing shows the last known lock state of a real iPhone or iPad and asks again behind it when
+  the answer is over thirty seconds old (five after a failed check); a changed answer lists again.
+  It waits only for devices it knows nothing about, one second in all. A transport change or
+  disconnect clears the state. Opening a device always has a recent answer.
 - **[`DeviceSession`](../Packages/TetherCore/Sources/TetherCore/DeviceSession.swift)** connects to one booted device. `DeviceCapabilities` lists what the device supports (mirror, touch, keys, buttons, Digital Crown, UI tree, fold, snapshots, camera, proxy route). The session gives access to `display`, `activeDisplayUpdates()`, orientation and posture updates, input calls, `uiTree()`, apps, logs, settings, and location.
 - **[`DeviceDisplay` and `DisplayFrame`](../Packages/TetherCore/Sources/TetherCore/Display.swift)** move video without pixel copies. Each `DisplayFrame` holds a GPU-backed `IOSurface` and a monotonic `sequence: UInt64`. `frames()` uses a [`Broadcaster`](../Packages/TetherCore/Sources/TetherCore/Broadcaster.swift) with `delivery: .latestOnly` and `replaysLatest: true`. Slow consumers skip old frames and never block capture. Foldables also keep a `standInFrame` to show while a newly opened display is still dark.
 
@@ -150,6 +152,7 @@ Every backend sends frames and takes coordinates in **display points, top-left o
   around the control has changed, or when nothing has for 300 ms (500 ms if the control did not
   draw either), because a switch or a new page can take that long to appear. A screen that never
   rests is read after 800 ms.
+  The trailing edge does not count either: a scroll indicator fades there over a page at rest.
   A web page can draw a change before its elements say so. When a read after a touch finds the
   same elements as before although the picture around the control changed, it is repeated once
   the page has had time to catch up.
@@ -206,7 +209,7 @@ Every backend sends frames and takes coordinates in **display points, top-left o
 [`Packages/TetherAndroid`](../Packages/TetherAndroid/Sources/TetherAndroid) and `TetherAndroidAgent.dex` implement Android support.
 
 - **Pure-Swift clients**: Tether speaks the ADB wire protocol (`AdbConnection`, `AdbServerClient`, `AdbKey`), the Emulator Console, and HTTP/2 gRPC + Protobuf (`GRPCClient`, `EmulatorController`, `SnapshotService`) directly. Emulators need no `adb` binary or Java install. Real devices connect through the ADB server over USB or Wireless Debugging.
-- **Emulator display ([`AndroidDisplay.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/AndroidDisplay.swift))**: Calls gRPC `streamScreenshot` with inline pixels by default. Shared memory is opt-in because some emulator builds crash before they can reject an MMAP request. Converts RGBA8888 into a 3-`IOSurface` BGRA ring, removes emulator rotation, and handles both dual-display and sub-region foldables.
+- **Emulator display ([`AndroidDisplay.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/AndroidDisplay.swift))**: Calls gRPC `streamScreenshot` with inline pixels by default. Shared memory is opt-in because some emulator builds crash before they can reject an MMAP request. Converts RGBA8888 into a 3-`IOSurface` BGRA ring, removes emulator rotation, and handles both dual-display and sub-region foldables. The emulator sends a frame whenever the guest draws one, so each picture gets a digest over all its pixels, and the display reports how long the picture has stayed the same; after a touch or a button it counts as about to change until the app draws or 120 ms pass. Together with the age of the last on-device read, that lets `return_ui` and `return_diff` read again a screen that was still moving, as on simulators.
 - **Sub-region foldables**: Emulators with `hw.displayRegion.0.1` prefer the agent for video and touches in the logical display's coordinates, avoiding letterboxing in the gRPC screenshot stream. gRPC still controls the hinge and supplies video if the agent cannot start or deliver its first frame. On system images without foldable device states, Tether uses `wm size` for the configured cover when closed and restores the previous size when opened or partly opened.
 - **On-device agent ([`Main.java`](../Packages/TetherAndroid/Agent/src/dev/tether/agent/Main.java), [`AndroidAgentClient.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/Agent/AndroidAgentClient.swift), [`H264Decoder.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/Display/H264Decoder.swift))**: Real Android devices and emulators without gRPC also use this agent. Tether pushes `TetherAndroidAgent.dex` to `/data/local/tmp/tether-agent.dex` (cached by SHA-256) and starts it with `app_process`. It accepts two `localabstract:` streams over ADB:
   1. **Video**: `VirtualDisplay` feeds Android `MediaCodec` H.264 (≤ 1920 px long edge, 8 Mbps, 60 fps, Annex-B). On macOS, `H264AnnexB` converts NAL units to AVCC. VideoToolbox `VTDecompressionSession` decodes directly into `IOSurface`s and reconfigures on rotation or fold.
@@ -222,7 +225,10 @@ Every backend sends frames and takes coordinates in **display points, top-left o
   screen check, which runs a separate dump. Android allows a single UiAutomation connection.
   If another tool owns it, finish that session and retry. For clients that need
   the original per-call dump, set `TETHER_ANDROID_UI_READER=0` in the host process. Physical
-  devices, older emulators and installations without the dex file use the per-call dump.
+  devices, older emulators and installations without the dex file use the per-call dump. A
+  missing dex file is warned about once on the host's standard error and in its log; a reader
+  that fails falls back to the dump for that read and is warned about too. The session's
+  diagnostics (the inspector's Info card, `tether-android diagnostics`) name the reader in use.
 - **Fallback**: Without gRPC or the agent, [`AndroidSession.swift`](../Packages/TetherAndroid/Sources/TetherAndroid/AndroidSession.swift) falls back to `AdbPollingDisplay` (`adb screencap` and `adb input`).
 
 ---
@@ -373,7 +379,7 @@ Every `tools/call` in [`Core/crates/tether-core/src/tools/`](../Core/crates/teth
     → 7. Emit activity event to ServerObserver (Agent tab & v6 web feed)
 ```
 
-- **Human handoff (`request_user`)**: Pauses the tool and prompts the user when Face ID, a passcode, sign-in, or purchase needs a person.
+- **Human handoff (`request_user`)**: Pauses the tool and prompts the user when Face ID, a passcode, a purchase, or a sign-in with an account the agent was not given needs a person.
 - **Temporary simulators**: Tether tracks each temporary simulator by connection `Owner` and deletes it when that connection closes.
 - **Tool catalog and touch reachability**: [`catalog.rs`](../Core/crates/tether-core/src/tools/catalog.rs) defines all 156 MCP tools. [`tether-reach`](../Core/crates/tether-reach/src/lib.rs) defines the shared touch-inspection records used by both the core tools and the portable Fleet crates.
 - **Tap routing with Jev ([`routing.rs`](../Core/crates/tether-core/src/tools/routing.rs), [`BrowserJevSettings.swift`](../Packages/TetherRemote/Sources/TetherRemoteHost/BrowserJevSettings.swift))**: When a tap passes an `intent` instead of an explicit selector, unique exact label and identifier matches resolve locally. On standalone Macs (never when connected to a fleet hub), an opt-in setting can ask OpenCode's `jev-1.13-free` endpoint to choose one visible button on an iOS simulator. The core re-verifies the chosen control against the live tree before dispatching input, and `handoff:*` errors guarantee no tap was sent. See [`Core/README.md#tap-routing`](../Core/README.md#tap-routing).
