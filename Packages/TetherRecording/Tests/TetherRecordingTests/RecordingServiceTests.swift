@@ -78,6 +78,8 @@ struct RecordingServiceTests {
             #expect(url == target)
             let movie = try await inspectMovie(at: url)
             #expect(movie.frameCount >= 1)
+            // Stopped at once, the one picture still lasts about a frame interval (1/60 s here).
+            #expect(movie.duration >= 0.01)
             // The file is a QuickTime movie, not an MP4.
             let header = try Data(contentsOf: url).prefix(12)
             #expect(String(decoding: header.dropFirst(4), as: UTF8.self).hasPrefix("ftypqt"), "\(header as NSData)")
