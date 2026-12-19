@@ -137,7 +137,8 @@ Each check cleans up only the simulator or emulator it creates.
 - `Makefile`: the commands for building, running and checking (`make` lists them), over the
   scripts below.
 - `Scripts/`: build, release and resource-limiting helpers (how they are used is in
-  [CLAUDE.md](CLAUDE.md#building-and-checking)). `Scripts/lib/` holds what the build scripts share.
+  [CLAUDE.md](CLAUDE.md#building-and-checking)), and `check.sh`, the checks CI runs on every pull
+  request. `Scripts/lib/` holds what the build scripts share.
 
 The landing page is not here: it has its own repository, `tether-site` (static HTML, CSS and
 JavaScript with no build step and no third-party requests).

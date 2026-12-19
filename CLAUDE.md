@@ -55,6 +55,10 @@ Scripts/heavy.sh xcodebuild -jobs 8 -workspace Tether.xcworkspace -scheme Tether
   -destination platform=macOS -derivedDataPath Derived SWIFT_TREAT_WARNINGS_AS_ERRORS=YES test
 ```
 
+`Scripts/check.sh` is the part of those checks that needs neither Xcode nor a device: nothing
+private in the tracked files, the Rust workspace and the development server middleware. CI runs it
+on every pull request.
+
 Build the bindings (`build-core.sh`, `build-remote-core.sh`) before `tuist generate` in a clean
 checkout. Check test counts against what you expect: a pass with fewer tests than before usually
 means something was not rebuilt.
