@@ -433,9 +433,17 @@ actor RecordingEngine {
     /// The last picture is not appended a second time: a sample at the end time would be
     /// discarded by the writer. Ending the session at the stop time stretches the last picture
     /// to it instead, which gives the same movie.
+    ///
+    /// After a failure the waiting picture is dropped, but the movie still runs to the stop time:
+    /// otherwise the last picture written would get no duration, and a recording that failed after
+    /// its first picture would keep nothing.
     private func writeLastPictures(until stoppedAt: ContinuousClock.Instant) async {
-        guard failure == nil, writer.status == .writing else { return }
+        guard writer.status == .writing else { return }
         var end = max(stoppedAt - origin, lastWritten ?? .zero)
+        if failure != nil {
+            endTime = end
+            return
+        }
         if let surface = pending {
             pending = nil
             await waitForEncoder()
