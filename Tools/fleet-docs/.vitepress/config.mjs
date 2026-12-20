@@ -71,8 +71,8 @@ export default defineConfig({
         const image = Buffer.from(svg).toString('base64')
         const heading = tokens.slice(0, index).findLastIndex(t => t.type === 'heading_open')
         const title = heading < 0 ? 'Diagram' : markdown.utils.escapeHtml(tokens[heading + 1].content)
-        return `<figure style="overflow:auto" tabindex="0" aria-label="${title}">
-          <img style="max-width:none" loading="lazy" alt="${title}" src="data:image/svg+xml;base64,${image}">
+        return `<figure>
+          <FleetDiagram label="${title}" src="data:image/svg+xml;base64,${image}" />
           <details><summary>Diagram source</summary><pre>${markdown.utils.escapeHtml(token.content)}</pre></details>
         </figure>`
       }
