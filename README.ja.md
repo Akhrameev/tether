@@ -33,7 +33,12 @@
   <a href="README.md#building-from-source">ソースからビルド</a>
 </p>
 
-https://github.com/user-attachments/assets/583e48a0-7f84-4399-a98e-eb5404d8bdbd
+<p align="center">
+  <a href="https://tethercli.space/media/tether_landing.mp4">
+    <img src="https://tethercli.space/assets/tether-three-nights-finale.webp" width="100%" alt="Tether のデモを見る（1分11秒）"><br>
+    <b>▶ Tether のデモを見る（1分11秒）</b>
+  </a>
+</p>
 
 <p align="center">
   <a href="https://tethercli.space/#film">字幕付きで見る</a> ·
