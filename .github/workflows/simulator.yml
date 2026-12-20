@@ -12,7 +12,7 @@ jobs:
   live:
     name: Live simulator tests
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
@@ -20,6 +20,15 @@ jobs:
 
       - name: Build simulator tests before booting
         run: Scripts/heavy.sh swift build --package-path Packages/TetherSimulator --build-tests -j 8 -Xswiftc -warnings-as-errors
+
+      # On fresh VMs, building these caches during first boot can stall Settings and accessibility.
+      - name: Prepare Simulator runtime caches
+        timeout-minutes: 12
+        env:
+          RUNNER_TYPE: ${{ runner.environment }}
+        run: |
+          test "$RUNNER_TYPE" = github-hosted
+          xcrun simctl runtime dyld_shared_cache update --all
 
       - name: Test the backend and session on a disposable iPhone
         run: |

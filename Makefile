@@ -201,7 +201,7 @@ test-android-display: ## Exercise gRPC recovery and H.264 on a disposable emulat
 	JOBS=$(JOBS) bash Scripts/test-flow-live.sh display
 
 .PHONY: test-packages
-# Isolate frame-rate measurements and the remote tests with short socket and video deadlines.
+# Keep frame timers, video encoders and remote sockets from competing within each test run.
 test-packages: bindings ## Swift package tests (one package: PACKAGE=TetherCore, one test: FILTER=...)
 	@failed=(); \
 	for tests in Packages/$(if $(PACKAGE),$(PACKAGE),*)/Tests; do \
@@ -209,8 +209,8 @@ test-packages: bindings ## Swift package tests (one package: PACKAGE=TetherCore,
 		package="$$(dirname "$$tests")"; \
 		echo "==> $$package"; \
 		options=(); \
-		case "$$package" in Packages/TetherCore|Packages/TetherRemote) options+=(--no-parallel) ;; esac; \
-		(cd "$$package" && ../../$(HEAVY) swift test -j $(JOBS) "$${options[@]}" -Xswiftc -warnings-as-errors \
+		case "$$package" in Packages/TetherCore|Packages/TetherRecording|Packages/TetherRemote) options+=(--no-parallel) ;; esac; \
+		(cd "$$package" && $(if $(GITHUB_ACTIONS),../../Scripts/report-stuck.py --after 600) ../../$(HEAVY) swift test -j $(JOBS) "$${options[@]}" -Xswiftc -warnings-as-errors \
 			$(if $(FILTER),--filter '$(FILTER)',)) || failed+=("$$(basename "$$package")"); \
 	done; \
 	if (( $${#failed[@]} )); then echo "error: tests failed in: $${failed[*]}" >&2; exit 1; fi
